@@ -76,6 +76,7 @@ async function saveRecipeCard(uid: string, entry: Importable): Promise<string[]>
             if (consumeDevFailure('recipeImportSave')) throw new Error('Injected recipeImportSave failure');
             transaction.set(reference, mapRecipeCard(card, serverTimestamp(), current, photoUrl));
         });
+        if (consumeDevFailure('recipeImportCommitReply')) throw new Error('Injected recipeImportCommitReply failure');
         return [];
     } catch (error) {
         const lines = error instanceof StalePreview ? [`${card.id}: changed since the preview; pick again`] : [];

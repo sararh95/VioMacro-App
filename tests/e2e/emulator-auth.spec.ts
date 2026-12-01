@@ -11076,4 +11076,77 @@ test.describe('recipe-import W1 T4', () => {
     await expect(panel.getByText('MOCK-A: changed since the preview; pick again', { exact: true })).toBeVisible();
     expect((await getDocFromServer(record)).data()?.title).toBe(title);
   });
+
+  test('B10 keeps the committed photo when the transaction reports failure', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'lost-commit-reply');
+    const id = 'MOCK-B';
+    const panel = await pick(page, [await pickedCard(id), await photo(page, id)]);
+    await expect(panel.getByText('MOCK-B: new', { exact: true })).toBeVisible();
+    await setDevFailure(page, 'recipeImportCommitReply');
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    const count = panel.getByText(/^[01] of 1 saved$/);
+    await expect(count).toBeVisible();
+
+    const { getDocFromServer } = await import('firebase/firestore');
+    const recorded = (await getDocFromServer(savedRecipe(client.db, uid, id))).data();
+    expect(recorded?.imageUrl).toMatch(/^https?:\/\//);
+    const objects = (await listAll(ref(client.storage, `users/${uid}/recipes`))).items;
+    expect(objects, 'the committed recipe still uses the uploaded photo').toHaveLength(1);
+    expect(await getDownloadURL(objects[0])).toBe(recorded?.imageUrl);
+    expect(await count.innerText()).toBe('1 of 1 saved');
+    await expect(panel.getByText('1 of 1 match their cards', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem('viomacro:e2e:fail:recipeImportCommitReply'))).toBeNull();
+  });
+
+  test('B11 refuses a title edit made after preview without an updatedAt change', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'stale-same-timestamp');
+    const id = 'MOCK-A';
+    await close(await importOne(page, id));
+    const panel = await pick(page, [fixturePath(id)]);
+    await expect(panel.getByText(/^MOCK-A: update\b/)).toBeVisible();
+    const reference = savedRecipe(client.db, uid, id);
+    const { getDocFromServer, updateDoc } = await import('firebase/firestore');
+    const oldTimestamp = (await getDocFromServer(reference)).data()?.updatedAt;
+    const title = 'Title edited without a timestamp change';
+    await updateDoc(reference, { title });
+    const edited = (await getDocFromServer(reference)).data();
+    expect(edited?.updatedAt).toEqual(oldTimestamp);
+
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    const count = panel.getByText(/^[01] of 1 saved$/);
+    await expect(count).toBeVisible();
+    expect(await count.innerText()).toBe('0 of 1 saved');
+    await expect(panel.getByText('MOCK-A: changed since the preview; pick again', { exact: true })).toBeVisible();
+    expect((await getDocFromServer(reference)).data()).toEqual(edited);
+  });
+
+  test('B12 check only names an unexpected micronutrients field without writing', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'extra-record-field');
+    const id = 'MOCK-A';
+    await close(await importOne(page, id));
+    const reference = savedRecipe(client.db, uid, id);
+    const { getDocFromServer, updateDoc } = await import('firebase/firestore');
+    await updateDoc(reference, { micronutrients: { iron: 2 } });
+    const before = (await getDocFromServer(reference)).data();
+
+    const panel = await pick(page, [fixturePath(id)]);
+    await panel.getByRole('button', { name: 'Check only', exact: true }).click();
+    const count = panel.getByText(/^[01] of 1 match their cards$/);
+    await expect(count).toBeVisible();
+    expect(await count.innerText()).toBe('0 of 1 match their cards');
+    await expect(panel.getByText('MOCK-A: micronutrients differs', { exact: true })).toBeVisible();
+    expect((await getDocFromServer(reference)).data()).toEqual(before);
+  });
+
+  test('B13 rejects a 600 KB step in the preview because the mapped record is too large', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'large-mapped-record');
+    const original = await pickedCard('MOCK-A');
+    const card = { ...JSON.parse(original.buffer.toString('utf8')), instructions: [{ step: 'é'.repeat(300000) }] };
+    const panel = await pick(page, [{ ...original, buffer: Buffer.from(JSON.stringify(card)) }]);
+    const row = panel.getByText(/^MOCK-A:/);
+    await expect(row).toBeVisible();
+    expect(await row.innerText()).toBe('MOCK-A: error: card too large to save');
+    await expect(panel.getByRole('button', { name: 'Import', exact: true })).toBeDisabled();
+    expect(await savedIds(client.db, uid)).toEqual([]);
+  });
 });

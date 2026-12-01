@@ -147,3 +147,33 @@ test('U5 recipe import reads from the server and reports a saved card it cannot 
         hook.deregister();
     }
 });
+
+test('U6 recipe import rejects unsafe numbers and out-of-range timers by path', async () => {
+    const { checkRecipeFiles } = await import('../../src/features/recipes/import/cardCheck.ts');
+    const original = card('MOCK-A');
+    const withTimer = (timer: string) => new File([
+        JSON.stringify({ ...original, instructions: [{ step: 'Synthetic step', timer: 0 }] })
+            .replace('"timer":0', `"timer":${timer}`),
+    ], 'timer.json');
+    const files = [
+        withTimer('9007199254740993'), withTimer('-1'), withTimer('86401'), withTimer('1e400'),
+        jsonFile('prep.json', { ...original, times: { ...original.times, prepMinutes: 1000001 } }),
+        jsonFile('fiber.json', {
+            ...original,
+            nutritionPerServing: { ...original.nutritionPerServing, fiber: -1000001 },
+        }),
+    ];
+    const paths = [
+        'instructions[0].timer', 'instructions[0].timer', 'instructions[0].timer', 'instructions[0].timer',
+        'times.prepMinutes', 'nutritionPerServing.fiber',
+    ];
+    for (const [index, file] of files.entries()) {
+        const { cards: [entry] } = await checkRecipeFiles([file]);
+        assert.ok(entry.errors.some(error => error.startsWith(paths[index])), `${paths[index]} should be rejected (${file.name}, case ${index + 1})`);
+        assert.equal(entry.card, undefined);
+    }
+    for (const timer of ['0', '86400']) {
+        const { cards: [entry] } = await checkRecipeFiles([withTimer(timer)]);
+        assert.deepEqual(entry.errors, []);
+    }
+});
