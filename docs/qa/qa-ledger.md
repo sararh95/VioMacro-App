@@ -1,5 +1,16 @@
 # VioMacro QA Ledger
 
+## 2026-12-01 Recipe Import W1 T4 file import and read-back
+
+The Recipes page imports JSON cards and optional photos with AI paused. Preview lists validation errors and fields that will change. One transaction per card checks that the preview is still current. The server read-back checks the saved card and copied fields. [PR #20](https://github.com/sararh95/VioMacro-App/pull/20)
+
+- Red on BASE `4b63c9d` with tests at `02ff476`. `node --test tests/unit/recipe-card-import.test.ts` reported five failures with `AssertionError [ERR_ASSERTION]: recipe import module is missing`. `npm.cmd run test:e2e:emulator -- -g recipe-import` reported nine failures with `Error: Import recipe files button on the Recipes page`, `Expected: 1`, and `Received: 0`. Infrastructure passed four.
+- Controls. Dropping `card.notes` failed U3 with `Expected values to be strictly deep-equal` and failed B1 with `0 of 3 match their cards` and `MOCK-A: card.notes differs`. Using `getDoc` failed U5 with `actual: { matches: true, lines: [] }` instead of the expected `MOCK-A: saved, not checked` line. Omitting the delete failed B6 with `Error: the failing import must leave no new uploaded photo` and the UUID-named Storage object in the diff. Removing the stale-preview check failed B9 at the `0 of 1 saved` expectation. Restoring the files left a clean tree.
+- Green. `npm.cmd run test:unit` passed 380. `npm.cmd run test:rules` passed 40 Firestore and 3 Storage cases. The Playwright filters `-g recipe-import` and `-g recipe` passed 9 and 90 cases. Each browser run passed four infrastructure cases. Failed 0, skipped 0, flaky none.
+- `npm.cmd run check` passed lint, both builds, 380 app tests, and 129 Functions tests on local Node 24. Failed 0, skipped 0. The emulator ports were free after testing.
+- The 390 px picture test passed and all three screenshots were inspected. The preview showed three valid cards and one unknown-field error. Cancel cleared it. The results survived closing during a held commit, and the library refreshed when the save completed. The header wrapped without page overflow.
+- Existing test lines changed 0. Verification used only synthetic cards and the local emulators. Production and real recipe cards were outside this verification.
+
 ## 2026-12-01 Recipe Import W1 T3 card map
 
 Firestore accepts an optional `card` map of up to 40 keys. The complete card JSON can be saved while the recipe retains the fields used by the app. [PR #19](https://github.com/sararh95/VioMacro-App/pull/19)
