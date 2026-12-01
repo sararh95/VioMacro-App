@@ -1,9 +1,9 @@
-import { getDocFromServer, runTransaction, serverTimestamp, snapshotEqual, type DocumentSnapshot } from 'firebase/firestore';
+import { getDocFromServer, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../../services/firebase/firebase';
 import { recipeDoc } from '../../../services/firebase/paths';
 import { consumeDevFailure, deleteRecipeAsset, uploadRecipeAsset } from '../recipeService';
 import { checkRecipeFiles, isRecipeRecordTooLarge, type ImportCard, type RecipePhoto } from './cardCheck';
-import { compareRecipeCard } from './cardComparer';
+import { compareRecipeCard, differentFields } from './cardComparer';
 import { mapRecipeCard } from './cardMapper';
 import { readRecipeCard } from './cardReadBack';
 
@@ -12,7 +12,7 @@ type Importable = {
     label: string;
     card: ImportCard;
     photo?: RecipePhoto;
-    previous: DocumentSnapshot;
+    previous?: Record<string, unknown>;
     fields: string[];
 };
 
@@ -30,15 +30,14 @@ export async function previewRecipeFiles(uid: string, files: File[]): Promise<Pr
         const { label, card, photo, errors } = entry;
         if (!card || errors.length) return { kind: 'error', label, errors };
         try {
-            const previous = await getDocFromServer(recipeReference(uid, card.id));
-            const data = previous.data();
-            const record = mapRecipeCard(card, serverTimestamp(), data, photo ? '' : undefined);
+            const previous = (await getDocFromServer(recipeReference(uid, card.id))).data();
+            const record = mapRecipeCard(card, serverTimestamp(), previous, photo ? '' : undefined);
             if (isRecipeRecordTooLarge(record)) return { kind: 'error', label, errors: [tooLargeMessage] };
-            const fields = data
-                ? [...new Set(compareRecipeCard(card, data).map(path => path.split(/[.[]/, 1)[0]))]
+            const fields = previous
+                ? [...new Set(compareRecipeCard(card, previous).map(path => path.split(/[.[]/, 1)[0]))]
                 : [];
             if (photo) fields.push('imageUrl');
-            return { kind: data ? 'update' : 'new', label, card, photo, previous, fields };
+            return { kind: previous ? 'update' : 'new', label, card, photo, previous, fields };
         } catch {
             return { kind: 'error', label, errors: ['could not read saved recipe; pick again'] };
         }
@@ -65,9 +64,9 @@ async function saveRecipeCard(uid: string, entry: Importable): Promise<string[]>
             photoUrl = upload.url;
         }
         await runTransaction(db, async transaction => {
-            const current = await transaction.get(reference);
-            if (!snapshotEqual(previous, current)) throw new StalePreview();
-            const record = mapRecipeCard(card, serverTimestamp(), current.data(), photoUrl);
+            const current = (await transaction.get(reference)).data();
+            if (differentFields(previous, current, 'recipe').length > 0) throw new StalePreview();
+            const record = mapRecipeCard(card, serverTimestamp(), current, photoUrl);
             if (isRecipeRecordTooLarge(record)) throw new RecipeRecordTooLarge();
             if (consumeDevFailure('recipeImportSave')) throw new Error('Injected recipeImportSave failure');
             transaction.set(reference, record);

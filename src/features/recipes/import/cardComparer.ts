@@ -1,3 +1,4 @@
+import { Bytes, DocumentReference, GeoPoint, refEqual, Timestamp, VectorValue } from 'firebase/firestore';
 import type { ImportCard } from './cardCheck';
 
 const directFields = ['title', 'description', 'mealType', 'tags', 'servings', 'ingredients', 'instructions'] as const;
@@ -8,11 +9,18 @@ const allowedRecordFields = new Set<string>([
 ]);
 
 function isMap(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
+    return typeof value === 'object' && value !== null && (
+        Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null
+    );
 }
 
 export function differentFields(expected: unknown, saved: unknown, path: string): string[] {
-    if (expected === saved) return [];
+    if (Object.is(expected, saved)) return [];
+    if (expected instanceof Timestamp) return saved instanceof Timestamp && expected.isEqual(saved) ? [] : [path];
+    if (expected instanceof VectorValue) return saved instanceof VectorValue && expected.isEqual(saved) ? [] : [path];
+    if (expected instanceof Bytes) return saved instanceof Bytes && expected.isEqual(saved) ? [] : [path];
+    if (expected instanceof GeoPoint) return saved instanceof GeoPoint && expected.isEqual(saved) ? [] : [path];
+    if (expected instanceof DocumentReference) return saved instanceof DocumentReference && refEqual(expected, saved) ? [] : [path];
     if (Array.isArray(expected) && Array.isArray(saved)) {
         return Array.from({ length: Math.max(expected.length, saved.length) }, (_, index) =>
             differentFields(expected[index], saved[index], `${path}[${index}]`),
@@ -20,7 +28,11 @@ export function differentFields(expected: unknown, saved: unknown, path: string)
     }
     if (isMap(expected) && isMap(saved)) {
         const keys = new Set([...Object.keys(expected), ...Object.keys(saved)]);
-        return [...keys].flatMap(key => differentFields(expected[key], saved[key], `${path}.${key}`));
+        return [...keys].flatMap(key => {
+            const field = `${path}.${key}`;
+            if (!Object.hasOwn(expected, key) || !Object.hasOwn(saved, key)) return [field];
+            return differentFields(expected[key], saved[key], field);
+        });
     }
     return [path];
 }
