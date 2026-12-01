@@ -822,3 +822,160 @@ describe('Firestore rules: recipes', () => {
     );
   });
 });
+
+describe('recipe-import W1 T3: card fields', () => {
+  const cardRecipe = {
+    ...validRecipe,
+    title: 'Test Bean Bowl',
+    source: 'imported',
+    imageUrl: '',
+    ingredients: [
+      {
+        item: 'Beans',
+        quantity: '2',
+        unit: 'cups',
+        group: 'Bowl',
+        note: 'Drained',
+        scale: 'batch',
+      },
+    ],
+    instructions: [{ step: 'Warm the beans.', timer: 5 }],
+    externalId: 'test_bean-bowl_1',
+    headnote: 'A warm bowl for a test meal.',
+    servingNote: 'Divide between bowls.',
+    nutritionHeading: 'Per bowl',
+    sourceRecord: 'Synthetic fixture',
+    cardStatus: 'reviewed',
+    times: {
+      prepMinutes: 10,
+      cookMinutes: 5,
+      restMinutes: 0,
+      totalMinutes: 15,
+      activeMinutes: 10,
+      firstServingMinutes: 15,
+      includesMarinating: false,
+      timesAreEstimates: true,
+      summary: 'Ready in 15 minutes.',
+      note: 'Allow extra time for dry beans.',
+    },
+    doAhead: ['Drain the beans.'],
+    notes: {
+      tips: ['Use a wide pan.'],
+      whyItWorks: ['The beans heat evenly.'],
+      storage: ['Chill leftovers.'],
+      safety: ['Use clean utensils.'],
+      nutrition: 'Values are estimates.',
+    },
+    fiber: 8,
+    sugars: 3,
+    saturatedFat: 1.5,
+    sodium: 250,
+    nutritionAtLeast: ['fiber'],
+    nutritionSureness: 'Estimated from the ingredients.',
+    batchKind: 'fixed',
+  };
+
+  async function assertCardWrite(ownerDb, id, overrides, expectedWrite) {
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users/owner/recipes/' + id + '-valid'), cardRecipe)
+    );
+    await expectedWrite(
+      setDoc(doc(ownerDb, 'users/owner/recipes/' + id + '-candidate'), { ...cardRecipe, ...overrides })
+    );
+  }
+
+  test('T3-1 every card field saves and the headnote updates', async () => {
+    const recipeRef = doc(authedDb('owner'), 'users/owner/recipes/t3-1-full-card');
+    await assertSucceeds(setDoc(recipeRef, cardRecipe));
+    await assertSucceeds(updateDoc(recipeRef, { headnote: 'An updated test headnote.' }));
+  });
+
+  test('T3-2 refuses the wrong type or value for every card field', async () => {
+    const ownerDb = authedDb('owner');
+    const invalidValues = {
+      externalId: 12,
+      headnote: 12,
+      servingNote: 12,
+      nutritionHeading: 12,
+      sourceRecord: 12,
+      cardStatus: 12,
+      times: '15 minutes',
+      doAhead: {},
+      notes: 'A tip',
+      fiber: '8',
+      sugars: '3',
+      saturatedFat: '1.5',
+      sodium: '250',
+      nutritionAtLeast: {},
+      nutritionSureness: 12,
+      batchKind: 'other',
+    };
+    for (const [key, value] of Object.entries(invalidValues)) {
+      await assertCardWrite(ownerDb, 't3-2-' + key, { [key]: value }, assertFails);
+    }
+  });
+
+  test('T3-3 refuses oversized card fields and an external ID with a space', async () => {
+    const ownerDb = authedDb('owner');
+    const invalidCards = {
+      'external-id-length': { externalId: 'x'.repeat(41) },
+      'external-id-space': { externalId: 'test bowl' },
+      headnote: { headnote: 'x'.repeat(3001) },
+      'serving-note': { servingNote: 'x'.repeat(1001) },
+      'times-summary': { times: { ...cardRecipe.times, summary: 'x'.repeat(2001) } },
+      'do-ahead': { doAhead: Array(51).fill('Prep the bowls.') },
+      'notes-tips': { notes: { ...cardRecipe.notes, tips: Array(51).fill('Use a wide pan.') } },
+      'nutrition-at-least': { nutritionAtLeast: Array(11).fill('fiber') },
+    };
+    for (const [name, overrides] of Object.entries(invalidCards)) {
+      await assertCardWrite(ownerDb, 't3-3-' + name, overrides, assertFails);
+    }
+  });
+
+  test('T3-4 refuses unknown recipe, times and notes keys', async () => {
+    const ownerDb = authedDb('owner');
+    await assertCardWrite(ownerDb, 't3-4-recipe', { mystery: true }, assertFails);
+    await assertCardWrite(ownerDb, 't3-4-times', {
+      times: { ...cardRecipe.times, mystery: true },
+    }, assertFails);
+    await assertCardWrite(ownerDb, 't3-4-notes', {
+      notes: { ...cardRecipe.notes, mystery: true },
+    }, assertFails);
+  });
+
+  test('T3-5 accepts zero and null nutrition and refuses numbers outside the limits', async () => {
+    const ownerDb = authedDb('owner');
+    await assertCardWrite(ownerDb, 't3-5-zero-fiber', { fiber: 0 }, assertSucceeds);
+    await assertCardWrite(ownerDb, 't3-5-zero-sodium', { sodium: 0 }, assertSucceeds);
+    await assertCardWrite(ownerDb, 't3-5-null-fiber', { fiber: null }, assertSucceeds);
+    await assertCardWrite(ownerDb, 't3-5-negative-fiber', { fiber: -1 }, assertFails);
+    await assertCardWrite(ownerDb, 't3-5-excess-fiber', { fiber: 1001 }, assertFails);
+    await assertCardWrite(ownerDb, 't3-5-excess-sodium', { sodium: 100001 }, assertFails);
+    await assertCardWrite(ownerDb, 't3-5-excess-minutes', {
+      times: { ...cardRecipe.times, cookMinutes: 10081 },
+    }, assertFails);
+    await assertCardWrite(ownerDb, 't3-5-negative-minutes', {
+      times: { ...cardRecipe.times, cookMinutes: -1 },
+    }, assertFails);
+  });
+
+  test('T3-6 the old recipe shape still saves and updates', async () => {
+    const recipeRef = doc(authedDb('owner'), 'users/owner/recipes/t3-6-legacy');
+    await assertSucceeds(setDoc(recipeRef, validRecipe));
+    await assertSucceeds(updateDoc(recipeRef, { title: 'Renamed legacy bowl' }));
+  });
+
+  test('T3-7 protects embeddings on recipes with card fields', async () => {
+    const ownerDb = authedDb('owner');
+    const cardWithEmbedding = { ...cardRecipe, embedding: [0.1, 0.2, 0.3] };
+    await assertFails(
+      setDoc(doc(ownerDb, 'users/owner/recipes/t3-7-client-embedding'), cardWithEmbedding)
+    );
+
+    const seededPath = 'users/owner/recipes/t3-7-seeded-embedding';
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), seededPath), cardWithEmbedding);
+    });
+    await assertSucceeds(updateDoc(doc(ownerDb, seededPath), { title: 'Renamed test bean bowl' }));
+  });
+});
