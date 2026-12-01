@@ -10921,6 +10921,12 @@ test.describe('recipe-import W1 T4', () => {
     return { name: `${id}.card.json`, mimeType: 'application/json', buffer: await readFile(fixturePath(id)) };
   }
 
+  async function changedTitleCard(id: string, title: string) {
+    const original = await pickedCard(id);
+    const card = { ...JSON.parse(original.buffer.toString('utf8')), title };
+    return { ...original, buffer: Buffer.from(JSON.stringify(card)) };
+  }
+
   test('B1 saves three cards, reads them back, and refreshes the library', async ({ page }) => {
     const { client, uid } = await openLibrary(page, 'three');
     const ids = ['MOCK-A', 'MOCK-B', 'MOCK-C'];
@@ -10955,6 +10961,18 @@ test.describe('recipe-import W1 T4', () => {
       else expect(records).toEqual(before);
       await close(panel);
     }
+
+    const title = 'Amberleaf Hearth Pot, revised for the repeat import';
+    const panel = await pick(page, [await changedTitleCard('MOCK-A', title)]);
+    await expect(panel.getByText(/^MOCK-A: update.*title change/)).toBeVisible();
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('1 of 1 saved', { exact: true })).toBeVisible();
+    await expect(panel.getByText('1 of 1 match their cards', { exact: true })).toBeVisible();
+    const { getDocsFromServer } = await import('firebase/firestore');
+    const snapshot = await getDocsFromServer(collection(client.db, 'users', uid, 'recipes'));
+    expect(snapshot.docs.map(item => ({ id: item.id, title: item.data().title }))).toEqual(
+      before.map(item => item.id === 'card-MOCK-A' ? { ...item, title } : item),
+    );
   });
 
   test('B3 previews title changes and preserves a favorite on re-import', async ({ page }) => {
@@ -11052,11 +11070,18 @@ test.describe('recipe-import W1 T4', () => {
       data: { fields: { embedding } },
     });
     expect(seed.ok(), await seed.text()).toBe(true);
-    await importOne(page, id);
+    const title = 'Amberleaf Hearth Pot, updated with an existing embedding';
+    const panel = await pick(page, [await changedTitleCard(id, title)]);
+    await expect(panel.getByText(/^MOCK-A: update.*title change/)).toBeVisible();
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('1 of 1 saved', { exact: true })).toBeVisible();
+    await expect(panel.getByText('1 of 1 match their cards', { exact: true })).toBeVisible();
 
     const readBack = await request.get(address, { headers });
     expect(readBack.ok(), await readBack.text()).toBe(true);
-    expect((await readBack.json()).fields.embedding).toEqual(embedding);
+    const { fields } = await readBack.json();
+    expect(fields.title).toEqual({ stringValue: title });
+    expect(fields.embedding).toEqual(embedding);
     expect(await savedIds(client.db, uid)).toEqual([`card-${id}`]);
   });
 

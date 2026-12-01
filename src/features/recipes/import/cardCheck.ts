@@ -30,7 +30,7 @@ const textField = (min = 0, max = Infinity): Rule => (value, path, errors) => {
     else if (value.length < min || value.length > max) errors.push(`${path} must be ${min} to ${max} characters`);
 };
 
-const numberField = (min = -Infinity, max = Infinity): Rule => (value, path, errors) => {
+const numberField = (min = -1_000_000, max = 1_000_000): Rule => (value, path, errors) => {
     if (typeof value !== 'number' || !Number.isFinite(value)) errors.push(`${path} must be a number`);
     else if (value < min || value > max) errors.push(`${path} must be ${min} to ${max}`);
 };
@@ -129,13 +129,17 @@ const checkCard = object({
                 group: text, altQuantity: text, altUnit: text, note: text, scale: oneOf('batch', 'portion', 'none'),
             }),
         }), 300),
-        instructions: list(object({ step: required(text), ...optionalFields({ timer: number }) }), 300),
+        instructions: list(object({ step: required(text), ...optionalFields({ timer: numberField(0, 86400) }) }), 300),
         doAhead: textList,
         notes: object(optionalFields({
             tips: textList, whyItWorks: textList, storage: textList, safety: textList, nutrition: text,
         })),
     }),
 });
+
+export function isRecipeRecordTooLarge(record: Record<string, unknown>): boolean {
+    return new TextEncoder().encode(JSON.stringify(record)).byteLength > 900_000;
+}
 
 async function checkCardFile(file: File): Promise<CheckedFile> {
     let content: string;
