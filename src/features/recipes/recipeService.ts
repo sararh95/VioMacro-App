@@ -19,6 +19,55 @@ export interface Ingredient {
     amount?: string;
 }
 
+export interface RecipeCard {
+    id: string;
+    title: string;
+    description?: string;
+    headnote?: string;
+    mealType?: Recipe['mealType'];
+    tags?: string[];
+    servings?: number;
+    servingNote?: string;
+    nutritionHeading?: string;
+    status?: string;
+    sourceRecord?: string;
+    batchKind?: 'fixed' | 'base';
+    times?: {
+        prepMinutes?: number;
+        cookMinutes?: number;
+        restMinutes?: number;
+        totalMinutes?: number;
+        activeMinutes?: number;
+        firstServingMinutes?: number;
+        includesMarinating?: boolean;
+        timesAreEstimates?: boolean;
+        summary?: string;
+        note?: string;
+    };
+    ingredients?: Ingredient[];
+    instructions?: { step: string; timer?: number }[];
+    doAhead?: string[];
+    notes?: {
+        tips?: string[];
+        whyItWorks?: string[];
+        storage?: string[];
+        safety?: string[];
+        nutrition?: string;
+    };
+    nutritionPerServing?: {
+        calories?: number;
+        protein?: number;
+        carbs?: number;
+        fat?: number;
+        fiber?: number | null;
+        sugars?: number | null;
+        saturatedFat?: number | null;
+        sodium?: number | null;
+        atLeast?: string[];
+        sureness?: string;
+    };
+}
+
 export interface Recipe {
     id?: string;
     title: string;
@@ -42,6 +91,7 @@ export interface Recipe {
     originalAssetUrl?: string; // URL of the PDF or image used for parsing
     originalAssetPath?: string; // Storage path for cleanup
     originalAssetType?: 'image' | 'pdf';
+    card?: RecipeCard;
     micronutrients?: {
         vitaminA?: number;
         vitaminC?: number;

@@ -46,6 +46,7 @@ service cloud.firestore {
             'originalAssetPath',
             'originalAssetType',
             'micronutrients',
+            'card',
             'embedding'
           ])
           && data.keys().hasAll([
@@ -86,6 +87,7 @@ service cloud.firestore {
           && (!('originalAssetUrl' in data) || isSafeHttpsUrl(data.originalAssetUrl))
           && (!('originalAssetPath' in data) || (data.originalAssetPath is string && data.originalAssetPath.size() <= 1000))
           && (!('originalAssetType' in data) || data.originalAssetType in ['image', 'pdf'])
+          && (!('card' in data) || (data.card is map && data.card.size() <= 40))
           && (!('micronutrients' in data) || (
             data.micronutrients is map
             && data.micronutrients.keys().hasOnly(['vitaminA', 'vitaminC', 'calcium', 'iron'])
