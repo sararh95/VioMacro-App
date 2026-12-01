@@ -20,73 +20,6 @@ service cloud.firestore {
       return value is string && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
     }
     
-    function isRecipeCardText(value, ceiling) {
-      return value is string && value.size() <= ceiling;
-    }
-
-    function isRecipeCardList(value, ceiling) {
-      return value is list && value.size() <= ceiling;
-    }
-
-    function isRecipeMinuteCount(value) {
-      return value is number && value >= 0 && value <= 10080;
-    }
-
-    function isValidRecipeTimes(value) {
-      return value is map
-          && value.keys().hasOnly([
-            'prepMinutes', 'cookMinutes', 'restMinutes', 'totalMinutes',
-            'activeMinutes', 'firstServingMinutes', 'includesMarinating',
-            'timesAreEstimates', 'summary', 'note'
-          ])
-          && isRecipeMinuteCount(value.get('prepMinutes', 0))
-          && isRecipeMinuteCount(value.get('cookMinutes', 0))
-          && isRecipeMinuteCount(value.get('restMinutes', 0))
-          && isRecipeMinuteCount(value.get('totalMinutes', 0))
-          && isRecipeMinuteCount(value.get('activeMinutes', 0))
-          && isRecipeMinuteCount(value.get('firstServingMinutes', 0))
-          && value.get('includesMarinating', false) is bool
-          && value.get('timesAreEstimates', false) is bool
-          && isRecipeCardText(value.get('summary', ''), 2000)
-          && isRecipeCardText(value.get('note', ''), 2000);
-    }
-
-    function isValidRecipeNotes(value) {
-      return value is map
-          && value.keys().hasOnly(['tips', 'whyItWorks', 'storage', 'safety', 'nutrition'])
-          && isRecipeCardList(value.get('tips', []), 50)
-          && isRecipeCardList(value.get('whyItWorks', []), 50)
-          && isRecipeCardList(value.get('storage', []), 50)
-          && isRecipeCardList(value.get('safety', []), 50)
-          && isRecipeCardText(value.get('nutrition', ''), 3000);
-    }
-
-    function isNullableRecipeNutrient(value, ceiling) {
-      return value == null || (value is number && value >= 0 && value <= ceiling);
-    }
-
-    function isValidRecipeCardFields(data) {
-      // Map.get defaults validate absent fields without repeating map lookups.
-      let externalId = data.get('externalId', '_');
-      return isRecipeCardText(externalId, 40)
-          && externalId.matches('^[A-Za-z0-9_-]+$')
-          && isRecipeCardText(data.get('headnote', ''), 3000)
-          && isRecipeCardText(data.get('servingNote', ''), 1000)
-          && isRecipeCardText(data.get('nutritionHeading', ''), 1000)
-          && isRecipeCardText(data.get('sourceRecord', ''), 1000)
-          && isRecipeCardText(data.get('cardStatus', ''), 40)
-          && isValidRecipeTimes(data.get('times', {}))
-          && isRecipeCardList(data.get('doAhead', []), 50)
-          && isValidRecipeNotes(data.get('notes', {}))
-          && isNullableRecipeNutrient(data.get('fiber', null), 1000)
-          && isNullableRecipeNutrient(data.get('sugars', null), 1000)
-          && isNullableRecipeNutrient(data.get('saturatedFat', null), 1000)
-          && isNullableRecipeNutrient(data.get('sodium', null), 100000)
-          && isRecipeCardList(data.get('nutritionAtLeast', []), 10)
-          && isRecipeCardText(data.get('nutritionSureness', ''), 1000)
-          && data.get('batchKind', 'fixed') in ['fixed', 'base'];
-    }
-
     // Helper function: Validate recipe data structure
     function isValidRecipe() {
       let data = request.resource.data;
@@ -113,22 +46,6 @@ service cloud.firestore {
             'originalAssetPath',
             'originalAssetType',
             'micronutrients',
-            'externalId',
-            'headnote',
-            'servingNote',
-            'nutritionHeading',
-            'sourceRecord',
-            'cardStatus',
-            'times',
-            'doAhead',
-            'notes',
-            'fiber',
-            'sugars',
-            'saturatedFat',
-            'sodium',
-            'nutritionAtLeast',
-            'nutritionSureness',
-            'batchKind',
             'embedding'
           ])
           && data.keys().hasAll([
@@ -169,7 +86,6 @@ service cloud.firestore {
           && (!('originalAssetUrl' in data) || isSafeHttpsUrl(data.originalAssetUrl))
           && (!('originalAssetPath' in data) || (data.originalAssetPath is string && data.originalAssetPath.size() <= 1000))
           && (!('originalAssetType' in data) || data.originalAssetType in ['image', 'pdf'])
-          && isValidRecipeCardFields(data)
           && (!('micronutrients' in data) || (
             data.micronutrients is map
             && data.micronutrients.keys().hasOnly(['vitaminA', 'vitaminC', 'calcium', 'iron'])

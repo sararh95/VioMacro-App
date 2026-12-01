@@ -42,39 +42,6 @@ export interface Recipe {
     originalAssetUrl?: string; // URL of the PDF or image used for parsing
     originalAssetPath?: string; // Storage path for cleanup
     originalAssetType?: 'image' | 'pdf';
-    externalId?: string;
-    headnote?: string;
-    servingNote?: string;
-    nutritionHeading?: string;
-    sourceRecord?: string;
-    cardStatus?: string;
-    times?: {
-        prepMinutes?: number;
-        cookMinutes?: number;
-        restMinutes?: number;
-        totalMinutes?: number;
-        activeMinutes?: number;
-        firstServingMinutes?: number;
-        includesMarinating?: boolean;
-        timesAreEstimates?: boolean;
-        summary?: string;
-        note?: string;
-    };
-    doAhead?: unknown[];
-    notes?: {
-        tips?: unknown[];
-        whyItWorks?: unknown[];
-        storage?: unknown[];
-        safety?: unknown[];
-        nutrition?: string;
-    };
-    fiber?: number | null;
-    sugars?: number | null;
-    saturatedFat?: number | null;
-    sodium?: number | null;
-    nutritionAtLeast?: unknown[];
-    nutritionSureness?: string;
-    batchKind?: 'fixed' | 'base';
     micronutrients?: {
         vitaminA?: number;
         vitaminC?: number;
