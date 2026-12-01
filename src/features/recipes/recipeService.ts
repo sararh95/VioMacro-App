@@ -100,7 +100,7 @@ export interface Recipe {
     };
 }
 
-function consumeDevFailure(key: string): boolean {
+export function consumeDevFailure(key: string): boolean {
     if (!import.meta.env.DEV || typeof window === 'undefined') return false;
 
     const storageKey = `viomacro:e2e:fail:${key}`;
@@ -299,11 +299,16 @@ async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: (
 }
 
 // Upload Asset (Image or PDF)
-export async function uploadRecipeAsset(userId: string, file: File): Promise<{ url: string; storagePath: string }> {
+export async function uploadRecipeAsset(
+    userId: string,
+    file: File,
+    onUploaded?: (storagePath: string) => void,
+): Promise<{ url: string; storagePath: string }> {
     const storagePath = recipeAssetStoragePath(userId, file.name);
     const storageRef = ref(storage, storagePath);
 
     await uploadBytes(storageRef, file);
+    onUploaded?.(storagePath);
     const url = await getDownloadURL(storageRef);
 
     return { url, storagePath };

@@ -131,6 +131,16 @@ The optional `card` map holds the recipe-card JSON exactly as supplied. The impo
 
 The saved recipe uses `source: 'imported'`.
 
+## Import recipe files
+
+On `/recipes`, **Import recipe files** works with AI paused. Pick JSON cards and optional JPG, JPEG, PNG, or WebP photos under 10 MB named after their card IDs.
+
+1. Review each card in the preview. Existing recipes show which fields will change. Invalid cards are listed with their field errors and are excluded from the save. Photos without a matching card are listed separately.
+2. Select **Import** to save each valid card in its own transaction at `users/{uid}/recipes/card-<id>`. A changed record requires a new preview. Re-import keeps folders, favorites, the creation timestamp, embeddings, and the existing photo unless a new photo was selected.
+3. Review the saved and matched counts. Verification reads the record from the server and identifies differences by card ID and field path. **Check only** verifies saved cards against the picked files without writing.
+
+Each photo upload uses a unique name. If the save fails after upload, the importer removes the new upload and reports the outcome. Previous photos are kept. Closing the dialog during a save allows the batch to finish. Reopen it to see the result and close it after the batch finishes to clear the selection.
+
 ## States
 
 Empty route state:
