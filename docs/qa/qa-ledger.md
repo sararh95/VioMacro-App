@@ -1,5 +1,16 @@
 # VioMacro QA Ledger
 
+## 2026-12-01 Recipe Import W1 T3 card map
+
+Firestore accepts an optional `card` map of up to 40 keys. The complete card JSON can be saved while the recipe retains the fields used by the app. [PR #19](https://github.com/sararh95/VioMacro-App/pull/19)
+
+- Red on BASE `424238d` with tests at `bcb0de5`. `npm.cmd run test:rules` reported `ℹ pass 35`, `ℹ fail 5`, and `ℹ skipped 0`. T3-1 through T3-4 and T3-6 failed on valid writes with `7 PERMISSION_DENIED`. T3-5, the old-shape guard, passed.
+- Controls at `0f1e2c6`. With the `card` allowlist entry removed, `npm.cmd run test:rules` failed T3-1 with `7 PERMISSION_DENIED`. With the limit raised to 1,000, the same command failed T3-3 with `Error: Expected request to fail, but it succeeded.` Restoring HEAD left a clean tree.
+- Green after restoration. `npm.cmd run test:rules` passed 40 Firestore and 3 Storage tests, including all six T3 cases. The log contained zero expression-limit errors. `npm.cmd run test:concurrency` passed all 8 tests. Failed 0, skipped 0.
+- `npm.cmd run check` passed 375 app and 129 Functions tests on Node 24. Lint and both builds passed. Failed 0, skipped 0.
+- The 390 px picture kit confirmed Cancel and Close dismiss the recipe editor. A title edit saved successfully and a Firestore read returned the full synthetic card unchanged. Both screenshots were inspected. The Library capture shows partial items in the horizontal tab and filter rows. The emulator banner occupies the bottom of both views. The first picture run stopped during setup because Firestore initialization omitted its settings argument. After correcting the kit helper, the run reported `1 passed (18.9s)`.
+- BASE test lines changed 0. Tests used synthetic recipes. Production, real recipe cards, and the later import UI were outside this verification.
+
 ## 2026-11-20 VioMacro 1.0 G34 Old macro settings show real numbers
 
 W7-NEW-NAN (cause W7-NEW-NAN-CAUSE). Dashboard, Settings and the Planner generator read legacy macro settings through the same rule. An incomplete or missing percentage split uses 30/35/35. A complete split keeps zero values. A present gram map keeps finite parts and fills missing or invalid parts with zero. Settings saves a complete split and keeps an absent gram map unset. [PR #18](https://github.com/sararh95/VioMacro-App/pull/18)
