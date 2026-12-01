@@ -1,0 +1,107 @@
+{
+  "id": "MOCK-C",
+  "title": "Cloudberry Oat Whirl",
+  "description": "A thick, chilled cloudberry and oat smoothie poured over cold soy yogurt with a hint of green cardamom.",
+  "headnote": "Frozen berries chill and thicken the blender base in minutes, so the first glass is ready without any cooking or loose ice.",
+  "mealType": "smoothie",
+  "tags": [
+    "smoothie",
+    "no-cook",
+    "chilled",
+    "berries"
+  ],
+  "servings": 4,
+  "servingNote": "Makes 4 chilled glasses of about 280 ml each",
+  "nutritionHeading": "Per 1 glass (about 280 ml)",
+  "times": {
+    "prepMinutes": 6,
+    "cookMinutes": 0,
+    "totalMinutes": 6,
+    "firstServingMinutes": 4,
+    "timesAreEstimates": true,
+    "summary": "6 min prep, 0 min cook, first glass ready in 4 min"
+  },
+  "ingredients": [
+    {
+      "group": "Blender Base",
+      "item": "frozen cloudberries",
+      "quantity": "3",
+      "unit": "cups",
+      "altQuantity": "420",
+      "altUnit": "g",
+      "note": "straight from the freezer",
+      "scale": "batch"
+    },
+    {
+      "group": "Blender Base",
+      "item": "unsweetened oat drink",
+      "quantity": "3",
+      "unit": "cups",
+      "altQuantity": "720",
+      "altUnit": "ml",
+      "note": "well chilled",
+      "scale": "batch"
+    },
+    {
+      "group": "Per Glass",
+      "item": "plain soy yogurt spoonful",
+      "quantity": "2",
+      "unit": "Tbsp.",
+      "altQuantity": "30",
+      "altUnit": "g",
+      "note": "swirled into each glass",
+      "scale": "portion"
+    },
+    {
+      "group": "Blender Base",
+      "item": "ground green cardamom",
+      "quantity": "1/4",
+      "unit": "tsp.",
+      "altQuantity": "1",
+      "altUnit": "g",
+      "note": "keep constant regardless of batch size",
+      "scale": "none"
+    }
+  ],
+  "instructions": [
+    {
+      "step": "Blend the frozen cloudberries, chilled oat drink, and ground cardamom on high speed until completely smooth.",
+      "timer": 60
+    },
+    {
+      "step": "Spoon the plain soy yogurt into 4 cold glasses, pour the smoothie over top, and serve right away."
+    }
+  ],
+  "doAhead": [],
+  "notes": {
+    "tips": [
+      "Chill the glasses for 10 minutes first to keep the whirl thick."
+    ],
+    "whyItWorks": [
+      "Frozen fruit thickens the drink without diluting it with loose ice cubes."
+    ],
+    "storage": [
+      "Best poured right away; keeps chilled in a sealed bottle for up to 12 hours."
+    ],
+    "safety": [
+      "Keep the yogurt and blended drink refrigerated until serving."
+    ],
+    "nutrition": "Made-up test values for this sample card."
+  },
+  "nutritionPerServing": {
+    "calories": 185,
+    "protein": 6,
+    "carbs": 28,
+    "fat": 5,
+    "fiber": 0,
+    "sugars": null,
+    "saturatedFat": 1,
+    "sodium": null,
+    "atLeast": [
+      "protein"
+    ],
+    "sureness": "Made-up test values; protein is marked as a floor and sugars and sodium are null for testing."
+  },
+  "status": "untested",
+  "sourceRecord": "mock-sources/mock-c.md"
+}

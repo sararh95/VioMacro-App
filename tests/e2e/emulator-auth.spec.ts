@@ -10859,3 +10859,219 @@ test.describe('1.0 G34 Old macro settings show real numbers', () => {
     expect(dialogs).toEqual([]);
   });
 });
+
+test.describe('recipe-import W1 T4', () => {
+  const fixturePath = (id: string) => `tests/fixtures/recipe-cards/${id}.card.json`;
+  const importButton = (page: Page) => page.getByRole('button', { name: 'Import recipe files', exact: true });
+  const importPanel = (page: Page) => page.getByRole('dialog', { name: 'Import recipe files', exact: true });
+
+  async function openLibrary(page: Page, label: string) {
+    const account = await g4Account(page, 1280, `recipe-import-${label}`);
+    await page.goto('/recipes');
+    await expect(page.getByRole('heading', { name: 'My Kitchen', exact: true })).toBeVisible();
+    expect(await importButton(page).count(), 'Import recipe files button on the Recipes page').toBe(1);
+    await expect(importButton(page)).toBeEnabled();
+    return account;
+  }
+
+  function savedRecipe(db: Firestore, uid: string, id: string) {
+    return doc(db, 'users', uid, 'recipes', `card-${id}`);
+  }
+
+  async function savedIds(db: Firestore, uid: string) {
+    const snapshot = await getDocs(collection(db, 'users', uid, 'recipes'));
+    return snapshot.docs.map(item => item.id).sort();
+  }
+
+  async function photo(page: Page, id: string) {
+    const jpeg = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 2;
+      canvas.height = 2;
+      return canvas.toDataURL('image/jpeg').split(',')[1];
+    });
+    return { name: `${id}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(jpeg, 'base64') };
+  }
+
+  async function pick(
+    page: Page,
+    files: string[] | { name: string; mimeType: string; buffer: Buffer }[],
+  ) {
+    const panel = importPanel(page);
+    if (!await panel.isVisible()) await importButton(page).click();
+    await panel.getByLabel('Choose recipe files', { exact: true }).setInputFiles(files);
+    return panel;
+  }
+
+  async function importOne(page: Page, id: string) {
+    const panel = await pick(page, [fixturePath(id)]);
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('1 of 1 saved', { exact: true })).toBeVisible();
+    await expect(panel.getByText('1 of 1 match their cards', { exact: true })).toBeVisible();
+    return panel;
+  }
+
+  async function close(panel: Locator) {
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(panel).toBeHidden();
+  }
+
+  async function pickedCard(id: string) {
+    const { readFile } = await import('node:fs/promises');
+    return { name: `${id}.card.json`, mimeType: 'application/json', buffer: await readFile(fixturePath(id)) };
+  }
+
+  test('B1 saves three cards, reads them back, and refreshes the library', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'three');
+    const ids = ['MOCK-A', 'MOCK-B', 'MOCK-C'];
+    const panel = await pick(page, ids.map(fixturePath));
+    for (const id of ids) await expect(panel.getByText(`${id}: new`, { exact: true })).toBeVisible();
+    expect(await savedIds(client.db, uid)).toEqual([]);
+
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('3 of 3 saved', { exact: true })).toBeVisible();
+    await expect(panel.getByText('3 of 3 match their cards', { exact: true }), await panel.innerText()).toBeVisible();
+    expect(await savedIds(client.db, uid)).toEqual(ids.map(id => `card-${id}`));
+    await close(panel);
+    const titles = ['Amberleaf Hearth Pot with Sevenfold Herb Sauce', 'Goldgrain Seed Bites', 'Cloudberry Oat Whirl'];
+    for (const title of titles) await expect(page.getByText(title, { exact: true })).toBeVisible();
+  });
+
+  test('B2 re-importing the same cards keeps one recipe per id', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'repeat');
+    const ids = ['MOCK-A', 'MOCK-B', 'MOCK-C'];
+    let before: { id: string; title: string }[] = [];
+    for (const operation of ['new', 'update']) {
+      const panel = await pick(page, ids.map(fixturePath));
+      for (const id of ids) await expect(panel.getByText(new RegExp(`^${id}: ${operation}\\b`))).toBeVisible();
+      await panel.getByRole('button', { name: 'Import', exact: true }).click();
+      await expect(panel.getByText('3 of 3 saved', { exact: true })).toBeVisible();
+      await expect(panel.getByText('3 of 3 match their cards', { exact: true })).toBeVisible();
+
+      const snapshot = await getDocs(collection(client.db, 'users', uid, 'recipes'));
+      const records = snapshot.docs.map(item => ({ id: item.id, title: item.data().title }));
+      expect(records.map(item => item.id)).toEqual(ids.map(id => `card-${id}`));
+      if (operation === 'new') before = records;
+      else expect(records).toEqual(before);
+      await close(panel);
+    }
+  });
+
+  test('B3 previews title changes and preserves a favorite on re-import', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'favorite');
+    const id = 'MOCK-A';
+    const record = savedRecipe(client.db, uid, id);
+    await close(await importOne(page, id));
+    await page.getByRole('button', { name: 'Add to favorites: Amberleaf Hearth Pot with Sevenfold Herb Sauce' }).click();
+    await expect.poll(async () => (await getDoc(record)).data()?.isFavorite).toBe(true);
+
+    const original = await pickedCard(id);
+    const title = 'Amberleaf Hearth Pot, second edition';
+    const changed = { ...JSON.parse(original.buffer.toString('utf8')), title };
+    const panel = await pick(page, [{ ...original, buffer: Buffer.from(JSON.stringify(changed)) }]);
+    await expect(panel.getByText(/^MOCK-A: update.*title change/)).toBeVisible();
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('1 of 1 match their cards', { exact: true })).toBeVisible();
+    expect((await getDoc(record)).data()).toMatchObject({ title, isFavorite: true });
+    await close(panel);
+    await expect(page.getByRole('button', { name: `Remove from favorites: ${title}` })).toBeVisible();
+  });
+
+  test('B4 uploads a matching photo and keeps its URL on a later pick without a photo', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'photo');
+    const id = 'MOCK-B';
+    const record = savedRecipe(client.db, uid, id);
+    const panel = await pick(page, [await pickedCard(id), await photo(page, id), await photo(page, 'MOCK-X')]);
+    await expect(panel.getByText('photo MOCK-X.jpg: no card MOCK-X; not uploaded', { exact: true })).toBeVisible();
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('1 of 1 match their cards', { exact: true })).toBeVisible();
+    const imageUrl = (await getDoc(record)).data()?.imageUrl;
+    expect(imageUrl).toMatch(/^https?:\/\//);
+    expect((await listAll(ref(client.storage, `users/${uid}/recipes`))).items).toHaveLength(1);
+
+    await close(panel);
+    await importOne(page, id);
+    expect((await getDoc(record)).data()?.imageUrl).toBe(imageUrl);
+  });
+
+  test('B5 names the rejected card and saves the valid card in the same pick', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'partial');
+    const panel = await pick(page, ['MOCK-D', 'MOCK-A'].map(fixturePath));
+    await expect(panel.getByText('MOCK-D: error: unknown field mystery', { exact: true })).toBeVisible();
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('1 of 2 saved', { exact: true })).toBeVisible();
+    expect((await getDoc(savedRecipe(client.db, uid, 'MOCK-D'))).exists()).toBe(false);
+    expect((await getDoc(savedRecipe(client.db, uid, 'MOCK-A'))).exists()).toBe(true);
+  });
+
+  test('B6 removes the uploaded photo when the transaction fails', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'cleanup');
+    const id = 'MOCK-B';
+    const objects = async () => (await listAll(ref(client.storage, `users/${uid}/recipes`))).items.map(item => item.fullPath);
+    const before = await objects();
+    await setDevFailure(page, 'recipeImportSave');
+    const panel = await pick(page, [await pickedCard(id), await photo(page, id)]);
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('0 of 1 saved', { exact: true })).toBeVisible();
+    expect(await objects(), 'the failing import must leave no new uploaded photo').toEqual(before);
+    await expect(panel.getByText('MOCK-B: save failed; uploaded photo removed', { exact: true })).toBeVisible();
+    expect((await getDoc(savedRecipe(client.db, uid, id))).exists()).toBe(false);
+  });
+
+  test('B7 check only names a changed field and makes no write', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'check');
+    const id = 'MOCK-A';
+    await close(await importOne(page, id));
+    const record = savedRecipe(client.db, uid, id);
+    const { getDocFromServer, updateDoc } = await import('firebase/firestore');
+    const title = 'Edited outside the import dialog';
+    await updateDoc(record, { title, updatedAt: Timestamp.fromMillis(1) });
+    const before = (await getDocFromServer(record)).data();
+    const panel = await pick(page, [fixturePath(id)]);
+    await panel.getByRole('button', { name: 'Check only', exact: true }).click();
+    await expect(panel.getByText('0 of 1 match their cards', { exact: true })).toBeVisible();
+    await expect(panel.getByText(/^MOCK-A: title\b/)).toBeVisible();
+    expect((await getDocFromServer(record)).data()).toEqual(before);
+  });
+
+  test('B8 re-import carries a server-written embedding over unchanged', async ({ page, request }) => {
+    const { client, uid } = await openLibrary(page, 'embedding');
+    const id = 'MOCK-A';
+    await close(await importOne(page, id));
+    const { host, ports, projectId } = readEmulatorConfig();
+    const address = `http://${host}:${ports.firestore}/v1/projects/${projectId}/databases/(default)/documents/users/${uid}/recipes/card-${id}`;
+    const headers = { Authorization: 'Bearer owner' };
+    const embedding = { mapValue: { fields: {
+      __type__: { stringValue: '__vector__' },
+      value: { arrayValue: { values: [{ doubleValue: 0.25 }, { doubleValue: -0.5 }] } },
+    } } };
+    const seed = await request.patch(`${address}?updateMask.fieldPaths=embedding`, {
+      headers,
+      data: { fields: { embedding } },
+    });
+    expect(seed.ok(), await seed.text()).toBe(true);
+    await importOne(page, id);
+
+    const readBack = await request.get(address, { headers });
+    expect(readBack.ok(), await readBack.text()).toBe(true);
+    expect((await readBack.json()).fields.embedding).toEqual(embedding);
+    expect(await savedIds(client.db, uid)).toEqual([`card-${id}`]);
+  });
+
+  test('B9 a stale preview cannot overwrite a concurrent edit', async ({ page }) => {
+    const { client, uid } = await openLibrary(page, 'stale');
+    const id = 'MOCK-A';
+    await close(await importOne(page, id));
+    const panel = await pick(page, [fixturePath(id)]);
+    await expect(panel.getByText(/^MOCK-A: update\b/)).toBeVisible();
+    const record = savedRecipe(client.db, uid, id);
+    const { getDocFromServer, updateDoc } = await import('firebase/firestore');
+    const title = 'A different tab edited this title';
+    await updateDoc(record, { title, updatedAt: Timestamp.fromMillis(1) });
+
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('0 of 1 saved', { exact: true })).toBeVisible();
+    await expect(panel.getByText('MOCK-A: changed since the preview; pick again', { exact: true })).toBeVisible();
+    expect((await getDocFromServer(record)).data()?.title).toBe(title);
+  });
+});
