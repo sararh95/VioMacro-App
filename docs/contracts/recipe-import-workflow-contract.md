@@ -119,6 +119,25 @@ Rules or backend boundary:
 - Callable parser guardrails validate asset type/size/path before provider execution.
 - Live AI/provider behavior is not proven by local emulator mocks.
 
+## Recipe card fields
+
+All fields and all keys inside `times` and `notes` are optional. Firestore checks the type and length of each list. Zero is a recorded number, and null denotes an unknown nutrient value.
+
+| Field | Accepted values |
+| --- | --- |
+| `externalId` | String, 1–40 characters, using A–Z, a–z, 0–9, underscores, or hyphens. |
+| `headnote` | String, up to 3,000 characters. |
+| `servingNote`, `nutritionHeading`, `sourceRecord`, `nutritionSureness` | Strings, up to 1,000 characters each. |
+| `cardStatus` | String, up to 40 characters. |
+| `times` | Map with these keys only. `prepMinutes`, `cookMinutes`, `restMinutes`, `totalMinutes`, `activeMinutes`, and `firstServingMinutes` are numbers from 0 to 10,080. `includesMarinating` and `timesAreEstimates` are booleans. `summary` and `note` are strings up to 2,000 characters each. |
+| `doAhead` | List, up to 50 items. |
+| `notes` | Map with these keys only. `tips`, `whyItWorks`, `storage`, and `safety` are lists of up to 50 items each. `nutrition` is a string up to 3,000 characters. |
+| `fiber`, `sugars`, `saturatedFat` | Number from 0 to 1,000, or null. |
+| `sodium` | Number from 0 to 100,000 milligrams, or null. |
+| `nutritionAtLeast` | List, up to 10 items. |
+| `batchKind` | `fixed` or `base`. |
+| Ingredient `group`, `note`, `scale` | Optional ingredient metadata. `group` and `note` are strings. `scale` is `batch`, `portion`, or `none`. |
+
 ## States
 
 Empty route state:

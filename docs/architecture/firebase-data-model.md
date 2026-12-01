@@ -29,6 +29,17 @@ pantryItems
 folders
 ```
 
+## Recipe Documents
+
+Recipes under `users/{uid}/recipes/{recipeId}` can store the following optional recipe-card fields.
+
+- Identity and text — `externalId`, `headnote`, `servingNote`, `nutritionHeading`, `sourceRecord`, `cardStatus`, and `nutritionSureness`.
+- Preparation and yield — `times`, `doAhead`, `notes`, and `batchKind`.
+- Nutrition — `fiber`, `sugars`, `saturatedFat`, `sodium` (milligrams), and `nutritionAtLeast`. Zero is a recorded value. Null denotes an unknown nutrient value.
+- Ingredients can carry optional `group`, `note`, and `scale` values. Instructions use `{ step: string; timer?: number }`.
+
+The [Recipe Import workflow contract](../contracts/recipe-import-workflow-contract.md#recipe-card-fields) records the field types and limits.
+
 ## Storage Boundary
 
 User-uploaded recipe assets belong under:

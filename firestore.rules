@@ -20,6 +20,43 @@ service cloud.firestore {
       return value is string && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
     }
     
+    function isRecipeMinuteCount(value) {
+      return value is number && value >= 0 && value <= 10080;
+    }
+
+    function isValidRecipeTimes(value) {
+      return value is map
+          && value.keys().hasOnly([
+            'prepMinutes', 'cookMinutes', 'restMinutes', 'totalMinutes',
+            'activeMinutes', 'firstServingMinutes', 'includesMarinating',
+            'timesAreEstimates', 'summary', 'note'
+          ])
+          && (!('prepMinutes' in value) || isRecipeMinuteCount(value.prepMinutes))
+          && (!('cookMinutes' in value) || isRecipeMinuteCount(value.cookMinutes))
+          && (!('restMinutes' in value) || isRecipeMinuteCount(value.restMinutes))
+          && (!('totalMinutes' in value) || isRecipeMinuteCount(value.totalMinutes))
+          && (!('activeMinutes' in value) || isRecipeMinuteCount(value.activeMinutes))
+          && (!('firstServingMinutes' in value) || isRecipeMinuteCount(value.firstServingMinutes))
+          && (!('includesMarinating' in value) || value.includesMarinating is bool)
+          && (!('timesAreEstimates' in value) || value.timesAreEstimates is bool)
+          && (!('summary' in value) || (value.summary is string && value.summary.size() <= 2000))
+          && (!('note' in value) || (value.note is string && value.note.size() <= 2000));
+    }
+
+    function isValidRecipeNotes(value) {
+      return value is map
+          && value.keys().hasOnly(['tips', 'whyItWorks', 'storage', 'safety', 'nutrition'])
+          && (!('tips' in value) || (value.tips is list && value.tips.size() <= 50))
+          && (!('whyItWorks' in value) || (value.whyItWorks is list && value.whyItWorks.size() <= 50))
+          && (!('storage' in value) || (value.storage is list && value.storage.size() <= 50))
+          && (!('safety' in value) || (value.safety is list && value.safety.size() <= 50))
+          && (!('nutrition' in value) || (value.nutrition is string && value.nutrition.size() <= 3000));
+    }
+
+    function isNullableRecipeNutrient(value, ceiling) {
+      return value == null || (value is number && value >= 0 && value <= ceiling);
+    }
+
     // Helper function: Validate recipe data structure
     function isValidRecipe() {
       let data = request.resource.data;
@@ -46,6 +83,22 @@ service cloud.firestore {
             'originalAssetPath',
             'originalAssetType',
             'micronutrients',
+            'externalId',
+            'headnote',
+            'servingNote',
+            'nutritionHeading',
+            'sourceRecord',
+            'cardStatus',
+            'times',
+            'doAhead',
+            'notes',
+            'fiber',
+            'sugars',
+            'saturatedFat',
+            'sodium',
+            'nutritionAtLeast',
+            'nutritionSureness',
+            'batchKind',
             'embedding'
           ])
           && data.keys().hasAll([
@@ -86,6 +139,27 @@ service cloud.firestore {
           && (!('originalAssetUrl' in data) || isSafeHttpsUrl(data.originalAssetUrl))
           && (!('originalAssetPath' in data) || (data.originalAssetPath is string && data.originalAssetPath.size() <= 1000))
           && (!('originalAssetType' in data) || data.originalAssetType in ['image', 'pdf'])
+          && (!('externalId' in data) || (
+            data.externalId is string
+            && data.externalId.size() >= 1
+            && data.externalId.size() <= 40
+            && data.externalId.matches('^[A-Za-z0-9_-]+$')
+          ))
+          && (!('headnote' in data) || (data.headnote is string && data.headnote.size() <= 3000))
+          && (!('servingNote' in data) || (data.servingNote is string && data.servingNote.size() <= 1000))
+          && (!('nutritionHeading' in data) || (data.nutritionHeading is string && data.nutritionHeading.size() <= 1000))
+          && (!('sourceRecord' in data) || (data.sourceRecord is string && data.sourceRecord.size() <= 1000))
+          && (!('cardStatus' in data) || (data.cardStatus is string && data.cardStatus.size() <= 40))
+          && (!('times' in data) || isValidRecipeTimes(data.times))
+          && (!('doAhead' in data) || (data.doAhead is list && data.doAhead.size() <= 50))
+          && (!('notes' in data) || isValidRecipeNotes(data.notes))
+          && (!('fiber' in data) || isNullableRecipeNutrient(data.fiber, 1000))
+          && (!('sugars' in data) || isNullableRecipeNutrient(data.sugars, 1000))
+          && (!('saturatedFat' in data) || isNullableRecipeNutrient(data.saturatedFat, 1000))
+          && (!('sodium' in data) || isNullableRecipeNutrient(data.sodium, 100000))
+          && (!('nutritionAtLeast' in data) || (data.nutritionAtLeast is list && data.nutritionAtLeast.size() <= 10))
+          && (!('nutritionSureness' in data) || (data.nutritionSureness is string && data.nutritionSureness.size() <= 1000))
+          && (!('batchKind' in data) || data.batchKind in ['fixed', 'base'])
           && (!('micronutrients' in data) || (
             data.micronutrients is map
             && data.micronutrients.keys().hasOnly(['vitaminA', 'vitaminC', 'calcium', 'iron'])
