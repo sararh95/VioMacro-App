@@ -62,7 +62,9 @@ async function saveRecipeCard(uid: string, entry: Importable): Promise<string[]>
             const file = new File([photo.file], `card-${card.id}-${crypto.randomUUID()}.${photo.extension}`, {
                 type: photo.contentType,
             });
-            const upload = await uploadRecipeAsset(uid, file, path => { uploadedPath = path; });
+            const upload = await uploadRecipeAsset(uid, file, {
+                onUploaded: path => { uploadedPath = path; },
+            });
             photoUrl = upload.url;
         }
         await runTransaction(db, async transaction => {

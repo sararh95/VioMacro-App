@@ -302,13 +302,15 @@ async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: (
 export async function uploadRecipeAsset(
     userId: string,
     file: File,
-    onUploaded?: (storagePath: string) => void,
+    namedUpload?: { onUploaded: (storagePath: string) => void },
 ): Promise<{ url: string; storagePath: string }> {
-    const storagePath = recipeAssetStoragePath(userId, file.name);
+    const storagePath = namedUpload
+        ? `${recipesCollection(db, userId).path}/${file.name}`
+        : recipeAssetStoragePath(userId, file.name);
     const storageRef = ref(storage, storagePath);
 
     await uploadBytes(storageRef, file);
-    onUploaded?.(storagePath);
+    namedUpload?.onUploaded(storagePath);
     const url = await getDownloadURL(storageRef);
 
     return { url, storagePath };

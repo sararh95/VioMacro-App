@@ -10987,7 +10987,9 @@ test.describe('recipe-import W1 T4', () => {
     await expect(panel.getByText('1 of 1 match their cards', { exact: true })).toBeVisible();
     const imageUrl = (await getDoc(record)).data()?.imageUrl;
     expect(imageUrl).toMatch(/^https?:\/\//);
-    expect((await listAll(ref(client.storage, `users/${uid}/recipes`))).items).toHaveLength(1);
+    const photos = (await listAll(ref(client.storage, `users/${uid}/recipes`))).items;
+    expect(photos).toHaveLength(1);
+    expect(photos[0].name).toMatch(/^card-MOCK-B-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.jpg$/);
 
     await close(panel);
     await importOne(page, id);
