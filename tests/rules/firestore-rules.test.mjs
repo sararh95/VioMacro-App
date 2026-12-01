@@ -822,3 +822,139 @@ describe('Firestore rules: recipes', () => {
     );
   });
 });
+
+describe('recipe-import W1 T3: card map', () => {
+  const madeUpCard = {
+    id: 'test_bean-bowl_1',
+    title: 'Test Bean Bowl',
+    description: 'A bowl made for this test.',
+    headnote: 'Warm beans for a sample meal.',
+    mealType: 'dinner',
+    tags: ['Test tag'],
+    servings: 2,
+    servingNote: 'Divide between two bowls.',
+    nutritionHeading: 'Per bowl',
+    status: 'reviewed',
+    sourceRecord: 'Synthetic fixture',
+    batchKind: 'fixed',
+    times: {
+      prepMinutes: 10,
+      cookMinutes: 5,
+      restMinutes: 0,
+      totalMinutes: 15,
+      activeMinutes: 10,
+      firstServingMinutes: 15,
+      includesMarinating: false,
+      timesAreEstimates: true,
+      summary: 'Ready in 15 minutes.',
+      note: 'Allow extra time for dry beans.',
+    },
+    ingredients: [{
+      item: 'Beans',
+      quantity: '2',
+      unit: 'cups',
+      altQuantity: '480',
+      altUnit: 'ml',
+      swaps: ['Lentils'],
+      group: 'Bowl',
+      note: 'Drained',
+      scale: 'batch',
+      amount: '2 cups',
+    }],
+    instructions: [{ step: 'Warm the beans.', timer: 5 }],
+    doAhead: ['Drain the beans.'],
+    notes: {
+      tips: ['Use a wide pan.'],
+      whyItWorks: ['The beans heat evenly.'],
+      storage: ['Chill leftovers.'],
+      safety: ['Use clean utensils.'],
+      nutrition: 'Values are estimates.',
+    },
+    nutritionPerServing: {
+      calories: 240,
+      protein: 12,
+      carbs: 36,
+      fat: 6,
+      fiber: 8,
+      sugars: null,
+      saturatedFat: 0,
+      sodium: 250,
+      atLeast: ['fiber'],
+      sureness: 'Estimated from the ingredients.',
+    },
+  };
+  const cardRecipe = { ...validRecipe, card: madeUpCard };
+
+  test('T3-1 saves a full card map, updates its headnote and replaces the recipe', async () => {
+    const recipeRef = doc(authedDb('owner'), 'users/owner/recipes/t3-1-full-card');
+    await assertSucceeds(setDoc(recipeRef, cardRecipe));
+    await assertSucceeds(updateDoc(recipeRef, { 'card.headnote': 'An updated test headnote.' }));
+    await assertSucceeds(setDoc(recipeRef, cardRecipe));
+  });
+
+  test('T3-2 refuses card values that are strings, lists or numbers', async () => {
+    const ownerDb = authedDb('owner');
+    const invalidCards = { string: 'A card', list: ['A card'], number: 42 };
+    for (const [type, card] of Object.entries(invalidCards)) {
+      await assertSucceeds(
+        setDoc(doc(ownerDb, 'users/owner/recipes/t3-2-valid-' + type), cardRecipe)
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'users/owner/recipes/t3-2-invalid-' + type), { ...cardRecipe, card })
+      );
+    }
+  });
+
+  test('T3-3 accepts a 40-key card and refuses a 41-key card', async () => {
+    const ownerDb = authedDb('owner');
+    const filler = Object.fromEntries(
+      Array.from({ length: 40 - Object.keys(madeUpCard).length }, (_, index) => [
+        'testKey' + index, 'Synthetic value',
+      ])
+    );
+    const cardAtLimit = { ...madeUpCard, ...filler };
+
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users/owner/recipes/t3-3-max-card'), { ...cardRecipe, card: cardAtLimit })
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users/owner/recipes/t3-3-over-max-card'), {
+        ...cardRecipe,
+        card: { ...cardAtLimit, extraKey: 'One over the limit' },
+      })
+    );
+  });
+
+  test('T3-4 refuses an unknown top-level key alongside card', async () => {
+    const ownerDb = authedDb('owner');
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users/owner/recipes/t3-4-valid'), cardRecipe)
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users/owner/recipes/t3-4-unknown-key'), {
+        ...cardRecipe,
+        mystery: true,
+      })
+    );
+  });
+
+  test('T3-5 the old recipe shape still saves and updates', async () => {
+    const recipeRef = doc(authedDb('owner'), 'users/owner/recipes/t3-5-legacy');
+    await assertSucceeds(setDoc(recipeRef, validRecipe));
+    await assertSucceeds(updateDoc(recipeRef, { title: 'Renamed legacy bowl' }));
+  });
+
+  test('T3-6 protects embeddings on recipes with a card', async () => {
+    const ownerDb = authedDb('owner');
+    const cardWithEmbedding = { ...cardRecipe, embedding: [0.1, 0.2, 0.3] };
+    await assertFails(
+      setDoc(doc(ownerDb, 'users/owner/recipes/t3-6-client-embedding'), cardWithEmbedding)
+    );
+
+    const seededPath = 'users/owner/recipes/t3-6-seeded-embedding';
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), seededPath), cardWithEmbedding);
+    });
+    await assertSucceeds(updateDoc(doc(ownerDb, seededPath), { title: 'Renamed test bean bowl' }));
+  });
+});

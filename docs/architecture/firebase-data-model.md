@@ -29,6 +29,10 @@ pantryItems
 folders
 ```
 
+## Recipe Documents
+
+A recipe under `users/{uid}/recipes/{recipeId}` can carry an optional `card` map containing the complete recipe-card JSON. The recipe’s top-level fields serve the existing app workflows. Firestore accepts a `card` map of at most 40 keys. The [Recipe Import workflow contract](../contracts/recipe-import-workflow-contract.md#recipe-card-fields) defines field projection and validation ownership.
+
 ## Storage Boundary
 
 User-uploaded recipe assets belong under:

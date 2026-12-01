@@ -119,6 +119,18 @@ Rules or backend boundary:
 - Callable parser guardrails validate asset type/size/path before provider execution.
 - Live AI/provider behavior is not proven by local emulator mocks.
 
+## Recipe card fields
+
+The optional `card` map holds the recipe-card JSON exactly as supplied. The import workflow validates the card fields before saving. Firestore checks that `card` is a map with at most 40 keys.
+
+| Card field | Saved recipe field |
+| --- | --- |
+| `title`, `description`, `mealType`, `tags`, `servings`, `ingredients`, `instructions` | Fields of the same name |
+| `times.cookMinutes` | `cookTime` |
+| `nutritionPerServing.calories`, `protein`, `carbs`, `fat` within `nutritionPerServing` | `calories`, `protein`, `carbs`, `fat` |
+
+The saved recipe uses `source: 'imported'`.
+
 ## States
 
 Empty route state:
