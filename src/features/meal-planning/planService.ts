@@ -20,6 +20,7 @@ export interface MealPlanMeal {
     fat: number;
     calories: number;
     recipeId?: string;
+    cookDate?: string;
     isEaten?: boolean;
 }
 

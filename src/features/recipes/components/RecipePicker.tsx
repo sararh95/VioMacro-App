@@ -10,9 +10,10 @@ interface RecipePickerProps {
     onSelect: (recipe: Recipe) => void;
     title?: string;
     filterMealType?: string; // e.g. 'breakfast'
+    hideBase?: boolean;
 }
 
-export default function RecipePicker({ isOpen, onClose, onSelect, title, filterMealType }: RecipePickerProps) {
+export default function RecipePicker({ isOpen, onClose, onSelect, title, filterMealType, hideBase }: RecipePickerProps) {
     const { user } = useAuth();
     const [recipes, setRecipes] = useState<Recipe[]>([]);
     const [loading, setLoading] = useState(true);
@@ -50,7 +51,7 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
     const filteredRecipes = recipes.filter(r => {
         const matchesSearch = r.title.toLowerCase().includes(searchTerm.toLowerCase());
         const matchesType = filterMealType ? r.mealType === filterMealType : true;
-        return matchesSearch && matchesType;
+        return matchesSearch && matchesType && (!hideBase || r.card?.batchKind !== 'base');
     });
 
     if (!isOpen) return null;

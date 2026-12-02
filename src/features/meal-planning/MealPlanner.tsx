@@ -2,6 +2,8 @@ import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
 import { getRecipes, getRecipe, type Recipe } from '../recipes/recipeService';
+import { batchBehavior } from '../recipes/card-view/portions';
+import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
 import { createEmptyPlan } from './lib/plan-generator';
 import {
     MEAL_PLANNER_VIEW_DATE_KEY, encodePlannerWeekChoice, isPlannerWeekOutdated, renewPlannerWeekChoice,
@@ -216,9 +218,13 @@ function MealPlannerScreen() {
     const displayPlanRef = useRef(displayPlan);
     const viewWeekRef = useRef(getWeekStartKey(viewDate));
     const cloneRequestRef = useRef(0);
+    const recipeRequestRef = useRef(0);
     displayPlanRef.current = displayPlan;
     viewWeekRef.current = getWeekStartKey(viewDate);
-    useEffect(() => () => { cloneRequestRef.current += 1; }, []);
+    useEffect(() => () => {
+        cloneRequestRef.current += 1;
+        recipeRequestRef.current += 1;
+    }, []);
 
     // Prompt State
     const [promptModalOpen, setPromptModalOpen] = useState(false);
@@ -283,7 +289,8 @@ function MealPlannerScreen() {
         setPlannerNotice(null);
         try {
             const targetStartDate = getStartOfWeek(viewDate);
-            const previousWeekStart = addDays(targetStartDate, -7);
+            const weekDays = 7;
+            const previousWeekStart = addDays(targetStartDate, -weekDays);
             const previousPlan = await getMealPlanByDate(user.uid, getWeekStartKey(previousWeekStart));
 
             if (request !== cloneRequestRef.current || viewWeekRef.current !== startingWeek
@@ -306,7 +313,7 @@ function MealPlannerScreen() {
                 && !window.confirm('Replace this week with last week’s plan? Your current changes will be replaced.')) return;
 
             const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-            const clonedDays = Array.from({ length: 7 }, (_, i) => {
+            const clonedDays = Array.from({ length: weekDays }, (_, i) => {
                 const sourceDay = previousPlan.days[i];
                 const newDate = new Date(targetStartDate);
                 newDate.setDate(targetStartDate.getDate() + i);
@@ -319,7 +326,10 @@ function MealPlannerScreen() {
                     date: toLocalDateKey(newDate),
                     dayName: sourceDay?.dayName || dayNames[i],
                     totalCalories: sourceDay?.totalCalories || 0,
-                    meals: (sourceDay?.meals || []).map(m => ({ ...m, isEaten: false, id: crypto.randomUUID() })) // Reset status
+                    meals: (sourceDay?.meals || []).map(m => ({
+                        ...m, isEaten: false, id: crypto.randomUUID(),
+                        ...(m.cookDate && { cookDate: shiftCookDate(m.cookDate, weekDays) }),
+                    }))
                 };
             });
 
@@ -360,6 +370,7 @@ function MealPlannerScreen() {
 
         const newPlan = { ...displayPlan, days: displayPlan.days.map(day => ({ ...day, meals: [...day.meals] })) };
         const targetType = batchMealType || 'lunch';
+        const cookDate = batchBehavior(recipe) === 'scales' ? cookDateFor(newPlan.weekStart) : undefined;
 
         // Update ALL slots for the valid type
         newPlan.days.forEach((day) => {
@@ -376,7 +387,8 @@ function MealPlannerScreen() {
                 carbs: recipe.carbs,
                 fat: recipe.fat,
                 imageUrl: recipe.imageUrl,
-                tag: recipe.tags[0]
+                tag: recipe.tags[0],
+                ...(cookDate && { cookDate }),
             };
 
             meals.push(newMeal);
@@ -718,9 +730,12 @@ function MealPlannerScreen() {
     const handleMealClick = async (meal: MealPlanMeal) => {
         const recipeLookupId = meal.recipeId || meal.id;
         if (!user || !recipeLookupId) return;
+        const request = ++recipeRequestRef.current;
         try {
             // Attempt to fetch full recipe details if it's a real recipe
             const recipe = await getRecipe(user.uid, recipeLookupId);
+            if (request !== recipeRequestRef.current) return;
+            setCookingServings(undefined);
             if (recipe) {
                 setSelectedRecipe(recipe);
             } else {
@@ -745,6 +760,7 @@ function MealPlannerScreen() {
                 });
             }
         } catch (err) {
+            if (request !== recipeRequestRef.current) return;
             // AUD-084: this was console.log (not even .error) with no user-facing
             // message, so a failed read looked exactly like a dead button.
             console.error('Could not load recipe details', err);
@@ -1439,8 +1455,16 @@ function MealPlannerScreen() {
             {/* Recipe Detail Modal */}
             {selectedRecipe && !showGuidedCooking && (
                 <RecipeDetail
+                    key={selectedRecipe.id}
                     recipe={selectedRecipe}
-                    onClose={() => setSelectedRecipe(null)}
+                    plannedMeals={selectedRecipe.card && selectedRecipe.id && cookingServings === undefined
+                        ? plannedMealCount(displayPlan, selectedRecipe.id) : undefined}
+                    initialPortions={selectedRecipe.card ? cookingServings : undefined}
+                    onClose={() => {
+                        recipeRequestRef.current += 1;
+                        setSelectedRecipe(null);
+                        setCookingServings(undefined);
+                    }}
                     onStartCooking={servings => { setCookingServings(servings); setShowGuidedCooking(true); }}
                 />
             )}
@@ -1509,6 +1533,7 @@ function MealPlannerScreen() {
                 onSelect={handleBatchSelect}
                 title={`Select Batch ${batchMealType.charAt(0).toUpperCase() + batchMealType.slice(1)} for the Week`}
                 filterMealType={batchMealType}
+                hideBase
             />
 
             {/* Plan Wizard (for Regenerate from toolbar) - REMOVED DUPLICATE */}
@@ -1759,7 +1784,7 @@ function DayColumn({ day, dayIndex, dailyTargets, onMealClick, onAddMeal, onTogg
     }
 
     return (
-        <div className="flex flex-col gap-4">
+        <div data-testid={`day-${day.date}`} className="flex flex-col gap-4">
             {/* Day Header */}
             <div className="px-1">
                 <p className="text-xs font-bold uppercase tracking-widest text-text-secondary mb-1">{day.dayName}</p>
@@ -1817,6 +1842,7 @@ function DayColumn({ day, dayIndex, dailyTargets, onMealClick, onAddMeal, onTogg
                                 tea ? (
                                     <MealCard
                                         meal={tea}
+                                        dayDate={day.date}
                                         onClick={() => onMealClick(tea)}
                                         onSwap={() => onAddMeal(dayIndex, 'tea', tea.id)}
                                         onToggle={() => onToggleStatus(tea.id)}
@@ -1831,6 +1857,7 @@ function DayColumn({ day, dayIndex, dailyTargets, onMealClick, onAddMeal, onTogg
                                 smoothie ? (
                                     <MealCard
                                         meal={smoothie}
+                                        dayDate={day.date}
                                         onClick={() => onMealClick(smoothie)}
                                         onSwap={() => onAddMeal(dayIndex, 'smoothie', smoothie.id)}
                                         onToggle={() => onToggleStatus(smoothie.id)}
@@ -1846,6 +1873,7 @@ function DayColumn({ day, dayIndex, dailyTargets, onMealClick, onAddMeal, onTogg
                 {breakfast ? (
                     <MealCard
                         meal={breakfast}
+                        dayDate={day.date}
                         onClick={() => onMealClick(breakfast)}
                         onSwap={() => onAddMeal(dayIndex, 'breakfast', breakfast.id)}
                         onToggle={() => onToggleStatus(breakfast.id)}
@@ -1857,6 +1885,7 @@ function DayColumn({ day, dayIndex, dailyTargets, onMealClick, onAddMeal, onTogg
                 {lunch ? (
                     <MealCard
                         meal={lunch}
+                        dayDate={day.date}
                         onClick={() => onMealClick(lunch)}
                         onSwap={() => onAddMeal(dayIndex, 'lunch', lunch.id)}
                         onToggle={() => onToggleStatus(lunch.id)}
@@ -1868,6 +1897,7 @@ function DayColumn({ day, dayIndex, dailyTargets, onMealClick, onAddMeal, onTogg
                 {dinner ? (
                     <MealCard
                         meal={dinner}
+                        dayDate={day.date}
                         onClick={() => onMealClick(dinner)}
                         onSwap={() => onAddMeal(dayIndex, 'dinner', dinner.id)}
                         onToggle={() => onToggleStatus(dinner.id)}
@@ -1881,6 +1911,7 @@ function DayColumn({ day, dayIndex, dailyTargets, onMealClick, onAddMeal, onTogg
                     <SnackCard
                         key={snack.id || i}
                         meal={snack}
+                        dayDate={day.date}
                         onToggle={() => onToggleStatus(snack.id)}
                         // For SnackCard we might need onSwap too if we want to replace
                         onSwap={() => onAddMeal(dayIndex, 'snack', snack.id)}
@@ -1904,14 +1935,16 @@ function EmptySlotButton({ type, onClick }: { type: string, onClick: () => void 
 }
 
 // Meal Card Component (Compact Version)
-function MealCard({ meal, onClick, onSwap, onToggle }: {
+function MealCard({ meal, dayDate, onClick, onSwap, onToggle }: {
     meal: MealPlanMeal;
+    dayDate: string;
     onClick?: () => void;
     onSwap?: () => void;
     onToggle?: () => void;
 }) {
     const mealLabel = meal.type.charAt(0).toUpperCase() + meal.type.slice(1);
     const isEaten = meal.isEaten || false;
+    const note = freezeNote(dayDate, meal.cookDate);
 
     // AUD-118: six Unsplash stock photos used to stand in for meals with no
     // image of their own. Replaced with a tint generated from the meal's macros.
@@ -1959,6 +1992,7 @@ function MealCard({ meal, onClick, onSwap, onToggle }: {
                     <span className="flex items-center gap-0.5"><span className="w-1 h-1 rounded-full bg-primary"></span>{meal.calories} kcal</span>
                     <span>P: {meal.protein}g</span>
                 </div>
+                {note && <p className="mt-1 text-[10px] text-text-secondary">{note}</p>}
             </div>
 
             {/* Quick Actions overlay on hover */}
@@ -1976,8 +2010,14 @@ function MealCard({ meal, onClick, onSwap, onToggle }: {
 }
 
 // Snack Card Component
-function SnackCard({ meal, onToggle, onSwap }: { meal: MealPlanMeal; onToggle?: () => void; onSwap?: () => void }) {
+function SnackCard({ meal, dayDate, onToggle, onSwap }: {
+    meal: MealPlanMeal;
+    dayDate: string;
+    onToggle?: () => void;
+    onSwap?: () => void;
+}) {
     const isEaten = meal.isEaten || false;
+    const note = freezeNote(dayDate, meal.cookDate);
     return (
         <div
             onClick={(e) => { e.stopPropagation(); onSwap?.(); }}
@@ -2001,6 +2041,7 @@ function SnackCard({ meal, onToggle, onSwap }: { meal: MealPlanMeal; onToggle?: 
                 <span className={`material-symbols-outlined text-lg ${isEaten ? 'opacity-0' : 'text-text-secondary [@media(hover:none)]:opacity-0'}`}>local_drink</span>
             </div>
             <p className="text-xs text-text-secondary">{meal.protein}g Protein • {meal.calories} kcal</p>
+            {note && <p className="mt-1 text-xs text-text-secondary">{note}</p>}
         </div>
     );
 }
