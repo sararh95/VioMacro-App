@@ -909,7 +909,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                                         {/* Content */}
                                         <div className="flex flex-col gap-3 p-4 flex-1">
                                             <div>
-                                                <h3 className="text-lg font-bold text-white group-hover:text-primary transition-colors line-clamp-2">{recipe.title}</h3>
+                                                <h3 className="text-lg font-bold text-white group-hover:text-primary transition-colors line-clamp-2 xl:text-base">{recipe.title}</h3>
                                                 <p className="text-xs text-text-secondary mt-1 capitalize">
                                                     {recipe.mealType}
                                                     {recipe.tags?.[0] && recipe.tags[0].toLowerCase() !== recipe.mealType.toLowerCase() && (' • ' + recipe.tags[0])}
