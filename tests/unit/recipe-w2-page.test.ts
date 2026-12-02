@@ -347,12 +347,13 @@ test('U12 recipe card detail shows edited servings, cook time and tags alongside
     const recipe = savedCard('MOCK-A');
     const servingsNote = 'Changed in the app. The card says 7 servings.';
     const cookNote = "Cook time changed in the app. The card says 55 min; the other times are the card's.";
-    const original = visibleText(render(recipe));
+    const detailText = (html: string) => visibleText(html).replaceAll('&#x27;', "'");
+    const original = detailText(render(recipe));
     assert.ok(!original.includes(servingsNote));
     assert.ok(!original.includes(cookNote));
 
     const edited = render({ ...recipe, servings: 5, cookTime: 12, tags: ['quick'] });
-    const text = visibleText(edited);
+    const text = detailText(edited);
     const tags = edited.match(/<ul\b[^>]*aria-label="Recipe tags"[^>]*>(.*?)<\/ul>/s)?.[1] ?? '';
     assert.deepEqual({
         servings: /<span\b[^>]*>5 servings<\/span>/.test(edited),
