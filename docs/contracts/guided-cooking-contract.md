@@ -4,7 +4,7 @@ G7, 2026-10-27. Status: [PR17](https://github.com/sararh95/VioMacro/pull/17) mer
 
 The user can enter cooking safely for a recipe with no saved preparation steps, see a positive first-step timer before touching Reset, and trust active controls. Recipes may legitimately omit instructions or save an empty list; this repair must not reject those recipes or invent preparation steps. Full Recipe should use the existing return-to-detail callback. Video is not implemented in the recipe model/player, so Replay must be visibly unavailable/Coming Soon.
 
-Update 2026-12-02 (PR #23): a step with no timer, or a timer of 0, shows no timer block. The Replay Video placeholder is removed, so the sentence above about Replay no longer applies. Timers on steps with a duration work as before.
+Update 2026-12-02 (PR #23): a step with no timer, or a timer of 0, shows no timer block. The Replay Video placeholder is removed, so the sentence above about Replay no longer applies. Timers on steps with a duration above 0 work as before.
 
 1. [x] Reproduce each bug in actual Codex Chrome on unchanged source at desktop and390px; record route, actions, screenshots and saved-value/console evidence. Preserve fixtures and expected failure evidence.
 2. [x] Add actual-component unit and emulator interaction regressions, run them against unchanged owning code and record meaningful failures for each bug before implementation.
