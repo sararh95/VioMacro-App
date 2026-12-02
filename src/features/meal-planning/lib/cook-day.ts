@@ -18,7 +18,10 @@ export function freezeNote(dayDate?: string | null, cookDate?: string | null): s
     const day = readDate(dayDate);
     const cooked = readDate(cookDate);
     if (!day || !cooked) return null;
-    return day >= addDays(cooked, 4) && day <= addDays(cooked, 7) ? 'Freeze on cook day' : null;
+    const dayKey = toLocalDateKey(day);
+    const firstFreezeDay = toLocalDateKey(addDays(cooked, 4));
+    const lastFreezeDay = toLocalDateKey(addDays(cooked, 7));
+    return dayKey >= firstFreezeDay && dayKey <= lastFreezeDay ? 'Freeze on cook day' : null;
 }
 
 export function shiftCookDate(cookDate: string, days: number): string {

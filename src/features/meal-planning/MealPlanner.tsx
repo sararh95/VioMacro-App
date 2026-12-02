@@ -218,9 +218,13 @@ function MealPlannerScreen() {
     const displayPlanRef = useRef(displayPlan);
     const viewWeekRef = useRef(getWeekStartKey(viewDate));
     const cloneRequestRef = useRef(0);
+    const recipeRequestRef = useRef(0);
     displayPlanRef.current = displayPlan;
     viewWeekRef.current = getWeekStartKey(viewDate);
-    useEffect(() => () => { cloneRequestRef.current += 1; }, []);
+    useEffect(() => () => {
+        cloneRequestRef.current += 1;
+        recipeRequestRef.current += 1;
+    }, []);
 
     // Prompt State
     const [promptModalOpen, setPromptModalOpen] = useState(false);
@@ -726,9 +730,11 @@ function MealPlannerScreen() {
     const handleMealClick = async (meal: MealPlanMeal) => {
         const recipeLookupId = meal.recipeId || meal.id;
         if (!user || !recipeLookupId) return;
+        const request = ++recipeRequestRef.current;
         try {
             // Attempt to fetch full recipe details if it's a real recipe
             const recipe = await getRecipe(user.uid, recipeLookupId);
+            if (request !== recipeRequestRef.current) return;
             setCookingServings(undefined);
             if (recipe) {
                 setSelectedRecipe(recipe);
@@ -754,6 +760,7 @@ function MealPlannerScreen() {
                 });
             }
         } catch (err) {
+            if (request !== recipeRequestRef.current) return;
             // AUD-084: this was console.log (not even .error) with no user-facing
             // message, so a failed read looked exactly like a dead button.
             console.error('Could not load recipe details', err);
@@ -1448,11 +1455,13 @@ function MealPlannerScreen() {
             {/* Recipe Detail Modal */}
             {selectedRecipe && !showGuidedCooking && (
                 <RecipeDetail
+                    key={selectedRecipe.id}
                     recipe={selectedRecipe}
                     plannedMeals={selectedRecipe.card && selectedRecipe.id && cookingServings === undefined
                         ? plannedMealCount(displayPlan, selectedRecipe.id) : undefined}
                     initialPortions={selectedRecipe.card ? cookingServings : undefined}
                     onClose={() => {
+                        recipeRequestRef.current += 1;
                         setSelectedRecipe(null);
                         setCookingServings(undefined);
                     }}

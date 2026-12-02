@@ -339,6 +339,7 @@ test.describe('recipe-w3-planner', () => {
             const week = getStartOfWeek();
             const uid = await login(page, width);
             await seedPlan(uid, week);
+            await planCompanionRecipe(uid, week, 'lunch', [0, 1]);
             await page.goto('/plan');
 
             const detail = await openBatchDetail(page, week);
@@ -354,8 +355,145 @@ test.describe('recipe-w3-planner', () => {
 
             await closeDetail(page).click();
             await expect(closeDetail(page)).toBeHidden();
+            await mealHeading(dayColumn(page, week, 0), companion.card.title).click();
+            await expect(servings(closeDetail(page).locator('..')), 'another recipe opens at its two planned servings').toHaveText('2 servings');
+            await closeDetail(page).click();
+            await expect(closeDetail(page)).toBeHidden();
             const reopened = await openBatchDetail(page, week);
             await expect(servings(reopened), 'reopening uses the week’s planned servings').toHaveText('7 servings');
         });
     }
+});
+
+const companion = fixture('MOCK-G');
+const companionRecipeId = 'card-' + companion.card.id;
+const batchRecipeId = 'card-' + batch.card.id;
+
+async function updateFixtureMeals(
+    uid: string, week: Date, update: (meals: MealPlanMeal[], day: number) => MealPlanMeal[],
+) {
+    await withFixtures(async context => {
+        const plan = context.firestore().doc('users/' + uid + '/mealPlans/' + toLocalDateKey(week));
+        const saved = (await plan.get()).data();
+        const days = saved?.days as import('../../src/features/meal-planning/planService').MealPlanDay[];
+        await plan.update({ days: days.map((day, index) => {
+            const meals = update(day.meals, index);
+            return { ...day, meals, totalCalories: meals.reduce((sum, meal) => sum + meal.calories, 0) };
+        }) });
+    });
+}
+
+async function planCompanionRecipe(uid: string, week: Date, type: 'dinner' | 'lunch', days: number[]) {
+    await withFixtures(async context => {
+        const recipe = context.firestore().doc('users/' + uid + '/recipes/' + companionRecipeId);
+        await recipe.set(mapRecipeCard(companion.card, serverTimestamp()));
+    });
+    await updateFixtureMeals(uid, week, (meals, day) => {
+        if (!days.includes(day)) return meals;
+        return [...meals.filter(meal => meal.type !== type), {
+            id: 'companion-' + day, recipeId: companionRecipeId, name: companion.card.title, type, ...macros,
+        }];
+    });
+}
+
+async function holdRecipeReads(page: Page) {
+    const modulePath = '/src/features/recipes/recipeService.ts';
+    await page.addInitScript(() => Reflect.set(window, 'plannerRecipeReadGates', new Map()));
+    await page.route(url => url.port === '5173' && url.pathname === modulePath && !url.searchParams.has('planner-read'), route => (
+        route.fulfill({
+            contentType: 'text/javascript',
+            body: `
+                export * from "${modulePath}?planner-read";
+                import { getRecipe as readRecipe } from "${modulePath}?planner-read";
+                export async function getRecipe(userId, recipeId) {
+                    const recipe = await readRecipe(userId, recipeId);
+                    await new Promise(resolve => window.plannerRecipeReadGates.set(recipeId, resolve));
+                    return recipe;
+                }
+            `,
+        })
+    ));
+}
+
+async function releaseRecipeRead(page: Page, recipeId: string) {
+    await expect.poll(() => page.evaluate(id => {
+        const gates = Reflect.get(window, 'plannerRecipeReadGates') as Map<string, () => void>;
+        return gates.has(id);
+    }, recipeId), 'the recipe read is held after Firestore responds').toBe(true);
+    await page.evaluate(id => {
+        const gates = Reflect.get(window, 'plannerRecipeReadGates') as Map<string, () => void>;
+        gates.get(id)?.();
+        gates.delete(id);
+        // Give React a paint between the two releases so they cannot batch into one render.
+        return new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    }, recipeId);
+}
+
+test.describe('recipe-w3-planner fix round', () => {
+    test.beforeEach(async ({ page }) => {
+        await installAiCallableGuard(page);
+    });
+
+    test.afterEach(({ page }) => {
+        assertNoUnexpectedAiCalls(page);
+    });
+
+    test('B10 rapid recipe taps use the newest recipe and its own planned servings', async ({ page }) => {
+        const week = getStartOfWeek();
+        const uid = await login(page);
+        await seedPlan(uid, week);
+        await planCompanionRecipe(uid, week, 'dinner', [1, 2, 3, 4, 5, 6]);
+        await holdRecipeReads(page);
+        await page.goto('/plan');
+
+        const first = mealHeading(dayColumn(page, week, 0), batch.card.title);
+        const second = mealHeading(dayColumn(page, week, 1), companion.card.title);
+        const close = closeDetail(page);
+        const detail = close.locator('..');
+        const secondTitle = detail.getByRole('heading', { name: companion.card.title, exact: true });
+
+        await first.click();
+        await second.click();
+        await releaseRecipeRead(page, batchRecipeId);
+        await releaseRecipeRead(page, companionRecipeId);
+        await expect(secondTitle).toBeVisible();
+        await expect(servings(detail), 'the second recipe uses its six planned servings').toHaveText('6 servings');
+        await detail.getByRole('button', { name: /Start Guided Cooking/ }).click();
+        await expect(page.getByRole('listitem').filter({ hasText: 'sliced amber plums' })).toContainText('257 g');
+        await page.getByRole('button', { name: 'Full Recipe', exact: true }).click();
+        await close.click();
+        await expect(close).toBeHidden();
+
+        await first.click();
+        await second.click();
+        await releaseRecipeRead(page, companionRecipeId);
+        await expect(secondTitle).toBeVisible();
+        await releaseRecipeRead(page, batchRecipeId);
+        await expect(secondTitle, 'the older response cannot replace the newest recipe').toBeVisible();
+        await close.click();
+        await expect(close).toBeHidden();
+
+        await first.click();
+        await releaseRecipeRead(page, batchRecipeId);
+        await expect(servings(detail)).toHaveText('1 servings');
+        await close.click();
+        await expect(close).toBeHidden();
+        await second.click();
+        await releaseRecipeRead(page, companionRecipeId);
+        await expect(secondTitle).toBeVisible();
+        await expect(servings(detail)).toHaveText('6 servings');
+    });
+
+    test('B11 scalable snacks show freeze notes Thursday through Sunday', async ({ page }) => {
+        const week = getStartOfWeek();
+        const uid = await login(page);
+        await seedPlan(uid, week, { cookDate: toLocalDateKey(addDays(week, -1)) });
+        await updateFixtureMeals(uid, week, meals => meals.map(meal => ({ ...meal, type: 'snack' })));
+        await page.goto('/plan');
+
+        for (let day = 0; day < dayNames.length; day++) {
+            await expect(dayColumn(page, week, day).getByText(batch.card.title, { exact: true })).toBeVisible();
+        }
+        await expectFreezeNotes(page, week, [0, 0, 0, 1, 1, 1, 1], 'scalable snack notes start on Thursday');
+    });
 });
