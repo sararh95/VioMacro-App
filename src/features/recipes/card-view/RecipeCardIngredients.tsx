@@ -1,6 +1,12 @@
 import type { Ingredient } from '../recipeService';
+import { formatCardIngredientLine } from './portions';
 
-export function formatCardIngredients(ingredients: readonly Ingredient[], savedIngredients: readonly Ingredient[] = []) {
+export function formatCardIngredients(
+    ingredients: readonly Ingredient[],
+    savedIngredients: readonly Ingredient[] = [],
+    factor = 1,
+    wordingServings?: number,
+) {
     const remaining = [...savedIngredients];
     return ingredients.map(ingredient => {
         const index = remaining.findIndex(saved => (
@@ -13,14 +19,15 @@ export function formatCardIngredients(ingredients: readonly Ingredient[], savedI
             && (saved.altUnit ?? '') === (ingredient.altUnit ?? '')
         ));
         const saved = index === -1 ? undefined : remaining.splice(index, 1)[0];
-        const primary = [ingredient.quantity, ingredient.unit].filter(Boolean).join(' ');
-        const alternate = [saved?.altQuantity, saved?.altUnit].filter(Boolean).join(' ');
-        const display = [primary, alternate && `(${alternate})`, ingredient.item].filter(Boolean).join(' ');
+        const display = formatCardIngredientLine(ingredient, saved, factor, wordingServings);
         return { ...ingredient, display };
     });
 }
 
-export function RecipeCardIngredients({ ingredients }: { ingredients: (Ingredient & { display: string })[] }) {
+export function RecipeCardIngredients({ ingredients, originalSize }: {
+    ingredients: (Ingredient & { display: string })[];
+    originalSize?: number;
+}) {
     if (!ingredients.length) return null;
 
     const groups = new Map<string, typeof ingredients>([['', []]]);
@@ -37,6 +44,9 @@ export function RecipeCardIngredients({ ingredients }: { ingredients: (Ingredien
             {[...groups].filter(([, lines]) => lines.length > 0).map(([group, lines]) => (
                 <div key={group}>
                     {group && <h4 className="px-2 pt-2 text-lg font-bold [overflow-wrap:anywhere]">{group}</h4>}
+                    {originalSize !== undefined && /\d/.test(group) && (
+                        <p className="px-2 text-sm text-gray-600 dark:text-gray-400">Written for {originalSize} portions</p>
+                    )}
                     {lines.map((line, index) => (
                         <label key={index} className="flex cursor-pointer items-start gap-3 rounded-xl px-2 py-3 hover:bg-white dark:hover:bg-gray-900">
                             <input type="checkbox" className="mt-0.5 size-5 shrink-0 rounded-full border-2 border-gray-200 text-primary focus:ring-primary" />

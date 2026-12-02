@@ -2,26 +2,29 @@ import { useState } from 'react';
 import { type Recipe } from '../recipeService';
 import { SmartText } from '../../../shared/smart-text';
 import { formatIngredientAmount, recipeServings } from '../../../shared/ingredients';
+import { batchBehavior, cardBaseServings, cardSizeToMark, clampPortions } from '../card-view/portions';
 import { formatCardIngredients, RecipeCardIngredients } from '../card-view/RecipeCardIngredients';
-import { RecipeCardNotes, RecipeCardNutrition, RecipeCardSummary, RecipeCardTimes } from '../card-view/RecipeCardSections';
+import { CardStepSize, RecipeCardNotes, RecipeCardNutrition, RecipeCardSummary, RecipeCardTimes } from '../card-view/RecipeCardSections';
 import RecipeThumb from './RecipeThumb';
 
 interface RecipeDetailProps {
     recipe: Recipe;
+    plannedMeals?: number;
     onClose: () => void;
     onStartCooking: (servings: number) => void;
 }
 
-export default function RecipeDetail({ recipe, onClose, onStartCooking }: RecipeDetailProps) {
+export default function RecipeDetail({ recipe, plannedMeals, onClose, onStartCooking }: RecipeDetailProps) {
     const { card } = recipe;
-    const savedServings = card && Number.isFinite(recipe.servings) && recipe.servings > 0
-        ? recipe.servings : undefined;
-    const baseServings = recipeServings(recipe.servings);
-    const [servings, setServings] = useState(baseServings);
-    const ratio = servings / baseServings;
+    const scalableCard = !!card && batchBehavior(recipe) === 'scales';
+    const baseServings = card ? cardBaseServings(recipe) : recipeServings(recipe.servings);
+    const [servings, setServings] = useState(() => scalableCard ? clampPortions(plannedMeals ?? baseServings) : baseServings);
+    const portions = card && !scalableCard ? baseServings : servings;
+    const originalSize = card ? cardSizeToMark(card, baseServings, portions) : undefined;
+    const ratio = portions / baseServings;
     const recipeIngredients = recipe.ingredients || [];
     const ingredients = card
-        ? formatCardIngredients(recipeIngredients, card.ingredients)
+        ? formatCardIngredients(recipeIngredients, card.ingredients, ratio, card.servings ?? baseServings)
         : recipeIngredients.map(ing => ({ ...ing, display: `${formatIngredientAmount(ing, ratio)} ${ing.item}`.trim() }));
 
     if (!card && ingredients.length === 0) {
@@ -89,7 +92,17 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
                                 </p>
                             )}
                             {card && (
-                                <RecipeCardSummary card={card} servings={savedServings} mealType={recipe.mealType || card.mealType} tags={recipe.tags} />
+                                <RecipeCardSummary
+                                    card={card}
+                                    description={recipe.description}
+                                    servings={portions}
+                                    savedServings={baseServings}
+                                    originalSize={originalSize}
+                                    plannedMeals={plannedMeals}
+                                    onPortionsChange={scalableCard ? size => setServings(clampPortions(size)) : undefined}
+                                    mealType={recipe.mealType || card.mealType}
+                                    tags={recipe.tags}
+                                />
                             )}
                         </div>
 
@@ -116,7 +129,7 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
 
                             <div className="bg-white dark:bg-gray-900 p-8 rounded-xl border border-gray-100 dark:border-gray-700 shadow-xl shadow-gray-200/50 dark:shadow-none flex flex-col items-center gap-4">
                                 <button
-                                    onClick={() => onStartCooking(savedServings ?? servings)}
+                                    onClick={() => onStartCooking(portions)}
                                     className="w-full max-w-sm py-4 bg-primary text-background-dark font-black rounded-full hover:scale-[1.02] transition-transform flex items-center justify-center gap-2"
                                 >
                                     <span className="material-symbols-outlined">play_circle</span>
@@ -134,7 +147,7 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
                         </div>
 
                         {/* Ingredients */}
-                        {card ? <RecipeCardIngredients ingredients={ingredients} /> : (
+                        {card ? <RecipeCardIngredients ingredients={ingredients} originalSize={originalSize} /> : (
                             <div className="flex flex-col gap-6">
                                 <div className="flex justify-between items-end border-b border-gray-100 dark:border-gray-800 pb-4 text-black dark:text-white">
                                     <h3 className="text-2xl font-bold">Ingredients</h3>
@@ -169,6 +182,7 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
                                             <div className={`text-gray-600 dark:text-gray-400 leading-relaxed ${card ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>
                                                 <SmartText text={step.desc} ingredients={card ? undefined : ingredients} />
                                             </div>
+                                            <CardStepSize step={step.desc} originalSize={originalSize} />
                                         </div>
                                     </div>
                                 ))}

@@ -3,6 +3,9 @@ import { useState, useEffect } from 'react';
 import { type Recipe } from '../recipeService';
 import { SmartText } from '../../../shared/smart-text';
 import { formatIngredientAmount, recipeServings } from '../../../shared/ingredients';
+import { batchBehavior, cardBaseServings, cardSizeToMark, clampPortions } from '../card-view/portions';
+import { formatCardIngredients } from '../card-view/RecipeCardIngredients';
+import { CardStepSize } from '../card-view/RecipeCardSections';
 import RecipeThumb from './RecipeThumb';
 
 interface GuidedCookingProps {
@@ -36,8 +39,15 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
 
     // Prepare ingredients map (showing all ingredients on side since we don't have per-step mapping)
     // In complex app we would map them, for now we list all needed for the recipe
+    const { card } = recipe;
+    const cardBase = cardBaseServings(recipe);
+    const portions = card && batchBehavior(card) === 'scales' ? clampPortions(servings ?? cardBase) : cardBase;
+    const originalSize = card ? cardSizeToMark(card, cardBase, portions) : undefined;
+    const cardIngredients = card
+        ? formatCardIngredients(recipe.ingredients ?? [], card.ingredients, portions / cardBase, card.servings ?? cardBase)
+        : undefined;
     const ratio = recipeServings(servings ?? recipe.servings) / recipeServings(recipe.servings);
-    const allIngredients = (recipe.ingredients || []).map(ingredient => ({
+    const allIngredients = card ? undefined : (recipe.ingredients || []).map(ingredient => ({
         ...ingredient,
         displayAmount: formatIngredientAmount(ingredient, ratio),
         display: `${formatIngredientAmount(ingredient, ratio)} ${ingredient.item}`.trim(),
@@ -158,9 +168,10 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
                             <h1 className="text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.1] mb-4">
                                 {step.title}
                             </h1>
-                            <div className="text-lg lg:text-xl text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
+                            <div className={`text-lg lg:text-xl text-slate-600 dark:text-slate-300 leading-relaxed font-medium${card ? ' whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>
                                 <SmartText text={step.desc} ingredients={allIngredients} />
                             </div>
+                            <CardStepSize step={step.desc} originalSize={originalSize} />
                         </div>
 
                         {/* Active Ingredients Card */}
@@ -170,7 +181,12 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
                                 <span className="text-xs font-bold uppercase tracking-widest">Recipe Ingredients</span>
                             </div>
                             <ul className="space-y-3 max-h-40 overflow-y-auto pr-2">
-                                {allIngredients.map((ing, i) => (
+                                {cardIngredients?.map((line, i) => (
+                                    <li key={i} className="border-b border-slate-200 pb-2 text-sm text-slate-700 last:border-0 last:pb-0 whitespace-pre-wrap [overflow-wrap:anywhere] dark:border-white/5 dark:text-slate-200">
+                                        {line.display}{line.note && ` – ${line.note}`}
+                                    </li>
+                                ))}
+                                {allIngredients?.map((ing, i) => (
                                     <li key={i} className="flex justify-between items-center text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-white/5 pb-2 last:border-0 last:pb-0">
                                         <span className="font-medium text-sm">{ing.item}</span>
                                         <span className="font-bold opacity-80 text-sm whitespace-nowrap ml-2">{ing.displayAmount}</span>
