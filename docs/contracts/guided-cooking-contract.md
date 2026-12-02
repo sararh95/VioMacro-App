@@ -6,6 +6,8 @@ The user can enter cooking safely for a recipe with no saved preparation steps, 
 
 Update 2026-12-02 (PR #23): a step with no timer, or a timer of 0, shows no timer block. The Replay Video placeholder is removed, so the sentence above about Replay no longer applies. Timers on steps with a duration above 0 work as before.
 
+Update 2026-12-02 (PR #27): for a recipe with `card`, guided cooking shows the same ingredient lines and "written for N portions" labels as the recipe page at the chosen portions, without ingredient tooltips. Recipes without `card` and timers are unchanged.
+
 1. [x] Reproduce each bug in actual Codex Chrome on unchanged source at desktop and390px; record route, actions, screenshots and saved-value/console evidence. Preserve fixtures and expected failure evidence.
 2. [x] Add actual-component unit and emulator interaction regressions, run them against unchanged owning code and record meaningful failures for each bug before implementation.
 3. [x] Make empty/missing instructions safe in GuidedCooking and the same empty-array fallback in RecipeDetail. Show an honest empty state with usable return controls, without fake progress or timer actions. Proof: unit9PASS and all six empty/missing focused browser cases PASS (`focused-1793098315`).

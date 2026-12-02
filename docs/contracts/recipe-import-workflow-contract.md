@@ -147,12 +147,25 @@ Since PR #22, PR #23 and PR #25 (2026-12-02):
 
 - The recipe page combines two sources. From `card`: headnote, servings note, all times except Cook, do-ahead and other notes, the nutrition heading, fiber, sugars, saturated fat and sodium, and the nutrition notes. From the saved recipe: title, description, meal type (the card's when missing), tags, servings, cook time, ingredients, steps, calories, protein, carbs and fat. The import copies these from the card. The form can change them, except the description and step timers; its Tags control adds and removes preset tags only.
 - A missing nutrient number shows "not known yet". A nutrient in `atLeast` shows "at least" while its number still equals the card's. When servings, cook time, calories, protein, carbs or fat differ from the card, a line says so and names the card's value. The card's notes stay word for word. Step timers show only in guided cooking.
-- An ingredient line shows the alternate amount (`altQuantity` `altUnit`) of the first unused card line with the same group, item, quantity, unit, note, altQuantity and altUnit. A line without such a match shows none.
-- Card steps show as saved, without ingredient tooltips. Recipes without `card` keep their tooltips and their servings buttons. A card recipe shows its servings without buttons.
+- An ingredient line shows the alternate amount (`altQuantity` `altUnit`) of the first unused card line with the same group, item, quantity, unit, altQuantity and altUnit; the note decides only between lines that match equally, so an edited note keeps the grams. A line without such a match shows none.
+- Card steps show as saved, without ingredient tooltips. Recipes without `card` keep their tooltips and their servings buttons. Portions of a card recipe: see the next section.
 - In the form, a recipe made by hand starts with empty cook time, servings, calories, protein, carbs and fat; an edit starts with the saved values (a saved 0 for servings opens blank). All six are required. A typed 0 is kept, except for servings, which must be above 0. Only nonblank micronutrients are saved.
 - An edit sends only the fields whose form value changed, and the save adds `updatedAt`. A recovered edit sends the fields of the failed save plus the fields changed after recovery.
 
-Known limits: guided cooking still shows ingredient tooltips and reformatted amounts on card recipes; the form's Tags control lists only the preset tags, so an imported tag outside that list is not shown there (edits keep it).
+Known limit: the form's Tags control lists only the preset tags, so an imported tag outside that list is not shown there (edits keep it).
+
+## Portions, planner and groceries for imported cards
+
+Since PR #27, PR #28 and PR #29 (2026-12-02):
+
+- Size. A card with `batchKind` `fixed` or `base`, or with no mark and more than 7 servings, keeps its own size and has no servings buttons (the import preview and results say so when the mark is missing). Every other card recipe scales from 1 to 7 portions, starting from the servings saved in the app.
+- Ingredient lines. At the saved size a line shows exactly as saved. At another size `portion` and `none` lines stay as saved; other lines scale: a plain everyday amount becomes the nearest kitchen fraction when it is within 10 percent ("about" when rounded), with the scaled grams beside it; otherwise the scaled grams come first with the wording ("64 g (card: about 1/3 cup plus 1 Tbsp. for 7)"; "saved" instead of "card" after an edit). An amount above 0 never shows as 0.
+- Text. The text of a step, note, ingredient name or heading never changes. When the portions or the saved servings differ from the card, a text that holds an amount gets "This step (note, name, heading) is written for N portions". Complete temperatures, durations, step references, dimensions and percents need no label. One notice covers the headnote, serving note, times and notes.
+- Guided cooking shows the same lines and labels. After it, the page comes back at the size that was cooked; closing the recipe forgets it.
+- Planner. A card recipe opens at the number of its meals in the week on screen, from 1 to 7, with a notice above 7. Batch Cook gives each meal of a recipe that scales a `cookDate` (the day before the week starts); its tiles on days 4 to 7 say "Freeze on cook day". Clone Last Week moves the date by 7 days. Swapped, suggested and hand-planned meals have no date. Recipes marked `base` are not in the Batch Cook picker.
+- Groceries. The list is made from the saved ingredient lines, once per recipe: factor meals / servings, or whole batches for a fixed size; `portion` lines once per meal; `none` lines never. The everyday amount is used when it can be read whole ("to taste" and "pinch" lines stay), else the grams of the matching card line; else the line is counted as skipped. Plain water is not bought.
+
+Known limit: a planned meal keeps the photo and numbers it had when it was planned; a re-import does not change it.
 
 ## States
 
