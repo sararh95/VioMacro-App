@@ -12,9 +12,9 @@ interface RecipeFormProps {
     onSaved: (recipe: Recipe) => void;
     onPending?: (recipe: Recipe) => void;
     onSaveStarted?: (recipe: Recipe) => void;
-    onSaveFailed?: (recipe: Recipe, active: boolean) => void;
+    onSaveFailed?: (recipe: Recipe, active: boolean, fields: readonly (keyof Recipe)[]) => void;
     editRecipe?: Recipe | null;
-    recoveredEdit?: { baseRecipe?: Recipe };
+    recoveredEdit?: { fields: readonly (keyof Recipe)[] };
 }
 
 const mealTypes = [
@@ -206,7 +206,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
 
         setSaving(true);
         const version = versionRef.current;
-        let draft: Recipe | undefined;
+        let draft: { recipe: Recipe; fields: readonly (keyof Recipe)[] } | undefined;
         try {
             const savedMicronutrients: NonNullable<Recipe['micronutrients']> = {};
             for (const [key, name] of micronutrientFields) {
@@ -241,22 +241,13 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                 instructions: instructions.filter(i => i.step?.trim()).map(i => ({ ...i })),
             };
 
-            // Compare form values before normalizing them so an untouched field
-            // never replaces a saved value or adds an absent key.
-            const changesFrom = (baseline: typeof initialValues): Partial<Recipe> => Object.fromEntries(
-                (Object.keys(recipeData) as (keyof typeof recipeData)[])
-                    .filter(key => JSON.stringify(formValues[key]) !== JSON.stringify(baseline[key]))
-                    .map(key => [key, recipeData[key]]),
-            );
-            const draftChanges = changesFrom(initialValues);
-            let updates = draftChanges;
-            if (recoveredEdit) {
-                const { baseRecipe } = recoveredEdit;
-                updates = baseRecipe ? changesFrom(recipeFormValues(baseRecipe)) : recipeData;
-            }
-            // A later rejection must recover what was shown at submit time, including reverted values.
+            // Compare raw form values and carry forward the fields from the failed save.
+            const fields = (Object.keys(recipeData) as (keyof typeof recipeData)[])
+                .filter(key => recoveredEdit?.fields.includes(key)
+                    || JSON.stringify(formValues[key]) !== JSON.stringify(initialValues[key]));
+            const updates: Partial<Recipe> = Object.fromEntries(fields.map(key => [key, recipeData[key]]));
             const submitted: Recipe = editRecipe?.id
-                ? { ...editRecipe, ...draftChanges }
+                ? { ...editRecipe, ...updates }
                 : {
                     ...recipeData,
                     isFavorite: editRecipe?.isFavorite ?? false,
@@ -265,7 +256,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                     originalAssetPath: editRecipe?.originalAssetPath,
                     originalAssetType: editRecipe?.originalAssetType,
                 };
-            draft = submitted;
+            draft = { recipe: submitted, fields };
             onSaveStarted?.(submitted);
             const save = editRecipe?.id
                 ? updateRecipe(user.uid, editRecipe.id, updates)
@@ -277,12 +268,12 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                 }
             });
 
-            onSaved(draft);
+            onSaved(submitted);
             if (versionRef.current === version) onClose();
         } catch (error) {
             console.error('Failed to save recipe:', error);
             const active = versionRef.current === version;
-            if (draft) onSaveFailed?.(draft, active);
+            if (draft) onSaveFailed?.(draft.recipe, active, draft.fields);
             if (active || !onSaveFailed) {
                 if (!draft && error instanceof Error) {
                     setActiveTab('details');

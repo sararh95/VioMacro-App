@@ -106,10 +106,11 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
 
     const isImportRoute = initialAction === 'import';
 
-    const [recoveredEdit, setRecoveredEdit] = useState<{ draft: Recipe; baseRecipe?: Recipe } | null>(null);
+    const failedEditFields = useRef(new WeakMap<Recipe, readonly (keyof Recipe)[]>());
+    const [recoveredEdit, setRecoveredEdit] = useState<{ draft: Recipe; fields: readonly (keyof Recipe)[] } | null>(null);
     const openEditRecipe = (recipe: Recipe, recovering = false) => {
         setRecoveredEdit(recovering && recipe.id
-            ? { draft: recipe, baseRecipe: recipes.find(saved => saved.id === recipe.id) }
+            ? { draft: recipe, fields: failedEditFields.current.get(recipe) ?? [] }
             : null);
         setEditingRecipe(recipe);
         setIsFormOpen(true);
@@ -319,10 +320,11 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         setEditingRecipe(null);
     };
 
-    const handleRecipeSaveFailed = (recipe: Recipe, active: boolean) => {
+    const handleRecipeSaveFailed = (recipe: Recipe, active: boolean, fields: readonly (keyof Recipe)[]) => {
         if (active) {
             if (!recipe.id) pendingImportAssetPathRef.current = recipe.originalAssetPath || null;
         } else {
+            failedEditFields.current.set(recipe, fields);
             setFailedRecipeDrafts(previous => [...previous, recipe]);
         }
     };
