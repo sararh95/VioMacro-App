@@ -73,14 +73,15 @@ function savedStrings(value: unknown, path = ''): { path: string; text: string }
 
 const htmlEntities: Record<string, string> = { amp: '&', apos: "'", quot: '"', lt: '<', gt: '>' };
 
-function stripped(html: string) {
-    return html.replace(/<[^>]+>/g, '').replace(/&(#\d+|amp|apos|quot|lt|gt);/g, (_, entity: string) => (
+function renderedText(html: string) {
+    const text = Array.from(html.matchAll(/<[^<>]*>|([^<]+)/g), ([, value]) => value ?? '').join('');
+    return text.replace(/&(#\d+|amp|apos|quot|lt|gt);/g, (_, entity: string) => (
         entity.startsWith('#') ? String.fromCodePoint(Number(entity.slice(1))) : htmlEntities[entity]
     ));
 }
 
 function visibleText(html: string) {
-    return stripped(html.replace(/<span class="[^"]*group-hover\/tooltip:opacity-100[^"]*">[^<]*<\/span>/g, ''))
+    return renderedText(html.replace(/<span class="[^"]*group-hover\/tooltip:opacity-100[^"]*">[^<]*<\/span>/g, ''))
         .replace(/\s+/g, ' ').trim();
 }
 
@@ -117,7 +118,7 @@ test('U3 recipe card page preserves imported amounts, grams and blank units verb
     recipe.ingredients.push(extra);
     const html = render(recipe);
     const pageText = visibleText(html);
-    const rows = [...html.matchAll(/<label\b[^>]*>(.*?)<\/label>/g)].map(([, line]) => stripped(line));
+    const rows = [...html.matchAll(/<label\b[^>]*>(.*?)<\/label>/g)].map(([, line]) => renderedText(line));
     const salt = rows.find(line => line.includes('smoked sea salt')) ?? '';
     const wedges = rows.find(line => line.includes('test wedges')) ?? '';
     const missing = ['1,814 g without shells', 'scant 1/2', 'about 1/3 cup plus 1', 'lb.', 'Tbsp.']
