@@ -9,6 +9,8 @@ export function formatCardIngredients(ingredients: readonly Ingredient[], savedI
             && (saved.quantity ?? '') === (ingredient.quantity ?? '')
             && (saved.unit ?? '') === (ingredient.unit ?? '')
             && (saved.note ?? '') === (ingredient.note ?? '')
+            && (saved.altQuantity ?? '') === (ingredient.altQuantity ?? '')
+            && (saved.altUnit ?? '') === (ingredient.altUnit ?? '')
         ));
         const saved = index === -1 ? undefined : remaining.splice(index, 1)[0];
         const primary = [ingredient.quantity, ingredient.unit].filter(Boolean).join(' ');
