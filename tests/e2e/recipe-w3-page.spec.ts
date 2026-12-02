@@ -102,7 +102,8 @@ test.describe('recipe-w3-page', () => {
             await expect(firstStep(page).getByText(marker, { exact: true })).toHaveCount(1);
             await expect(page.getByText('Recipe Ingredients', { exact: true })).toHaveCount(1);
             await assertIngredientAmounts(page.getByRole('listitem'));
-            await page.getByRole('button', { name: 'Full Recipe', exact: true }).click();
+            const returnToRecipe = width === 390 ? 'close Exit' : 'Full Recipe';
+            await page.getByRole('button', { name: returnToRecipe, exact: true }).click();
             await expect(close(page)).toHaveCount(1);
             await close(page).click();
 
