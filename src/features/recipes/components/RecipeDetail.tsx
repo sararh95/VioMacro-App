@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { type Recipe } from '../recipeService';
 import { SmartText } from '../../../shared/smart-text';
 import { formatIngredientAmount, recipeServings } from '../../../shared/ingredients';
+import { formatCardIngredients, RecipeCardIngredients } from '../card-view/RecipeCardIngredients';
+import { RecipeCardNotes, RecipeCardNutrition, RecipeCardSummary, RecipeCardTimes } from '../card-view/RecipeCardSections';
 import RecipeThumb from './RecipeThumb';
 
 interface RecipeDetailProps {
@@ -11,22 +13,26 @@ interface RecipeDetailProps {
 }
 
 export default function RecipeDetail({ recipe, onClose, onStartCooking }: RecipeDetailProps) {
+    const { card } = recipe;
+    const cardServings = card?.servings;
+    const savedServings = typeof cardServings === 'number' && Number.isFinite(cardServings) && cardServings > 0
+        ? cardServings : undefined;
     const baseServings = recipeServings(recipe.servings);
     const [servings, setServings] = useState(baseServings);
     const ratio = servings / baseServings;
-    const scaledIngredients = (recipe.ingredients || []).map(ing => ({
-        ...ing,
-        display: `${formatIngredientAmount(ing, ratio)} ${ing.item}`.trim(),
-    }));
+    const recipeIngredients = recipe.ingredients || [];
+    const ingredients = card
+        ? formatCardIngredients(recipeIngredients, card.ingredients)
+        : recipeIngredients.map(ing => ({ ...ing, display: `${formatIngredientAmount(ing, ratio)} ${ing.item}`.trim() }));
 
-    if (scaledIngredients.length === 0) {
-        scaledIngredients.push({ item: "Ingredients not listed", display: "Ingredients not listed", quantity: '', unit: '' });
+    if (!card && ingredients.length === 0) {
+        ingredients.push({ item: "Ingredients not listed", display: "Ingredients not listed", quantity: '', unit: '' });
     }
 
     const steps = recipe.instructions?.length ? recipe.instructions.map((inst, i) => ({
         title: `Step ${i + 1}`,
         desc: inst.step
-    })) : [
+    })) : card ? [] : [
             { title: "No Instructions", desc: "No preparation steps available for this recipe." }
         ];
 
@@ -75,46 +81,41 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
 
                         {/* Title & Stats */}
                         <div className="flex flex-col gap-4">
-                            <div className="flex flex-wrap gap-2">
-                                <span className="px-4 py-1.5 rounded-full bg-primary/20 text-[#0d1b17] dark:text-gray-200 text-xs font-bold uppercase tracking-wider">High Protein</span>
-                                <span className="px-4 py-1.5 rounded-full bg-background-light dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-xs font-medium dark:text-white">Quick Prep</span>
-                            </div>
-                            <h2 className="text-4xl lg:text-5xl font-black text-[#0d1b17] dark:text-white tracking-tight leading-tight">
+                            <h2 className="text-4xl lg:text-5xl font-black text-[#0d1b17] dark:text-white tracking-tight leading-tight [overflow-wrap:anywhere]">
                                 {recipe.title}
                             </h2>
-                            <p className="text-gray-500 dark:text-gray-400 text-lg leading-relaxed max-w-2xl">
-                                {recipe.description || "A metabolism-boosting, nutrient-dense recipe designed for sustained energy."}
-                            </p>
+                            {recipe.description && (
+                                <p className="text-gray-500 dark:text-gray-400 text-lg leading-relaxed max-w-2xl whitespace-pre-wrap [overflow-wrap:anywhere]">
+                                    {recipe.description}
+                                </p>
+                            )}
+                            {card && <RecipeCardSummary card={card} servings={savedServings} mealType={recipe.mealType || card.mealType} />}
                         </div>
 
-                        {/* Macro Snapshot */}
-                        <div className="bg-white dark:bg-gray-900 rounded-xl p-8 border border-gray-100 dark:border-gray-800 shadow-sm">
-                            <h3 className="text-sm font-bold text-gray-400 uppercase tracking-[0.1em] mb-6">Macro Snapshot</h3>
-                            <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
-                                <MacroItem value={recipe.calories} label="Calories" color="bg-gray-400" percentage={100} />
-                                <MacroItem value={`${recipe.protein}g`} label="Protein" color="bg-primary" percentage={85} />
-                                <MacroItem value={`${recipe.carbs}g`} label="Carbs" color="bg-amber-500" percentage={30} />
-                                <MacroItem value={`${recipe.fat}g`} label="Fats" color="bg-blue-500" percentage={45} />
+                        {card ? <RecipeCardTimes times={card.times} /> : (
+                            <div className="bg-white dark:bg-gray-900 rounded-xl p-8 border border-gray-100 dark:border-gray-800 shadow-sm">
+                                <h3 className="text-sm font-bold text-gray-400 uppercase tracking-[0.1em] mb-6">Macro Snapshot</h3>
+                                <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
+                                    <MacroItem value={recipe.calories} label="Calories" />
+                                    <MacroItem value={recipe.protein} label="Protein" />
+                                    <MacroItem value={recipe.carbs} label="Carbs" />
+                                    <MacroItem value={recipe.fat} label="Fats" />
+                                </div>
                             </div>
-                        </div>
+                        )}
 
                         {/* Actions */}
                         <div className="flex flex-col gap-6">
-                            <div className="bg-white dark:bg-gray-900 p-8 rounded-xl border border-gray-100 dark:border-gray-700 shadow-xl shadow-gray-200/50 dark:shadow-none flex items-center justify-center gap-6 sm:gap-12 text-black dark:text-white">
-                                <div className="flex flex-col text-center">
-                                    <span className="text-xs font-bold text-gray-400 uppercase">Prep Time</span>
-                                    <span className="text-lg font-bold">{recipe.cookTime || 15} Mins</span>
+                            {!card && Number.isFinite(recipe.cookTime) && recipe.cookTime > 0 && (
+                                <div className="bg-white dark:bg-gray-900 p-8 rounded-xl border border-gray-100 dark:border-gray-700 shadow-xl shadow-gray-200/50 dark:shadow-none flex flex-col text-center text-black dark:text-white">
+                                    <span className="text-xs font-bold text-gray-400">Cook time</span>
+                                    <span className="text-lg font-bold">{recipe.cookTime} min</span>
                                 </div>
-                                <div className="h-8 w-px bg-gray-100 dark:bg-gray-800"></div>
-                                <div className="flex flex-col text-center">
-                                    <span className="text-xs font-bold text-gray-400 uppercase">Difficulty</span>
-                                    <span className="text-lg font-bold">Medium</span>
-                                </div>
-                            </div>
+                            )}
 
                             <div className="bg-white dark:bg-gray-900 p-8 rounded-xl border border-gray-100 dark:border-gray-700 shadow-xl shadow-gray-200/50 dark:shadow-none flex flex-col items-center gap-4">
                                 <button
-                                    onClick={() => onStartCooking(servings)}
+                                    onClick={() => onStartCooking(savedServings ?? servings)}
                                     className="w-full max-w-sm py-4 bg-primary text-background-dark font-black rounded-full hover:scale-[1.02] transition-transform flex items-center justify-center gap-2"
                                 >
                                     <span className="material-symbols-outlined">play_circle</span>
@@ -132,44 +133,52 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
                         </div>
 
                         {/* Ingredients */}
-                        <div className="flex flex-col gap-6">
-                            <div className="flex justify-between items-end border-b border-gray-100 dark:border-gray-800 pb-4 text-black dark:text-white">
-                                <h3 className="text-2xl font-bold">Ingredients</h3>
-                                <div className="flex items-center gap-3">
-                                    <button aria-label="Decrease servings" onClick={() => setServings(Math.max(1, servings - 1))} className="size-8 rounded-full border border-gray-200 dark:border-gray-700 flex items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-800">-</button>
-                                    <span className="text-sm font-bold">{servings} Servings</span>
-                                    <button aria-label="Increase servings" onClick={() => setServings(servings + 1)} className="size-8 rounded-full border border-gray-200 dark:border-gray-700 flex items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-800">+</button>
+                        {card ? <RecipeCardIngredients ingredients={ingredients} /> : (
+                            <div className="flex flex-col gap-6">
+                                <div className="flex justify-between items-end border-b border-gray-100 dark:border-gray-800 pb-4 text-black dark:text-white">
+                                    <h3 className="text-2xl font-bold">Ingredients</h3>
+                                    <div className="flex items-center gap-3">
+                                        <button aria-label="Decrease servings" onClick={() => setServings(Math.max(1, servings - 1))} className="size-8 rounded-full border border-gray-200 dark:border-gray-700 flex items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-800">-</button>
+                                        <span className="text-sm font-bold">{servings} Servings</span>
+                                        <button aria-label="Increase servings" onClick={() => setServings(servings + 1)} className="size-8 rounded-full border border-gray-200 dark:border-gray-700 flex items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-800">+</button>
+                                    </div>
+                                </div>
+                                <div className="grid gap-3">
+                                    {ingredients.map((ing, i) => (
+                                        <label key={i} className="flex items-center gap-4 p-4 rounded-xl hover:bg-white dark:hover:bg-gray-900 transition-all cursor-pointer group">
+                                            <input className="size-6 rounded-full border-2 border-gray-200 text-primary focus:ring-primary" type="checkbox" />
+                                            <span className="text-gray-700 dark:text-gray-300 group-hover:text-black dark:group-hover:text-white transition-colors">
+                                                {ing.display}
+                                            </span>
+                                        </label>
+                                    ))}
                                 </div>
                             </div>
-                            <div className="grid gap-3">
-                                {scaledIngredients.map((ing, i) => (
-                                    <label key={i} className="flex items-center gap-4 p-4 rounded-xl hover:bg-white dark:hover:bg-gray-900 transition-all cursor-pointer group">
-                                        <input className="size-6 rounded-full border-2 border-gray-200 text-primary focus:ring-primary" type="checkbox" />
-                                        <span className="text-gray-700 dark:text-gray-300 group-hover:text-black dark:group-hover:text-white transition-colors">
-                                            {ing.display}
-                                        </span>
-                                    </label>
-                                ))}
-                            </div>
-                        </div>
+                        )}
 
                         {/* Preparation */}
-                        <div className="flex flex-col gap-8 mb-20 text-black dark:text-white">
+                        {steps.length > 0 && <div className={`flex flex-col gap-8 text-black dark:text-white ${card ? '' : 'mb-20'}`}>
                             <h3 className="text-2xl font-bold border-b border-gray-100 dark:border-gray-800 pb-4">Preparation</h3>
                             <div className="flex flex-col gap-10">
                                 {steps.map((step, i) => (
                                     <div key={i} className="flex gap-6">
                                         <div className="size-10 shrink-0 rounded-full bg-primary flex items-center justify-center font-black text-background-dark">{i + 1}</div>
-                                        <div className="flex flex-col gap-2 pt-1">
+                                        <div className="flex min-w-0 flex-col gap-2 pt-1">
                                             <h4 className="font-bold text-lg">{step.title}</h4>
-                                            <div className="text-gray-600 dark:text-gray-400 leading-relaxed">
-                                                <SmartText text={step.desc} ingredients={scaledIngredients} />
+                                            <div className={`text-gray-600 dark:text-gray-400 leading-relaxed ${card ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>
+                                                <SmartText text={step.desc} ingredients={card ? undefined : ingredients} />
                                             </div>
                                         </div>
                                     </div>
                                 ))}
                             </div>
-                        </div>
+                        </div>}
+                        {card && (
+                            <>
+                                <RecipeCardNotes card={card} />
+                                <RecipeCardNutrition card={card} recipe={recipe} />
+                            </>
+                        )}
                     </div>
                 </main>
             </div>
@@ -177,14 +186,15 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
     );
 }
 
-function MacroItem({ value, label, color, percentage }: { value: string | number; label: string; color: string; percentage: number }) {
+function MacroItem({ value, label }: { value: number; label: string }) {
     return (
         <div className="flex flex-col gap-1 text-black dark:text-white">
-            <span className={`text-3xl font-black ${label === 'Calories' ? 'text-black dark:text-white' : label === 'Carbs' ? 'text-amber-500' : label === 'Fats' ? 'text-blue-500' : 'text-primary'}`}>{value}</span>
+            {Number.isFinite(value) && (
+                <span className={`text-3xl font-black ${label === 'Calories' ? 'text-black dark:text-white' : label === 'Carbs' ? 'text-amber-500' : label === 'Fats' ? 'text-blue-500' : 'text-primary'}`}>
+                    {label === 'Calories' ? value : `${value}g`}
+                </span>
+            )}
             <span className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">{label}</span>
-            <div className="w-full h-1 bg-gray-100 dark:bg-gray-800 rounded-full mt-2 overflow-hidden">
-                <div className={`${color} h-full`} style={{ width: `${percentage}%` }}></div>
-            </div>
         </div>
     );
 }
