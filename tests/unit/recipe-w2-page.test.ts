@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
+import type { ImportCard } from '../../src/features/recipes/import/cardCheck.ts';
+import type { Recipe } from '../../src/features/recipes/recipeService.ts';
+
+const require = createRequire(import.meta.url);
+function sourceModule(path: string): string {
+    const absolute = resolve(path);
+    const code = ts.transpileModule(readFileSync(absolute, 'utf8'), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText.replace(/from\s+(['"])([^'"]+)\1/g, (_all, _quote, specifier: string) => {
+        if (!specifier.startsWith('.')) return `from ${JSON.stringify(pathToFileURL(require.resolve(specifier)).href)}`;
+        const target = resolve(dirname(absolute), specifier);
+        const file = ['', '.ts', '.tsx'].map(ext => target + ext).find(existsSync);
+        assert.ok(file, `missing source import ${target}`);
+        return `from ${JSON.stringify(sourceModule(file))}`;
+    });
+    return `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+}
+
+const { default: Detail } = await import(sourceModule('src/features/recipes/components/RecipeDetail.tsx'));
+const fixtureIds = ['MOCK-A', 'MOCK-B', 'MOCK-C'];
+type FixtureCard = ImportCard & Required<Pick<ImportCard, 'headnote' | 'ingredients' | 'instructions'>>;
+
+function savedCard(id: string) {
+    const original = JSON.parse(readFileSync(new URL(`../fixtures/recipe-cards/${id}.card.json`, import.meta.url), 'utf8')) as FixtureCard;
+    return {
+        card: original,
+        title: original.title,
+        description: original.description,
+        mealType: original.mealType,
+        tags: original.tags,
+        servings: original.servings,
+        ingredients: original.ingredients,
+        instructions: original.instructions,
+        cookTime: original.times.cookMinutes,
+        calories: original.nutritionPerServing.calories,
+        protein: original.nutritionPerServing.protein,
+        carbs: original.nutritionPerServing.carbs,
+        fat: original.nutritionPerServing.fat,
+        source: 'imported',
+        folders: [],
+        imageUrl: '',
+    } satisfies Recipe;
+}
+
+const oldRecipe = {
+    title: 'Old test bowl', mealType: 'dinner', folders: [], imageUrl: '', servings: 2,
+    cookTime: 0, calories: 200, protein: 10, carbs: 20, fat: 5,
+};
+
+function render(recipe: Omit<Recipe, 'tags'> & Partial<Pick<Recipe, 'tags'>>) {
+    return renderToStaticMarkup(createElement(Detail, { recipe, onClose() {}, onStartCooking() {} }));
+}
+
+const privateFields = ['id', 'status', 'sourceRecord'];
+const otherAssertions = ['quantity', 'unit', 'altQuantity', 'altUnit', 'scale'];
+
+function savedStrings(value: unknown, path = ''): { path: string; text: string }[] {
+    if (typeof value === 'string') return value ? [{ path, text: value }] : [];
+    if (!value || typeof value !== 'object') return [];
+    return Object.entries(value).flatMap(([key, field]) => (
+        [...privateFields, ...otherAssertions].includes(key) ? [] : savedStrings(field, `${path}.${key}`)
+    ));
+}
+
+const htmlEntities: Record<string, string> = { amp: '&', apos: "'", quot: '"', lt: '<', gt: '>' };
+
+function stripped(html: string) {
+    return html.replace(/<[^>]+>/g, '').replace(/&(#\d+|amp|apos|quot|lt|gt);/g, (_, entity: string) => (
+        entity.startsWith('#') ? String.fromCodePoint(Number(entity.slice(1))) : htmlEntities[entity]
+    ));
+}
+
+function visibleText(html: string) {
+    return stripped(html.replace(/<span class="[^"]*group-hover\/tooltip:opacity-100[^"]*">[^<]*<\/span>/g, ''))
+        .replace(/\s+/g, ' ').trim();
+}
+
+test('U1 recipe card page displays the saved strings from all three cards', () => {
+    const missing = fixtureIds.flatMap(id => {
+        const recipe = savedCard(id);
+        const pageText = visibleText(render(recipe));
+        return savedStrings(recipe.card)
+            .filter(({ text }) => !pageText.includes(text.replace(/\s+/g, ' ')))
+            .map(({ path, text }) => `${id}${path}: ${text}`);
+    });
+    assert.deepEqual(missing, [], 'Saved card text missing from recipe detail');
+});
+
+test('U2 recipe card page preserves nutrition zero, unknowns and the one lower bound', () => {
+    const recipe = savedCard('MOCK-C');
+    const html = render(recipe);
+    const list = html.match(/<dl\b[^>]*data-testid="recipe-card-nutrition"[^>]*>([\s\S]*?)<\/dl>/)?.[1] ?? '';
+    const rows = [...list.matchAll(/<dt\b[^>]*>(.*?)<\/dt>\s*<dd\b[^>]*>(.*?)<\/dd>/g)]
+        .map(([, label, value]) => [visibleText(label), visibleText(value)]);
+    assert.deepEqual(rows.filter(([, value]) => value === 'not known yet').map(([label]) => label), ['Sugars', 'Sodium'], 'Only Sugars and Sodium should be unknown');
+    assert.deepEqual(rows.filter(([, value]) => value.startsWith('at least ')).map(([label]) => label), ['Protein'], 'Only Protein should carry the lower bound');
+    assert.ok(rows.some(([label, value]) => label === 'Fiber' && /^0(?:\s|$)/.test(value)), 'Fiber must display its saved zero');
+    assert.doesNotMatch(visibleText(list), /undefined|null|NaN/);
+    const pageText = visibleText(html);
+    assert.ok(pageText.includes('Per 1 glass (about 280 ml)'), 'Saved nutrition heading is missing');
+    assert.ok(recipe.card.nutritionPerServing.sureness);
+    assert.ok(pageText.includes(recipe.card.nutritionPerServing.sureness), 'Saved nutrition sureness line is missing');
+});
+
+test('U3 recipe card page preserves imported amounts, grams and blank units verbatim', () => {
+    const recipe = savedCard('MOCK-A');
+    const extra = { quantity: '5', unit: '', item: 'test wedges', altQuantity: '95', altUnit: 'g' };
+    recipe.ingredients.push(extra);
+    const html = render(recipe);
+    const pageText = visibleText(html);
+    const rows = [...html.matchAll(/<label\b[^>]*>(.*?)<\/label>/g)].map(([, line]) => stripped(line));
+    const salt = rows.find(line => line.includes('smoked sea salt')) ?? '';
+    const wedges = rows.find(line => line.includes('test wedges')) ?? '';
+    const missing = ['1,814 g without shells', 'scant 1/2', 'about 1/3 cup plus 1', 'lb.', 'Tbsp.']
+        .filter(text => !pageText.includes(text));
+    assert.deepEqual({ missing, wedges: wedges.replace(' (95 g)', '') }, { missing: [], wedges: '5 test wedges' }, 'Saved grams or exact primary amount changed');
+    assert.equal(wedges, '5 (95 g) test wedges');
+    assert.doesNotMatch(wedges, /pcs/);
+    assert.match(salt, /^smoked sea salt\b/);
+    assert.doesNotMatch(salt, /\(\)| {2}/);
+});
+
+test('U4 recipe card page shows each ingredient group heading once and hides empty lists', () => {
+    const html = render(savedCard('MOCK-A'));
+    const headings = [...html.matchAll(/<h[1-6]\b[^>]*>(.*?)<\/h[1-6]>/g)];
+    for (const [group, items] of [
+        ['Hearth Pot', ['fresh green starbeans', 'pearl barley', 'smoked sea salt']],
+        ['Sauce for 7', ['cold-pressed walnut oil', 'chopped meadow parsley']],
+    ] as const) {
+        const matches = headings.filter(([, text]) => visibleText(text) === group);
+        assert.equal(matches.length, 1, `Expected one heading for ${group}`);
+        for (const item of items) {
+            assert.ok(html.indexOf(item, matches[0].index) > matches[0].index, `${group} must come before ${item}`);
+        }
+    }
+    assert.doesNotMatch(render(savedCard('MOCK-C')), /<h[1-6]\b[^>]*>Do ahead<\/h[1-6]>/);
+});
+
+test('U5 legacy recipe detail omits invented labels, time, description and bars', () => {
+    const html = render(oldRecipe);
+    const invented = ['High Protein', 'Quick Prep', 'Difficulty', 'Medium', 'metabolism', 'Prep Time', '15 Mins'];
+    const bars = ['100%', '85%', '30%', '45%'];
+    assert.deepEqual([
+        ...invented.filter(text => visibleText(html).includes(text)),
+        ...bars.filter(width => html.includes(`style="width:${width}"`)),
+    ], [], 'Legacy recipe detail shows invented content');
+    const withTime = visibleText(render({ ...oldRecipe, cookTime: 20 }));
+    assert.ok(withTime.includes('Cook time') && withTime.includes('20 min'), 'Legacy recipe detail should show the saved cook time');
+});
+
+test('U6 recipe card page displays original servings and only legacy recipes can scale', () => {
+    const card = render(savedCard('MOCK-A'));
+    const legacy = render(oldRecipe);
+    for (const name of ['Increase servings', 'Decrease servings']) {
+        assert.ok(!card.includes(`aria-label="${name}"`), `Imported card unexpectedly offers ${name}`);
+        assert.ok(legacy.includes(`aria-label="${name}"`), `Legacy recipe is missing ${name}`);
+    }
+    assert.ok(visibleText(card).includes('7 servings'), 'Imported servings should be visible as plain text');
+});
+
+test('U7 recipe card page uses the edited title and keeps the saved headnote', () => {
+    const title = 'Edited test card title';
+    const recipe = savedCard('MOCK-A');
+    const pageText = visibleText(render({ ...recipe, title }));
+    assert.ok(pageText.includes(title), 'Edited app title is missing');
+    assert.ok(!pageText.includes(recipe.card.title), 'Original card title should not override the edited title');
+    assert.ok(pageText.includes(recipe.card.headnote), 'Saved headnote is missing after the app title edit');
+});
