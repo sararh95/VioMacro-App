@@ -133,14 +133,16 @@ test.describe('recipe-w2-page', () => {
                 if (path.startsWith('.instructions.')) continue;
                 expect.soft(pageText.includes(text.replace(/\s+/g, ' ')), `${card.id}${path}: ${text}`).toBe(true);
             }
-            const headings = detail.getByRole('heading', { name: /^Step \d+$/ });
-            expect(await headings.count(), `${card.id} step count`).toBe(card.instructions.length);
+            const steps = await detail.getByRole('heading', { name: /^Step \d+$/ }).evaluateAll(headings => headings.map(heading => {
+                const body = heading.nextElementSibling?.cloneNode(true) as HTMLElement | undefined;
+                body?.querySelectorAll('[class~="group/tooltip"] > span, [role="tooltip"], [popover]').forEach(node => node.remove());
+                return { heading: heading.textContent?.trim(), text: body?.innerText.replace(/\s+/g, ' ').trim() };
+            }));
+            expect(steps, `${card.id} step count`).toHaveLength(card.instructions.length);
             for (const [index, instruction] of card.instructions.entries()) {
-                const heading = headings.nth(index);
                 const step = `Step ${index + 1}`;
-                expect.soft(await heading.innerText(), `${card.id} step number at index ${index}`).toBe(step);
-                const text = await heading.locator('xpath=following-sibling::*[1]').evaluate(textWithoutTooltips);
-                expect.soft(text.trim(), `${card.id} ${step} text`).toBe(instruction.step.replace(/\s+/g, ' ').trim());
+                expect.soft(steps[index].heading, `${card.id} step number at index ${index}`).toBe(step);
+                expect.soft(steps[index].text, `${card.id} ${step} text`).toBe(instruction.step.replace(/\s+/g, ' ').trim());
             }
             for (const internalText of [card.id, card.status, card.sourceRecord]) {
                 if (internalText) expect.soft(pageText.includes(internalText), `${internalText} is internal`).toBe(false);
