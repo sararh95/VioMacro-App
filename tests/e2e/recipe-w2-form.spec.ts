@@ -1,0 +1,330 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { expect, test as base, type Page } from '@playwright/test';
+import { deleteApp, initializeApp } from 'firebase/app';
+import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
+import {
+  collection, connectFirestoreEmulator, doc, getDocFromServer, getDocsFromServer,
+  initializeFirestore, setDoc, Timestamp, type DocumentReference, type Firestore,
+} from 'firebase/firestore';
+import { readEmulatorConfig } from '../../scripts/emulator-config.mjs';
+import type { RecipeCard } from '../../src/features/recipes/recipeService';
+import { assertNoUnexpectedAiCalls, installAiCallableGuard } from './helpers/mock-ai';
+
+const fixturePath = (id: string) => 'tests/fixtures/recipe-cards/' + id + '.card.json';
+const card = (id: string) => JSON.parse(readFileSync(fixturePath(id), 'utf8')) as RecipeCard;
+const cardIds = ['MOCK-A', 'MOCK-B', 'MOCK-C'];
+
+function savedCard(id: string) {
+  const original = card(id);
+  return {
+    card: original,
+    title: original.title,
+    description: original.description,
+    mealType: original.mealType,
+    tags: original.tags,
+    servings: original.servings,
+    ingredients: original.ingredients,
+    instructions: original.instructions,
+    cookTime: original.times?.cookMinutes,
+    calories: original.nutritionPerServing?.calories,
+    protein: original.nutritionPerServing?.protein,
+    carbs: original.nutritionPerServing?.carbs,
+    fat: original.nutritionPerServing?.fat,
+    source: 'imported',
+    folders: [],
+    imageUrl: '',
+  };
+}
+
+const test = base.extend<{ account: { db: Firestore; uid: string } }>({
+  account: async ({ page }, provideAccount) => {
+    const config = readEmulatorConfig();
+    const label = 'recipe-w2-form-' + randomUUID();
+    const app = initializeApp(config.firebase, label);
+    try {
+      const auth = getAuth(app);
+      connectAuthEmulator(auth, 'http://' + config.host + ':' + config.ports.auth, { disableWarnings: true });
+      const db = initializeFirestore(app, {});
+      connectFirestoreEmulator(db, config.host, config.ports.firestore);
+      const email = label + '@example.com';
+      const password = '123456';
+      const { user } = await createUserWithEmailAndPassword(auth, email, password);
+      await setDoc(doc(db, 'users', user.uid), {
+        settings: {
+          onboardingCompleted: true, measurementUnit: 'imperial', dailyCalorieTarget: 2400,
+          macroSplit: { protein: 30, carbs: 40, fat: 30 }, dietaryTags: [], allergies: [], phase: 'maintenance',
+        },
+      });
+      await installAiCallableGuard(page);
+      await page.goto('/auth');
+      await page.getByPlaceholder('name@example.com').fill(email);
+      await page.locator('input[type="password"]').fill(password);
+      await page.getByRole('button', { name: /^Log In$/ }).last().click();
+      await expect(page).toHaveURL('http://127.0.0.1:5173/');
+      await expect(page.getByRole('heading', { name: 'Hydration', exact: true })).toBeVisible();
+      await provideAccount({ db, uid: user.uid });
+      assertNoUnexpectedAiCalls(page);
+    } finally {
+      await deleteApp(app);
+    }
+  },
+});
+
+const recipeCollection = ({ db, uid }: { db: Firestore; uid: string }) => collection(db, 'users', uid, 'recipes');
+const cardRecord = (account: { db: Firestore; uid: string }, id: string) => doc(recipeCollection(account), 'card-' + id);
+
+async function readRecord(ref: DocumentReference) {
+  const snapshot = await getDocFromServer(ref);
+  expect(snapshot.exists(), 'Saved recipe ' + ref.id).toBe(true);
+  return snapshot.data()!;
+}
+
+async function seedCard(account: { db: Firestore; uid: string }, id: string, extra = {}) {
+  const now = Timestamp.now();
+  await setDoc(cardRecord(account, id), { ...savedCard(id), ...extra, createdAt: now, updatedAt: now });
+}
+
+async function openLibrary(page: Page) {
+  await page.goto('/recipes');
+  await expect(page.getByRole('heading', { name: 'My Kitchen', exact: true })).toBeVisible();
+  const create = page.getByRole('button', { name: 'New Recipe', exact: true });
+  expect(await create.count(), 'one New Recipe entry point').toBe(1);
+}
+
+const titleInput = (page: Page) => page.getByLabel('Recipe Name *', { exact: true });
+const numericLabels = ['Cook Time (minutes)', 'Servings', 'Calories', 'Protein (g)', 'Carbs (g)', 'Fat (g)'];
+const byLabel = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+
+async function openNewRecipe(page: Page) {
+  await page.getByRole('button', { name: 'New Recipe', exact: true }).click();
+  expect(await page.getByRole('heading', { name: 'New Recipe', exact: true }).count()).toBe(1);
+  const inputs = numericLabels.map(label => byLabel(page, label));
+  expect(await Promise.all(inputs.map(input => input.count())), 'all six numeric inputs are present once').toEqual([1, 1, 1, 1, 1, 1]);
+  return inputs;
+}
+
+async function editRecipe(page: Page, title: string) {
+  const edit = page.getByRole('button', { name: 'Edit recipe: ' + title, exact: true });
+  expect(await edit.count(), 'one edit entry for ' + title).toBe(1);
+  await edit.click();
+  expect(await page.getByRole('heading', { name: 'Edit Recipe', exact: true }).count()).toBe(1);
+}
+
+async function saveEdit(page: Page) {
+  await page.getByRole('button', { name: /Save Changes$/ }).click();
+  await expect(page.getByRole('heading', { name: 'Edit Recipe', exact: true })).toHaveCount(0);
+}
+
+async function fillNumbers(inputs: Awaited<ReturnType<typeof openNewRecipe>>, values: number[]) {
+  for (const [index, value] of values.entries()) await inputs[index].fill(String(value));
+}
+
+async function importCards(page: Page) {
+  const button = page.getByRole('button', { name: 'Import recipe files', exact: true });
+  expect(await button.count()).toBe(1);
+  await button.click();
+  const panel = page.getByRole('dialog', { name: 'Import recipe files', exact: true });
+  expect(await panel.count()).toBe(1);
+  await panel.getByLabel('Choose recipe files', { exact: true }).setInputFiles(cardIds.map(fixturePath));
+  await panel.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(panel.getByText('3 of 3 saved', { exact: true })).toBeVisible();
+  await expect(panel.getByText('3 of 3 match their cards', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+}
+
+test.describe('recipe-w2-form', () => {
+  for (const width of [1440, 390]) {
+    test.describe(width + 'px', () => {
+      test.use({ viewport: { width, height: width === 390 ? 844 : 1000 } });
+
+      test('B1 requires explicit time and servings and omits blank micronutrients', async ({ page, account }) => {
+        await openLibrary(page);
+        const inputs = await openNewRecipe(page);
+        expect(await Promise.all(inputs.slice(0, 2).map(input => input.inputValue())), 'no default cook time or servings').toEqual(['', '']);
+        await titleInput(page).fill('Synthetic required-fields recipe');
+        const create = page.getByRole('button', { name: /Create Recipe$/ });
+        await create.click();
+        expect(await page.getByRole('heading', { name: 'New Recipe', exact: true }).count()).toBe(1);
+        expect((await getDocsFromServer(recipeCollection(account))).size).toBe(0);
+
+        await fillNumbers(inputs, [12, 3, 400, 20, 40, 10]);
+        await create.click();
+        await expect(page.getByRole('heading', { name: 'New Recipe', exact: true })).toHaveCount(0);
+        const saved = await getDocsFromServer(recipeCollection(account));
+        expect(saved.size).toBe(1);
+        const record = saved.docs[0].data();
+        expect(record).toMatchObject({ cookTime: 12, servings: 3 });
+        expect(Object.hasOwn(record, 'micronutrients'), 'blank micronutrients leave no stored map').toBe(false);
+      });
+
+      test('B2 edits the title of an imported recipe without changing any other saved fields', async ({ page, account }) => {
+        await openLibrary(page);
+        await importCards(page);
+        expect((await getDocsFromServer(recipeCollection(account))).docs.map(record => record.id).sort())
+          .toEqual(cardIds.map(id => 'card-' + id));
+        const pairs = [];
+        for (const id of ['MOCK-A', 'MOCK-C']) {
+          const reference = cardRecord(account, id);
+          const before = await readRecord(reference);
+          const title = card(id).title + ' (Edited)';
+          expect(before.card).toEqual(card(id));
+          await expect(page.getByRole('button', { name: 'Edit recipe: ' + card(id).title, exact: true })).toBeVisible();
+          await editRecipe(page, card(id).title);
+          await titleInput(page).fill(title);
+          await saveEdit(page);
+          const after = await readRecord(reference);
+          expect(after.updatedAt).toBeInstanceOf(Timestamp);
+          const { updatedAt: beforeTime, ...beforeFields } = before;
+          const { updatedAt: afterTime, ...afterFields } = after;
+          expect(afterTime.toMillis()).toBeGreaterThanOrEqual(beforeTime.toMillis());
+          pairs.push({ id, expected: { ...beforeFields, title }, actual: afterFields });
+        }
+        for (const { id, expected, actual } of pairs) {
+          expect.soft(actual, id + ' has the same saved keys and values after a title-only edit').toEqual(expected);
+          expect.soft(actual.card).toEqual(card(id));
+          expect.soft(actual.ingredients).toEqual(card(id).ingredients);
+          expect.soft(actual.instructions).toEqual(card(id).instructions);
+          expect.soft(actual).not.toHaveProperty('micronutrients');
+        }
+        const savedA = pairs[0].actual;
+        expect(savedA.servings).toBe(7);
+        expect(savedA.ingredients[0]).toMatchObject({ group: 'Hearth Pot', unit: 'lb.', altQuantity: '1,814', altUnit: 'g without shells' });
+        expect(savedA.ingredients[3].unit).toBe('Tbsp.');
+        expect(savedA.instructions.map((step: { timer?: number }) => step.timer)).toEqual([3300, undefined, 600, undefined]);
+        expect(Object.hasOwn(savedA.instructions[1], 'timer')).toBe(false);
+      });
+
+      test('B3 first inserted edit dialog selects Smoothie after editing another recipe', async ({ page, account }) => {
+        await seedCard(account, 'MOCK-A');
+        await seedCard(account, 'MOCK-C');
+        await openLibrary(page);
+        const dinner = card('MOCK-A').title;
+        const smoothie = card('MOCK-C').title;
+        await expect(page.getByRole('button', { name: 'Edit recipe: ' + dinner, exact: true })).toBeVisible();
+        await editRecipe(page, dinner);
+        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+        expect(await page.getByRole('heading', { name: 'Edit Recipe', exact: true }).count()).toBe(0);
+        await page.evaluate(() => {
+          const observer = new MutationObserver(records => {
+            const heading = [...document.querySelectorAll('h2')].find(element => element.textContent?.trim() === 'Edit Recipe');
+            const form = heading?.parentElement?.parentElement?.querySelector('form');
+            if (!form) return;
+            const buttons = [...form.querySelectorAll('button')];
+            // If React also changed a class before observer delivery, the first old value
+            // describes the selection as it stood when the form was inserted.
+            const firstSelected = buttons.find(button => {
+              const firstClassChange = records.find(record => record.type === 'attributes' && record.target === button);
+              return (firstClassChange?.oldValue ?? button.className).split(/\s+/).includes('bg-primary');
+            });
+            document.body.dataset.firstRecipeMealType = firstSelected?.textContent?.trim() ?? '';
+            observer.disconnect();
+          });
+          observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+        });
+        await editRecipe(page, smoothie);
+        expect(await page.locator('body').getAttribute('data-first-recipe-meal-type'), 'first inserted meal type').toBe('Smoothie');
+        await titleInput(page).fill(smoothie + ' (Edited)');
+        await saveEdit(page);
+        expect(await readRecord(cardRecord(account, 'MOCK-C'))).toMatchObject({ title: smoothie + ' (Edited)', mealType: 'smoothie' });
+      });
+
+      test('B4 edits old micronutrient maps without reintroducing cleared keys', async ({ page, account }) => {
+        const id = 'MOCK-B';
+        const micronutrients = { vitaminA: 0, vitaminC: 1, calcium: 2, iron: 3 };
+        await seedCard(account, id, { micronutrients });
+        await openLibrary(page);
+        const originalTitle = card(id).title;
+        await expect(page.getByRole('button', { name: 'Edit recipe: ' + originalTitle, exact: true })).toBeVisible();
+        await editRecipe(page, originalTitle);
+        const title = originalTitle + ' (Edited)';
+        await titleInput(page).fill(title);
+        await saveEdit(page);
+        const reference = cardRecord(account, id);
+        expect((await readRecord(reference)).micronutrients).toEqual(micronutrients);
+
+        await editRecipe(page, title);
+        await byLabel(page, 'Vit C').fill('');
+        await byLabel(page, 'Vit A').fill('0');
+        await saveEdit(page);
+        expect((await readRecord(reference)).micronutrients, 'only Vitamin C was cleared').toEqual({ vitaminA: 0, calcium: 2, iron: 3 });
+
+        await editRecipe(page, title);
+        for (const label of ['Vit A', 'Vit C', 'Calcium', 'Iron']) await byLabel(page, label).fill('');
+        await saveEdit(page);
+        expect((await readRecord(reference)).micronutrients).toEqual({});
+      });
+
+      test('B5 shows a saved cooking duration and hides untimed tools and video replay', async ({ page, account }) => {
+        await seedCard(account, 'MOCK-A');
+        await openLibrary(page);
+        const tile = page.getByRole('heading', { name: card('MOCK-A').title, exact: true });
+        await expect(tile).toBeVisible();
+        expect(await tile.count()).toBe(1);
+        await tile.click();
+        await page.getByRole('button', { name: /Start Guided Cooking/ }).click();
+        const cooking = page.locator('main').last();
+        expect(await cooking.getByText('55:00', { exact: true }).count()).toBe(1);
+        await cooking.getByRole('button', { name: 'Start step timer', exact: true }).click();
+        await expect(cooking.getByRole('button', { name: 'Pause step timer', exact: true })).toBeVisible();
+        await cooking.getByRole('button', { name: /Next Step/ }).click();
+        expect(await cooking.getByRole('heading', { name: 'Step 2', exact: true }).count()).toBe(1);
+        expect.soft(await cooking.getByText('Step Timer', { exact: true }).count(), 'an untimed step has no timer block').toBe(0);
+        expect.soft(await cooking.getByText('00:00', { exact: true }).count()).toBe(0);
+        expect.soft(await page.getByText(/Replay Video/).count()).toBe(0);
+        await cooking.getByRole('button', { name: /Previous/ }).click();
+        await expect(cooking.getByText('55:00', { exact: true })).toBeVisible();
+        await expect(cooking.getByRole('button', { name: 'Start step timer', exact: true })).toBeVisible();
+      });
+
+      test('B6 recipe tile displays its full title and a single meal type', async ({ page, account }) => {
+        await seedCard(account, 'MOCK-A');
+        await openLibrary(page);
+        const title = card('MOCK-A').title;
+        const heading = page.getByRole('heading', { name: title, exact: true });
+        await expect(heading).toBeVisible();
+        expect(await heading.count()).toBe(1);
+        const caption = heading.locator('..').locator('p');
+        expect.soft(await caption.textContent(), 'matching first tag does not duplicate dinner').toBe('dinner');
+        const layout = await heading.evaluate(element => ({
+          text: element.textContent, clamp: getComputedStyle(element).webkitLineClamp,
+          clipped: element.scrollHeight > element.clientHeight,
+        }));
+        expect(layout).toEqual({ text: title, clamp: '2', clipped: false });
+      });
+
+      test('B7 numbers start empty and explicit zero is stored', async ({ page, account }) => {
+        await openLibrary(page);
+        const inputs = await openNewRecipe(page);
+        expect(await Promise.all(inputs.map(input => input.inputValue())), 'all required numbers begin blank').toEqual(['', '', '', '', '', '']);
+        await titleInput(page).fill('Synthetic zero nutrition recipe');
+        await fillNumbers(inputs, [0, 1, 0, 0, 0, 0]);
+        await page.getByRole('button', { name: /Create Recipe$/ }).click();
+        await expect(page.getByRole('heading', { name: 'New Recipe', exact: true })).toHaveCount(0);
+        const saved = await getDocsFromServer(recipeCollection(account));
+        expect(saved.size).toBe(1);
+        expect(saved.docs[0].data()).toMatchObject({ cookTime: 0, servings: 1, calories: 0, protein: 0, carbs: 0, fat: 0 });
+      });
+
+      test('B8 custom imported units are selectable and listed units have no extra option', async ({ page, account }) => {
+        await seedCard(account, 'MOCK-A');
+        await openLibrary(page);
+        const title = card('MOCK-A').title;
+        await expect(page.getByRole('button', { name: 'Edit recipe: ' + title, exact: true })).toBeVisible();
+        await editRecipe(page, title);
+        await page.getByRole('button', { name: /^Ingredients/ }).click();
+        const custom = byLabel(page, 'Ingredient 1 unit');
+        expect(await custom.count()).toBe(1);
+        expect(await custom.locator('option:checked').textContent(), 'the saved exact unit is selected').toBe('lb.');
+
+        // MOCK-A uses lowercase "cup". Choose the exact listed value for the comparison.
+        const listed = byLabel(page, 'Ingredient 2 unit');
+        await listed.selectOption('Cup');
+        const placeholderOnly = byLabel(page, 'Ingredient 3 unit');
+        expect(await listed.locator('option:checked').textContent()).toBe('Cup');
+        expect(await listed.locator('option').count()).toBe(await placeholderOnly.locator('option').count());
+      });
+    });
+  }
+});
