@@ -3,7 +3,13 @@ import type { Recipe, RecipeCard } from '../recipeService';
 const cardText = 'whitespace-pre-wrap text-gray-700 [overflow-wrap:anywhere] dark:text-gray-300';
 const sectionHeading = 'border-b border-gray-100 pb-4 text-2xl font-bold text-black dark:border-gray-800 dark:text-white';
 
-export function RecipeCardSummary({ card, servings, mealType }: { card: RecipeCard; servings?: number; mealType?: Recipe['mealType'] }) {
+export function RecipeCardSummary({ card, servings, mealType, tags }: {
+    card: RecipeCard;
+    servings?: number;
+    mealType?: Recipe['mealType'];
+    tags?: Recipe['tags'];
+}) {
+    const servingsChanged = servings !== undefined && Number.isFinite(card.servings) && servings !== card.servings;
     return (
         <>
             {card.headnote && <p className={`${cardText} leading-relaxed`}>{card.headnote}</p>}
@@ -13,15 +19,16 @@ export function RecipeCardSummary({ card, servings, mealType }: { card: RecipeCa
                     {card.servingNote && <p className={cardText}>{card.servingNote}</p>}
                 </div>
             )}
+            {servingsChanged && <p className={`${cardText} text-sm`}>Changed in the app. The card says {card.servings} servings.</p>}
             {mealType && (
                 <dl className="flex flex-wrap items-baseline gap-x-2 text-sm text-gray-700 dark:text-gray-300">
                     <dt className="font-semibold">Meal type</dt>
                     <dd className="capitalize">{mealType}</dd>
                 </dl>
             )}
-            {!!card.tags?.length && (
+            {!!tags?.length && (
                 <ul aria-label="Recipe tags" className="flex flex-wrap gap-2">
-                    {card.tags.map((tag, index) => (
+                    {tags.map((tag, index) => (
                         <li key={index} className="rounded-full border border-gray-200 px-3 py-1 text-sm text-gray-700 [overflow-wrap:anywhere] dark:border-gray-700 dark:text-gray-300">{tag}</li>
                     ))}
                 </ul>
@@ -39,10 +46,12 @@ const timeFields = [
     ['firstServingMinutes', 'First serving'],
 ] as const;
 
-export function RecipeCardTimes({ times }: { times: RecipeCard['times'] }) {
-    if (!times) return null;
-    const durations = timeFields.filter(([key]) => Number.isFinite(times[key]));
-    const { summary, note, timesAreEstimates, includesMarinating } = times;
+export function RecipeCardTimes({ times, cookTime }: { times: RecipeCard['times']; cookTime: number }) {
+    const durations = timeFields
+        .map(([key, label]) => ({ key, label, minutes: key === 'cookMinutes' ? cookTime : times?.[key] }))
+        .filter(({ minutes }) => Number.isFinite(minutes));
+    const { summary, note, timesAreEstimates, includesMarinating, cookMinutes } = times ?? {};
+    const cookTimeChanged = Number.isFinite(cookMinutes) && Number.isFinite(cookTime) && cookMinutes !== cookTime;
     if (!(durations.length || summary || note || timesAreEstimates || includesMarinating)) return null;
 
     return (
@@ -50,13 +59,16 @@ export function RecipeCardTimes({ times }: { times: RecipeCard['times'] }) {
             <h3 className={sectionHeading}>Times</h3>
             {durations.length > 0 && (
                 <dl className="flex flex-wrap gap-x-6 gap-y-2">
-                    {durations.map(([key, label]) => (
+                    {durations.map(({ key, label, minutes }) => (
                         <div key={key} className="flex items-baseline gap-2">
                             <dt className="font-semibold">{label}</dt>
-                            <dd>{times[key]} min</dd>
+                            <dd>{minutes} min</dd>
                         </div>
                     ))}
                 </dl>
+            )}
+            {cookTimeChanged && (
+                <p className={cardText}>Cook time changed in the app. The card says {cookMinutes} min; the other times are the card's.</p>
             )}
             {summary && <p className={cardText}>{summary}</p>}
             {note && <p className={cardText}>{note}</p>}
@@ -96,7 +108,7 @@ export function RecipeCardNutrition({ card, recipe }: { card: RecipeCard; recipe
         { key: 'sugars', label: 'Sugars', value: nutrition?.sugars, unit: 'g' },
         { key: 'saturatedFat', label: 'Saturated fat', value: nutrition?.saturatedFat, unit: 'g' },
         { key: 'sodium', label: 'Sodium', value: nutrition?.sodium, unit: 'mg' },
-    ];
+    ] as const;
 
     return (
         <section className="space-y-4 rounded-xl border border-gray-100 bg-white p-5 text-black dark:border-gray-800 dark:bg-gray-900 dark:text-white sm:p-8">
@@ -107,7 +119,7 @@ export function RecipeCardNutrition({ card, recipe }: { card: RecipeCard; recipe
                         <dt className="text-sm font-semibold">{label}</dt>
                         <dd className="text-sm text-gray-700 dark:text-gray-300">
                             {Number.isFinite(value)
-                                ? `${nutrition?.atLeast?.includes(key) ? 'at least ' : ''}${value} ${unit}`
+                                ? `${nutrition?.[key] === value && nutrition?.atLeast?.includes(key) ? 'at least ' : ''}${value} ${unit}`
                                 : 'not known yet'}
                         </dd>
                     </div>
