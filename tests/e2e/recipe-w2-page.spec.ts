@@ -183,8 +183,11 @@ test.describe('recipe-w2-page', () => {
             expect.soft(fitsWidth, `${card.id} must not scroll horizontally`).toBe(true);
             if (card.doAhead?.length) {
                 const heading = detail.getByRole('heading', { name: 'Do ahead', exact: true });
-                await expect.soft(heading, 'Do ahead must be rendered on the long card').toHaveCount(1);
-                if (await heading.count() === 1) {
+                const message = 'Do ahead must be rendered on the long card';
+                await expect.soft(heading, message).toHaveCount(1);
+                const count = await heading.count();
+                expect.soft(count, message).toBe(1);
+                if (count === 1) {
                     const bounds = await heading.boundingBox();
                     expect(bounds).not.toBeNull();
                     expect(bounds!.x).toBeGreaterThanOrEqual(0);
@@ -268,8 +271,13 @@ test.describe('recipe-w2-page edits', () => {
             await expect(formHeading).toBeHidden();
 
             const detail = await openDetail(page, title);
-            await expect(detail.getByText(/^\d+ servings$/), 'detail matches the saved form values').toHaveText([/^5 servings$/]);
-            await expect(detail.locator('dt:text-is("Cook") + dd'), 'detail matches the saved form values').toHaveText(/^12 min$/);
+            await expect.poll(async () => {
+                const [servings, cook] = await Promise.all([
+                    detail.getByText(/^\d+ servings$/).allTextContents(),
+                    detail.locator('dt:text-is("Cook") + dd').textContent(),
+                ]);
+                return { servings, cook };
+            }, 'detail matches the saved form values').toEqual({ servings: ['5 servings'], cook: '12 min' });
             await expect(detail.getByText('Changed in the app. The card says 7 servings.', { exact: true })).toBeVisible();
             await expect(detail.getByText("Cook time changed in the app. The card says 55 min; the other times are the card's.", { exact: true })).toBeVisible();
             await expect(detail.getByRole('button', { name: /^(Increase|Decrease) servings$/ })).toHaveCount(0);

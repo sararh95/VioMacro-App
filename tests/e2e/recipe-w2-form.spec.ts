@@ -100,7 +100,10 @@ async function openNewRecipe(page: Page) {
   await page.getByRole('button', { name: 'New Recipe', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'New Recipe', exact: true })).toHaveCount(1);
   const inputs = numericLabels.map(label => byLabel(page, label));
-  await Promise.all(inputs.map(input => expect(input, 'all six numeric inputs are present once').toHaveCount(1)));
+  await expect.poll(
+    () => Promise.all(inputs.map(input => input.count())),
+    'all six numeric inputs are present once',
+  ).toEqual([1, 1, 1, 1, 1, 1]);
   return inputs;
 }
 
@@ -286,7 +289,7 @@ test.describe('recipe-w2-form', () => {
         await expect(heading).toBeVisible();
         await expect(heading).toHaveCount(1);
         const caption = heading.locator('..').locator('p');
-        await expect.soft(caption, 'matching first tag does not duplicate dinner').toHaveText(/^dinner$/);
+        await expect.soft.poll(() => caption.textContent(), 'matching first tag does not duplicate dinner').toBe('dinner');
         const layout = await heading.evaluate(element => ({
           text: element.textContent, clamp: getComputedStyle(element).webkitLineClamp,
           clipped: element.scrollHeight > element.clientHeight,
@@ -316,18 +319,19 @@ test.describe('recipe-w2-form', () => {
         await page.getByRole('button', { name: /^Ingredients/ }).click();
         const custom = byLabel(page, 'Ingredient 1 unit');
         await expect(custom).toHaveCount(1);
-        await expect(custom.locator('option:checked'), 'the saved exact unit is selected').toHaveText(/^lb\.$/);
+        await expect.poll(() => custom.locator('option:checked').textContent(), 'the saved exact unit is selected').toBe('lb.');
 
         // MOCK-A uses lowercase "cup". Choose the exact listed value for the comparison.
         const listed = byLabel(page, 'Ingredient 2 unit');
         await listed.selectOption('Cup');
         const placeholderOnly = byLabel(page, 'Ingredient 3 unit');
-        await expect(listed.locator('option:checked')).toHaveText(/^Cup$/);
+        await expect.poll(() => listed.locator('option:checked').textContent()).toBe('Cup');
         const listedOptions = listed.locator('option');
         const placeholderOptions = placeholderOnly.locator('option');
-        await expect(listedOptions).not.toHaveCount(0);
-        await expect(placeholderOptions).not.toHaveCount(0);
-        await expect(listedOptions).toHaveCount(await placeholderOptions.count());
+        await expect.poll(async () => {
+          const [listedCount, placeholderCount] = await Promise.all([listedOptions.count(), placeholderOptions.count()]);
+          return listedCount > 0 && listedCount === placeholderCount;
+        }).toBe(true);
       });
     });
   }
