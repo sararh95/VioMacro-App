@@ -19,17 +19,15 @@ export async function generateGroceryList(userId: string, weekPlan: MealPlan):
     Promise<{ success: boolean; count: number; skippedCount: number; message?: string; missingRecipeMeals?: number }> {
     console.log("Generating grocery list for user:", userId);
 
-    // 1. Collect all Recipe IDs
-    const recipeIds = new Set<string>();
-    weekPlan.days.forEach(day => {
-        day.meals.forEach(meal => {
-            if (meal.recipeId) recipeIds.add(meal.recipeId);
-        });
-    });
+    // Count card meals before deciding how many batches to buy.
+    const plannedIds = weekPlan.days.flatMap(day => day.meals.flatMap(meal => meal.recipeId ? [meal.recipeId] : []));
+    const recipeMealCounts = new Map<string, number>();
+    for (const id of plannedIds) recipeMealCounts.set(id, (recipeMealCounts.get(id) ?? 0) + 1);
+    const recipeIds = [...recipeMealCounts.keys()];
 
-    console.log("Found recipe IDs in plan:", Array.from(recipeIds));
+    console.log("Found recipe IDs in plan:", recipeIds);
 
-    if (recipeIds.size === 0) {
+    if (recipeIds.length === 0) {
         console.warn("No recipe IDs found in meal plan.");
         return { success: false, count: 0, skippedCount: 0, message: "No recipes in plan" };
     }
@@ -38,7 +36,7 @@ export async function generateGroceryList(userId: string, weekPlan: MealPlan):
         // 2. G-D: fetch only the planned recipes, by id. Reading the whole
         // library missed every recipe past its first page, and cost one read
         // per recipe owned instead of one per recipe planned.
-        const plannedRecipes = await Promise.all(Array.from(recipeIds).filter(isRecipeDocumentId).map(id => getRecipe(userId, id)));
+        const plannedRecipes = await Promise.all(recipeIds.filter(isRecipeDocumentId).map(id => getRecipe(userId, id)));
 
         // AUD-032: demo recipes used to be preloaded into this map on EVERY run,
         // not as a fallback. Any meal whose recipeId matched a demo id resolved to
@@ -51,25 +49,34 @@ export async function generateGroceryList(userId: string, weekPlan: MealPlan):
 
         console.log("Total recipes available for lookup:", recipeMap.size);
 
-        // One planned meal is one portion. Parse/scale every owned recipe
-        // before the existing atomic replacement is allowed to stage writes.
+        // Keep legacy contributions in meal order, and buy each card's batch once.
         const entries: { ingredient: IngredientInput; factor: number }[] = [];
         // N6: a planned meal whose recipe was deleted adds nothing. Count those
         // meals so the Planner can say so. An id that can never be a recipe
         // (see isRecipeDocumentId) is skipped without a word, as before.
         let missingRecipeMeals = 0;
-        for (const day of weekPlan.days) {
-            for (const meal of day.meals) {
-                const recipe = meal.recipeId ? recipeMap.get(meal.recipeId) : undefined;
-                if (!recipe) {
-                    if (meal.recipeId && isRecipeDocumentId(meal.recipeId)) missingRecipeMeals++;
-                    continue;
-                }
-                const factor = 1 / recipeServings(recipe.servings);
-                for (const ingredient of recipe.ingredients || []) entries.push({ ingredient, factor });
+        let skippedCardIngredients = 0;
+        for (const id of plannedIds) {
+            const recipe = recipeMap.get(id);
+            if (!recipe) {
+                if (isRecipeDocumentId(id)) missingRecipeMeals++;
+                continue;
             }
+            if (recipe.card) {
+                const meals = recipeMealCounts.get(id);
+                if (meals === undefined) continue;
+                const { cardGroceryEntries } = await import('./card-groceries');
+                const { entries: cardEntries, skippedCount } = cardGroceryEntries(recipe, meals);
+                for (const entry of cardEntries) entries.push(entry);
+                skippedCardIngredients += skippedCount;
+                recipeMealCounts.delete(id);
+                continue;
+            }
+            const factor = 1 / recipeServings(recipe.servings);
+            for (const ingredient of recipe.ingredients || []) entries.push({ ingredient, factor });
         }
-        const { items: totals, skippedCount } = aggregateIngredients(entries);
+        const { items: totals, skippedCount: skippedByAggregate } = aggregateIngredients(entries);
+        const skippedCount = skippedCardIngredients + skippedByAggregate;
         // The count is in the result only when there is something to say.
         const missing = missingRecipeMeals ? { missingRecipeMeals } : {};
 

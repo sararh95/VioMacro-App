@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { trackSave } from '../../../shared/pending-saves';
+import { batchBehavior } from '../card-view/portions';
 import { previewRecipeFiles, runRecipeCardImport } from './recipeImportService';
 
 type Preview = Awaited<ReturnType<typeof previewRecipeFiles>>;
@@ -62,6 +63,11 @@ export default function RecipeCardImportPanel({ uid, open, onClose, onSaved }: P
     }
 
     const noEligibleCards = !preview?.cards.some(entry => entry.kind !== 'error');
+    const fixedSizeNotes = preview?.cards.flatMap(entry => (
+        entry.kind !== 'error' && !entry.card.batchKind && batchBehavior(entry.card) === 'fixed'
+            ? [`${entry.card.id}: no batchKind mark and more than 7 servings; treated as fixed size`]
+            : []
+    )) ?? [];
     const working = activity === 'save' || activity === 'check';
     const buttonClass = 'min-h-10 rounded-lg px-4 py-2 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50';
     return (
@@ -108,6 +114,7 @@ export default function RecipeCardImportPanel({ uid, open, onClose, onSaved }: P
                             </li>
                         ))}
                         {preview.fileMessages.map((message, index) => <li key={index}>{message}</li>)}
+                        {fixedSizeNotes.map(message => <li key={message}>{message}</li>)}
                         {preview.cards.length === 0 && <li>Choose at least one JSON card.</li>}
                     </ul>
                 )}
@@ -115,9 +122,10 @@ export default function RecipeCardImportPanel({ uid, open, onClose, onSaved }: P
                     <div className="space-y-1">
                         {result.save && <p className="font-bold">{result.saved} of {preview.cards.length} saved</p>}
                         <p className="font-bold">{result.matches} of {result.checked} match their cards</p>
-                        {result.lines.length > 0 && (
+                        {(result.lines.length > 0 || fixedSizeNotes.length > 0) && (
                             <ul aria-label="Recipe import results" className="break-words">
                                 {result.lines.map((message, index) => <li key={index}>{message}</li>)}
+                                {fixedSizeNotes.map(message => <li key={message}>{message}</li>)}
                             </ul>
                         )}
                     </div>
