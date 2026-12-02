@@ -248,9 +248,11 @@ test.describe('recipe-w2-page edits', () => {
             const formHeading = page.getByRole('heading', { name: 'Edit Recipe', exact: true });
             const servings = page.getByLabel('Servings', { exact: true });
             const cook = page.getByLabel('Cook Time (minutes)', { exact: true });
+            const protein = page.getByLabel('Protein (g)', { exact: true });
             await edit.click();
             await servings.fill('5');
             await cook.fill('12');
+            await protein.fill('20');
             await page.getByRole('button', { name: /Save Changes$/ }).click();
             await expect(formHeading).toBeHidden();
             await page.reload();
@@ -262,6 +264,7 @@ test.describe('recipe-w2-page edits', () => {
             await edit.click();
             await expect(servings).toHaveValue('5');
             await expect(cook).toHaveValue('12');
+            await expect(protein).toHaveValue('20');
             await page.getByRole('button', { name: 'Cancel', exact: true }).click();
             await expect(formHeading).toBeHidden();
 
@@ -273,6 +276,11 @@ test.describe('recipe-w2-page edits', () => {
             await expect(detail.getByText('Changed in the app. The card says 7 servings.', { exact: true })).toBeVisible();
             await expect(detail.getByText("Cook time changed in the app. The card says 55 min; the other times are the card's.", { exact: true })).toBeVisible();
             await expect(detail.getByRole('button', { name: /^(Increase|Decrease) servings$/ })).toHaveCount(0);
+            const nutrition = detail.getByTestId('recipe-card-nutrition');
+            await expect(nutrition.locator('dt:text-is("Protein") + dd')).toHaveText('20 g');
+            const nutritionNote = "Changed in the app: Protein. The card says 16 g. The notes below are about the card's numbers.";
+            expect(await nutrition.locator('..').getByText(nutritionNote, { exact: true }).count(),
+                'saved protein edit shows a note explaining the original card number').toBe(1);
             await closeDetail(page).click();
             await expect(closeDetail(page)).toBeHidden();
         });

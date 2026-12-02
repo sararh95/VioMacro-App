@@ -99,16 +99,27 @@ export function RecipeCardNotes({ card }: { card: RecipeCard }) {
 
 export function RecipeCardNutrition({ card, recipe }: { card: RecipeCard; recipe: Recipe }) {
     const nutrition = card.nutritionPerServing;
-    const nutrients = [
+    const appNutrients = [
         { key: 'calories', label: 'Calories', value: recipe.calories, unit: 'kcal' },
         { key: 'protein', label: 'Protein', value: recipe.protein, unit: 'g' },
         { key: 'carbs', label: 'Carbs', value: recipe.carbs, unit: 'g' },
         { key: 'fat', label: 'Fat', value: recipe.fat, unit: 'g' },
+    ] as const;
+    const nutrients = [
+        ...appNutrients,
         { key: 'fiber', label: 'Fiber', value: nutrition?.fiber, unit: 'g' },
         { key: 'sugars', label: 'Sugars', value: nutrition?.sugars, unit: 'g' },
         { key: 'saturatedFat', label: 'Saturated fat', value: nutrition?.saturatedFat, unit: 'g' },
         { key: 'sodium', label: 'Sodium', value: nutrition?.sodium, unit: 'mg' },
     ] as const;
+    const changedNutrients = nutrition ? appNutrients.filter(({ key, value }) => value !== nutrition[key]) : [];
+    const cardAmounts = changedNutrients.map(({ key, label, unit }) => {
+        const value = nutrition?.[key];
+        const amount = Number.isFinite(value)
+            ? `${nutrition?.atLeast?.includes(key) ? 'at least ' : ''}${value} ${unit}`
+            : 'not known yet';
+        return changedNutrients.length === 1 ? amount : `${amount} for ${label.toLowerCase()}`;
+    });
 
     return (
         <section className="space-y-4 rounded-xl border border-gray-100 bg-white p-5 text-black dark:border-gray-800 dark:bg-gray-900 dark:text-white sm:p-8">
@@ -125,6 +136,11 @@ export function RecipeCardNutrition({ card, recipe }: { card: RecipeCard; recipe
                     </div>
                 ))}
             </dl>
+            {changedNutrients.length > 0 && (
+                <p className={cardText}>
+                    Changed in the app: {changedNutrients.map(({ label }) => label).join(', ')}. The card says {new Intl.ListFormat('en').format(cardAmounts)}. The notes below are about the card's numbers.
+                </p>
+            )}
             {nutrition?.sureness && <p className={cardText}>{nutrition.sureness}</p>}
             {card.notes?.nutrition && <p className={cardText}>{card.notes.nutrition}</p>}
         </section>

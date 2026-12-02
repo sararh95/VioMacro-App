@@ -411,3 +411,48 @@ test('U14 recipe card numbers are shown next to their labels on all three unedit
         }
     }
 });
+
+test('U15 recipe card nutrition explains edited amounts before the original notes', () => {
+    const recipe = savedCard('MOCK-C');
+    const originalNotes = [recipe.card.nutritionPerServing.sureness, recipe.card.notes?.nutrition];
+    const paragraphs = (html: string) => {
+        const belowRows = html.match(/data-testid="recipe-card-nutrition"[^>]*>.*?<\/dl>(.*?)<\/section>/s)?.[1] ?? '';
+        return Array.from(belowRows.matchAll(/<p\b[^>]*>(.*?)<\/p>/gs),
+            ([, line]) => renderedText(line).replaceAll('&#x27;', "'"));
+    };
+    const expected = "Changed in the app: Protein. The card says at least 6 g. The notes below are about the card's numbers.";
+
+    const edited = { ...recipe, protein: 20 };
+    const html = render(edited);
+    assert.equal(descriptionRows(html).get('Protein'), '20 g');
+    assert.deepEqual(paragraphs(html), [expected, ...originalNotes],
+        'edited protein puts a card-value note before the unchanged card notes');
+
+    const [multiple, ...multipleNotes] = paragraphs(render({ ...edited, calories: 300 }));
+    assert.match(multiple, /^Changed in the app: Calories, Protein\./);
+    assert.match(multiple, /185 kcal/);
+    assert.match(multiple, /at least 6 g/);
+    assert.deepEqual(multipleNotes, originalNotes);
+
+    const [carbsAndFat] = paragraphs(render({ ...recipe, carbs: 30, fat: 8 }));
+    assert.match(carbsAndFat, /^Changed in the app: Carbs, Fat\./);
+    assert.match(carbsAndFat, /28 g/);
+    assert.match(carbsAndFat, /5 g/);
+
+    for (const protein of [null, undefined]) {
+        const card = {
+            ...recipe.card,
+            nutritionPerServing: { ...recipe.card.nutritionPerServing, protein },
+        } as unknown as Recipe['card'];
+        assert.deepEqual(paragraphs(render({ ...edited, card })), [
+            expected.replace('at least 6 g', 'not known yet'), ...originalNotes,
+        ]);
+    }
+
+    const withoutNutrition = { ...recipe.card, nutritionPerServing: undefined };
+    assert.deepEqual(paragraphs(render({ ...edited, card: withoutNutrition })), [recipe.card.notes?.nutrition]);
+    for (const id of fixtureIds) {
+        const card = savedCard(id).card;
+        assert.deepEqual(paragraphs(render(savedCard(id))), [card.nutritionPerServing.sureness, card.notes?.nutrition], id);
+    }
+});
