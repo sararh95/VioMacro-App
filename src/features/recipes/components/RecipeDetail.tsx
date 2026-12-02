@@ -14,9 +14,8 @@ interface RecipeDetailProps {
 
 export default function RecipeDetail({ recipe, onClose, onStartCooking }: RecipeDetailProps) {
     const { card } = recipe;
-    const cardServings = card?.servings;
-    const savedServings = typeof cardServings === 'number' && Number.isFinite(cardServings) && cardServings > 0
-        ? cardServings : undefined;
+    const savedServings = card && Number.isFinite(recipe.servings) && recipe.servings > 0
+        ? recipe.servings : undefined;
     const baseServings = recipeServings(recipe.servings);
     const [servings, setServings] = useState(baseServings);
     const ratio = servings / baseServings;
@@ -89,10 +88,12 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
                                     {recipe.description}
                                 </p>
                             )}
-                            {card && <RecipeCardSummary card={card} servings={savedServings} mealType={recipe.mealType || card.mealType} />}
+                            {card && (
+                                <RecipeCardSummary card={card} servings={savedServings} mealType={recipe.mealType || card.mealType} tags={recipe.tags} />
+                            )}
                         </div>
 
-                        {card ? <RecipeCardTimes times={card.times} /> : (
+                        {card ? <RecipeCardTimes times={card.times} cookTime={recipe.cookTime} /> : (
                             <div className="bg-white dark:bg-gray-900 rounded-xl p-8 border border-gray-100 dark:border-gray-800 shadow-sm">
                                 <h3 className="text-sm font-bold text-gray-400 uppercase tracking-[0.1em] mb-6">Macro Snapshot</h3>
                                 <div className="grid grid-cols-2 md:grid-cols-4 gap-8">

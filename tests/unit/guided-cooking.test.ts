@@ -134,6 +134,7 @@ for (const { label, instruction, expected } of [
             const html = renderToStaticMarkup(createElement(Cooking, { recipe, onExit() {} }));
             if (expected === null) {
                 assert.doesNotMatch(html, /Step Timer|00:00|(?:Start|Pause|Reset) step timer/);
+                assert.doesNotMatch(textContent(html), /\b\d{2}:\d{2}/);
                 return;
             }
             assert.match(html, /aria-label="Start step timer"/, 'the first countdown is paused without invoking Reset');
