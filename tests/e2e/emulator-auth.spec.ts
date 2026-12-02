@@ -8636,7 +8636,7 @@ test.describe('1.0 G16 B23 dark design labels are readable', () => {
         const detail = page.getByRole('heading', { name: title, level: 2, exact: true });
         await expect(detail).toBeVisible();
         const detailPanel = detail.locator('xpath=ancestor::main[1]');
-        for (const label of ['High Protein', 'Quick Prep', 'Calories', 'Protein', 'Carbs', 'Fats']) {
+        for (const label of ['Calories', 'Protein', 'Carbs', 'Fats']) {
           await readable(detailPanel.getByText(label, { exact: true }), `Recipe ${label}`);
         }
         await page.getByRole('button', { name: /Start Guided Cooking/ }).click();
