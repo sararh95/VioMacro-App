@@ -145,13 +145,14 @@ Each photo upload uses a unique name. After a save error, the importer checks th
 
 Since PR #22, PR #23 and PR #25 (2026-12-02):
 
-- The recipe page shows the card from `card`: headnote, servings note, meal type, tags, times, grouped ingredients with grams and notes, do-ahead and other notes, and eight nutrients. A null nutrient shows "not known yet". An `atLeast` nutrient shows "at least" while its number still equals the card's. The app's own title, description, meal type, tags, servings, cook time, ingredients, steps, calories, protein, carbs and fat are shown. When servings, cook time or one of those four numbers differs from the card, a line says so and names the card's value; the card's notes stay word for word. Step timers show only in guided cooking.
-- An ingredient line shows the card's grams only when one unused card line has the same group, item, quantity, unit, note, altQuantity and altUnit. An edited line shows no grams.
-- Card steps show exactly as written, without ingredient tooltips. Recipes without `card` keep their tooltips and their servings buttons. A card recipe shows its servings without buttons.
-- In the form, cook time, servings, calories, protein, carbs and fat start empty and are required. A typed 0 is kept. Micronutrients are saved only when typed.
-- An edit sends only the changed fields. A recovered edit sends the fields of the failed save plus the fields changed after recovery.
+- The recipe page combines two sources. From `card`: headnote, servings note, all times except Cook, do-ahead and other notes, the nutrition heading, fiber, sugars, saturated fat and sodium, and the nutrition notes. From the saved recipe: title, description, meal type (the card's when missing), tags, servings, cook time, ingredients, steps, calories, protein, carbs and fat. The import copies these from the card, and the form can change them.
+- A missing nutrient number shows "not known yet". A nutrient in `atLeast` shows "at least" while its number still equals the card's. When servings, cook time, calories, protein, carbs or fat differ from the card, a line says so and names the card's value. The card's notes stay word for word. Step timers show only in guided cooking.
+- An ingredient line shows the alternate amount (`altQuantity` `altUnit`) of the first unused card line with the same group, item, quantity, unit, note, altQuantity and altUnit. A line without such a match shows none.
+- Card steps show as saved, without ingredient tooltips. Recipes without `card` keep their tooltips and their servings buttons. A card recipe shows its servings without buttons.
+- In the form, a new recipe starts with empty cook time, servings, calories, protein, carbs and fat; an edit starts with the saved values. All six are required. A typed 0 is kept, except for servings, which must be above 0. Only nonblank micronutrients are saved.
+- An edit sends only the changed fields, and the save adds `updatedAt`. A recovered edit sends the fields of the failed save plus the fields changed after recovery.
 
-Known limits: guided cooking still shows ingredient tooltips and reformatted amounts on card recipes; the form's Tags control does not show imported tags (edits keep them).
+Known limits: guided cooking still shows ingredient tooltips and reformatted amounts on card recipes; the form's Tags control lists only the preset tags, so an imported tag outside that list is not shown there (edits keep it).
 
 ## States
 
