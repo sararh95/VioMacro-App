@@ -61,7 +61,8 @@ function renderGuided(recipe: Recipe, servings: number) {
 
 const htmlEntities: Record<string, string> = { amp: '&', apos: "'", quot: '"', lt: '<', gt: '>' };
 function text(html: string) {
-    return html.replace(/<[^<>]*>/g, '').replace(/&(#\d+|amp|apos|quot|lt|gt);/g, (_, entity: string) => (
+    const content = Array.from(html.matchAll(/<[^<>]*>|([^<]+)/g), ([, value]) => value ?? '').join('');
+    return content.replace(/&(#\d+|amp|apos|quot|lt|gt);/g, (_, entity: string) => (
         entity.startsWith('#') ? String.fromCodePoint(Number(entity.slice(1))) : htmlEntities[entity]
     ));
 }
