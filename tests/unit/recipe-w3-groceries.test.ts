@@ -87,3 +87,71 @@ test('U1 card groceries use saved yield, whole batches, line marks and paired gr
         }, altUnit);
     }
 });
+
+test('U1 compound card units use grams or count the ingredient as skipped', () => {
+    const recipe = readRecipe('MOCK-C');
+    const [berries, drink] = recipe.ingredients;
+    const ingredients = [
+        { ...berries, quantity: '1', unit: 'cup plus 2 tsp.', altQuantity: '124', altUnit: 'g' },
+        { ...drink, quantity: '1', unit: 'cup + tsp.', altQuantity: '', altUnit: '' },
+    ];
+    assert.deepEqual(groceries({ ...recipe, card: { ...recipe.card, ingredients }, ingredients }, 2), {
+        amounts: { [berries.item]: { quantity: 62, unit: 'g' } },
+        skippedCount: 1,
+    });
+});
+
+test('U1 card units too long to store use grams or count the ingredient as skipped', () => {
+    const recipe = readRecipe('MOCK-C');
+    const [berries, drink] = recipe.ingredients;
+    const unit = 'measuring vessel kept exclusively beside the mixing bowl';
+    const ingredients = [
+        { ...berries, quantity: '1', unit, altQuantity: '124', altUnit: 'g' },
+        { ...drink, quantity: '1', unit, altQuantity: '', altUnit: '' },
+    ];
+    const result = cardGroceryEntries({ ...recipe, card: { ...recipe.card, ingredients }, ingredients }, 2);
+    const aggregated = aggregateIngredients(result.entries);
+    assert.deepEqual({
+        amounts: aggregated.items.map(({ name, quantity, unit: savedUnit }) => ({ name, quantity, unit: savedUnit })),
+        skippedCount: result.skippedCount + aggregated.skippedCount,
+    }, {
+        amounts: [{ name: berries.item, quantity: 62, unit: 'g' }],
+        skippedCount: 1,
+    });
+});
+
+test('U1 a missing saved group matches an empty card group for grams', () => {
+    const recipe = readRecipe('MOCK-A');
+    const barley = recipe.ingredients[1];
+    const { item, quantity, unit, altQuantity, altUnit } = barley;
+    assert.deepEqual(groceries({
+        ...recipe,
+        card: { ...recipe.card, ingredients: [{ ...barley, group: '' }] },
+        ingredients: [{ item, quantity, unit, altQuantity, altUnit }],
+    }, 7), {
+        amounts: { [item]: { quantity: 95, unit: 'g' } },
+        skippedCount: 0,
+    });
+});
+
+test('U1 paired card marks supply saved lines with missing portion and none marks', () => {
+    const recipe = readRecipe('MOCK-C');
+    const [yogurt, cardamom] = recipe.ingredients.filter(line => line.scale === 'portion' || line.scale === 'none');
+    const ingredients = [yogurt, cardamom].map(({ item, quantity, unit, group, altQuantity, altUnit, note }) => ({
+        item, quantity, unit, group, altQuantity, altUnit, note,
+    }));
+    assert.deepEqual(groceries({ ...recipe, ingredients }, 3), {
+        amounts: { [yogurt.item]: { quantity: 6, unit: 'tbsp' } },
+        skippedCount: 0,
+    });
+});
+
+test('U1 five meals of a four-serving fixed card still buy two whole batches', () => {
+    assert.deepEqual(groceries(readRecipe('MOCK-E'), 5), {
+        amounts: {
+            'frosted pears': { quantity: 4, unit: 'cups' },
+            'crisp rice': { quantity: 5, unit: 'tbsp' },
+        },
+        skippedCount: 0,
+    });
+});

@@ -1,15 +1,16 @@
-import { parseIngredientAmount, recipeServings, type IngredientInput } from '../../shared/ingredients';
-import { batchBehavior, parseGrams } from '../recipes/card-view/portions';
+import { normalizeIngredientUnit, parseIngredientAmount, recipeServings, type IngredientInput } from '../../shared/ingredients';
+import { batchBehavior, compoundUnit, parseGrams } from '../recipes/card-view/portions';
 import type { Ingredient, Recipe } from '../recipes/recipeService';
+
+const matchingFields = ['group', 'quantity', 'unit', 'altQuantity', 'altUnit'] as const;
 
 function takeUnusedCardLine(ingredient: Ingredient, unused: Ingredient[]): Ingredient | undefined {
     let firstMatch = -1;
     for (const [index, line] of unused.entries()) {
-        if (!line || line.group !== ingredient.group || line.item !== ingredient.item
-            || line.quantity !== ingredient.quantity || line.unit !== ingredient.unit
-            || line.altQuantity !== ingredient.altQuantity || line.altUnit !== ingredient.altUnit) continue;
+        if (!line || line.item !== ingredient.item
+            || !matchingFields.every(field => (line[field] ?? '') === (ingredient[field] ?? ''))) continue;
 
-        if (line.note === ingredient.note) return unused.splice(index, 1)[0];
+        if ((line.note ?? '') === (ingredient.note ?? '')) return unused.splice(index, 1)[0];
         if (firstMatch === -1) firstMatch = index;
     }
     return firstMatch === -1 ? undefined : unused.splice(firstMatch, 1)[0];
@@ -30,10 +31,12 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
             continue;
         }
         const cardLine = takeUnusedCardLine(ingredient, unused);
-        if (ingredient.scale === 'none') continue;
-        const factor = ingredient.scale === 'portion' ? meals : batchFactor;
+        const scale = ingredient.scale ?? cardLine?.scale;
+        if (scale === 'none') continue;
+        const factor = scale === 'portion' ? meals : batchFactor;
 
-        if (parseIngredientAmount(ingredient)) {
+        const everyday = parseIngredientAmount(ingredient);
+        if (everyday && !compoundUnit.test(everyday.unit) && normalizeIngredientUnit(everyday.unit).length <= 50) {
             entries.push({ ingredient, factor });
             continue;
         }

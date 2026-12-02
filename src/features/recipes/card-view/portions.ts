@@ -32,7 +32,7 @@ export function parseGrams(text: string): number | null {
 
 const kitchenFractions = [0, 1 / 8, 1 / 4, 1 / 3, 3 / 8, 1 / 2, 5 / 8, 2 / 3, 3 / 4, 7 / 8, 1];
 const amountQualifier = /^(about|scant|heaping|generous|rounded|level|around|roughly)\s+/i;
-const compoundUnit = /[\p{N}+]|\b(?:plus|minus|less|and|or|to)\b/iu;
+export const compoundUnit = /[\p{N}+]|\b(?:plus|minus|less|and|or|to)\b/iu;
 const exactTolerance = 1e-9;
 const alternateFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const smallAlternateFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
