@@ -127,7 +127,7 @@ test.describe('recipe-w2-page', () => {
         await importCards(page, cards);
         for (const { card } of cards) {
             const detail = await openDetail(page, card.title);
-            expect(await page.getByText(card.headnote, { exact: true }).count()).toBe(1);
+            await expect(page.getByText(card.headnote, { exact: true })).toHaveCount(1);
             const pageText = (await detail.innerText()).replace(/\s+/g, ' ');
             for (const { path, text } of savedStrings(card)) {
                 if (path === '.mealType' || path.startsWith('.instructions.')) continue;
@@ -163,8 +163,8 @@ test.describe('recipe-w2-page', () => {
         await importCards(page, [fixture]);
         const detail = await openDetail(page, fixture.card.title);
         const nutrients = detail.getByTestId('recipe-card-nutrition');
-        expect(await nutrients.getByText('not known yet', { exact: true }).count(), 'Sugars and Sodium should be unknown').toBe(2);
-        expect(await nutrients.getByText(/^at least /).count(), 'Only Protein carries a lower bound').toBe(1);
+        await expect(nutrients.getByText('not known yet', { exact: true }), 'Sugars and Sodium should be unknown').toHaveCount(2);
+        await expect(nutrients.getByText(/^at least /), 'Only Protein carries a lower bound').toHaveCount(1);
         const sugars = await nutrients.getByText('Sugars', { exact: true }).locator('..').allTextContents();
         expect(sugars).toHaveLength(1);
         expect(sugars[0]).not.toContain('0 g');
@@ -183,8 +183,10 @@ test.describe('recipe-w2-page', () => {
             expect.soft(fitsWidth, `${card.id} must not scroll horizontally`).toBe(true);
             if (card.doAhead?.length) {
                 const heading = detail.getByRole('heading', { name: 'Do ahead', exact: true });
+                const message = 'Do ahead must be rendered on the long card';
+                await expect.soft(heading, message).toHaveCount(1);
                 const count = await heading.count();
-                expect.soft(count, 'Do ahead must be rendered on the long card').toBe(1);
+                expect.soft(count, message).toBe(1);
                 if (count === 1) {
                     const bounds = await heading.boundingBox();
                     expect(bounds).not.toBeNull();
@@ -269,9 +271,12 @@ test.describe('recipe-w2-page edits', () => {
             await expect(formHeading).toBeHidden();
 
             const detail = await openDetail(page, title);
-            expect({
-                servings: await detail.getByText(/^\d+ servings$/).allTextContents(),
-                cook: await detail.locator('dt:text-is("Cook") + dd').textContent(),
+            await expect.poll(async () => {
+                const [servings, cook] = await Promise.all([
+                    detail.getByText(/^\d+ servings$/).allTextContents(),
+                    detail.locator('dt:text-is("Cook") + dd').textContent(),
+                ]);
+                return { servings, cook };
             }, 'detail matches the saved form values').toEqual({ servings: ['5 servings'], cook: '12 min' });
             await expect(detail.getByText('Changed in the app. The card says 7 servings.', { exact: true })).toBeVisible();
             await expect(detail.getByText("Cook time changed in the app. The card says 55 min; the other times are the card's.", { exact: true })).toBeVisible();
@@ -279,8 +284,9 @@ test.describe('recipe-w2-page edits', () => {
             const nutrition = detail.getByTestId('recipe-card-nutrition');
             await expect(nutrition.locator('dt:text-is("Protein") + dd')).toHaveText('20 g');
             const nutritionNote = "Changed in the app: Protein. The card says 16 g. The notes below are about the card's numbers.";
-            expect(await nutrition.locator('..').getByText(nutritionNote, { exact: true }).count(),
-                'saved protein edit shows a note explaining the original card number').toBe(1);
+            const note = nutrition.locator('..').getByText(nutritionNote, { exact: true });
+            await expect(note, 'saved protein edit shows a note explaining the original card number').toHaveCount(1);
+            await expect(note).toBeVisible();
             await closeDetail(page).click();
             await expect(closeDetail(page)).toBeHidden();
         });
