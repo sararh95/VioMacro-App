@@ -200,7 +200,60 @@ test('U8 recipe card page shows saved grams only beside the original ingredient 
         assert.ok(pageText.includes('scant 1/2 cup (95 g) pearl barley'), 'Unchanged barley lost its saved grams');
     }
 
-    const shifted = visibleText(render({ ...recipe, ingredients: unchanged }));
-    assert.ok(shifted.includes('scant 1/2 cup pearl barley'), 'Barley is missing after removing the preceding line');
-    assert.ok(!shifted.includes('(95 g)'), 'A shifted ingredient kept grams from a different card index');
+    const [barley, ...rest] = unchanged;
+    const starbeansText = '4 lb. (1,814 g without shells) fresh green starbeans – shelled and rinsed before cooking';
+    const barleyText = 'scant 1/2 cup (95 g) pearl barley – rinsed well in cold water';
+    const inserted = { ...barley, item: 'test millet', quantity: '1', altQuantity: '777', note: '' };
+    const oats = { group: 'Dry mix', item: 'test oats', quantity: '1', unit: 'cup', note: 'toast first', altQuantity: '40', altUnit: 'g' };
+    const soakedOats = { ...oats, note: 'soak overnight', altQuantity: '55' };
+    const topping = { ...oats, group: 'Topping', altQuantity: '65' };
+    const duplicateOats = { ...oats, altQuantity: '75' };
+    const withoutOptionalFields = { item: 'test oats', quantity: '1', unit: 'cup', altQuantity: '40', altUnit: 'g' };
+
+    function ingredientRows(ingredients: typeof recipe.ingredients, saved = recipe.card.ingredients) {
+        const html = render({ ...recipe, ingredients, card: { ...recipe.card, ingredients: saved } });
+        return Array.from(html.matchAll(/<label\b[^>]*>(.*?)<\/label>/g), ([, row]) => visibleText(row));
+    }
+
+    const cases = [
+        {
+            name: '(a) removing starbeans',
+            actual: ingredientRows(unchanged).slice(0, 1),
+            expected: [barleyText],
+        },
+        {
+            name: '(b) inserting a new line',
+            actual: ingredientRows([starbeans, inserted, ...unchanged]).slice(0, 3),
+            expected: [starbeansText, '1 cup test millet', barleyText],
+        },
+        {
+            name: '(c) swapping starbeans and barley',
+            actual: ingredientRows([barley, starbeans, ...rest]).slice(0, 2),
+            expected: [barleyText, starbeansText],
+        },
+        {
+            name: '(d) swapping lines with different notes',
+            actual: ingredientRows([soakedOats, oats], [oats, soakedOats]),
+            expected: ['1 cup (55 g) test oats – soak overnight', '1 cup (40 g) test oats – toast first'],
+        },
+        {
+            name: '(e) swapping lines in different groups',
+            actual: ingredientRows([topping, oats], [oats, topping]),
+            expected: ['1 cup (65 g) test oats – toast first', '1 cup (40 g) test oats – toast first'],
+        },
+        {
+            name: 'using each identical saved line once in order',
+            actual: ingredientRows([oats, duplicateOats, oats], [oats, duplicateOats]),
+            expected: ['1 cup (40 g) test oats – toast first', '1 cup (75 g) test oats – toast first', '1 cup test oats – toast first'],
+        },
+        {
+            name: 'matching empty fields to missing fields',
+            actual: ingredientRows([{ ...withoutOptionalFields, group: '', note: '' }], [withoutOptionalFields]),
+            expected: ['1 cup (40 g) test oats'],
+        },
+    ];
+    const mismatches = cases.filter(({ actual, expected }) => (
+        actual.length !== expected.length || actual.some((line, index) => line !== expected[index])
+    ));
+    assert.deepEqual(mismatches, [], 'Saved grams must follow matching ingredient lines');
 });

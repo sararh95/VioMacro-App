@@ -1,15 +1,21 @@
 import type { Ingredient } from '../recipeService';
 
-export function formatCardIngredient(ingredient: Ingredient, savedIngredient?: Ingredient) {
-    const primary = [ingredient.quantity, ingredient.unit].filter(Boolean).join(' ');
-    const matchesSavedLine = savedIngredient !== undefined
-        && ingredient.item === savedIngredient.item
-        && ingredient.quantity === savedIngredient.quantity
-        && ingredient.unit === savedIngredient.unit;
-    const alternate = matchesSavedLine
-        ? [savedIngredient.altQuantity, savedIngredient.altUnit].filter(Boolean).join(' ')
-        : '';
-    return [primary, alternate && `(${alternate})`, ingredient.item].filter(Boolean).join(' ');
+export function formatCardIngredients(ingredients: readonly Ingredient[], savedIngredients: readonly Ingredient[] = []) {
+    const remaining = [...savedIngredients];
+    return ingredients.map(ingredient => {
+        const index = remaining.findIndex(saved => (
+            (saved.group ?? '') === (ingredient.group ?? '')
+            && (saved.item ?? '') === (ingredient.item ?? '')
+            && (saved.quantity ?? '') === (ingredient.quantity ?? '')
+            && (saved.unit ?? '') === (ingredient.unit ?? '')
+            && (saved.note ?? '') === (ingredient.note ?? '')
+        ));
+        const saved = index === -1 ? undefined : remaining.splice(index, 1)[0];
+        const primary = [ingredient.quantity, ingredient.unit].filter(Boolean).join(' ');
+        const alternate = [saved?.altQuantity, saved?.altUnit].filter(Boolean).join(' ');
+        const display = [primary, alternate && `(${alternate})`, ingredient.item].filter(Boolean).join(' ');
+        return { ...ingredient, display };
+    });
 }
 
 export function RecipeCardIngredients({ ingredients }: { ingredients: (Ingredient & { display: string })[] }) {
