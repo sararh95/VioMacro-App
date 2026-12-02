@@ -1,3 +1,4 @@
+import { takeUnusedCardLine } from '../../groceries/card-groceries';
 import type { Ingredient, RecipeCard } from '../recipeService';
 import { formatCardIngredientLine, needsCardSize } from './portions';
 
@@ -10,16 +11,7 @@ export function formatCardIngredients(
     const factor = portions / savedServings;
     const remaining = [...(card.ingredients ?? [])];
     return ingredients.map(ingredient => {
-        const index = remaining.findIndex(saved => (
-            (saved.group ?? '') === (ingredient.group ?? '')
-            && (saved.item ?? '') === (ingredient.item ?? '')
-            && (saved.quantity ?? '') === (ingredient.quantity ?? '')
-            && (saved.unit ?? '') === (ingredient.unit ?? '')
-            && (saved.note ?? '') === (ingredient.note ?? '')
-            && (saved.altQuantity ?? '') === (ingredient.altQuantity ?? '')
-            && (saved.altUnit ?? '') === (ingredient.altUnit ?? '')
-        ));
-        const saved = index === -1 ? undefined : remaining.splice(index, 1)[0];
+        const saved = takeUnusedCardLine(ingredient, remaining);
         const display = formatCardIngredientLine(ingredient, saved, factor, savedServings, card.servings);
         return { ...ingredient, display };
     });
@@ -29,7 +21,7 @@ export function CardIngredientText({ line, originalSize }: {
     line: Ingredient & { display: string };
     originalSize?: number;
 }) {
-    const markName = originalSize !== undefined && needsCardSize(line.item);
+    const markName = originalSize !== undefined && needsCardSize(line.item ?? '');
     const markNote = originalSize !== undefined && !!line.note && needsCardSize(line.note);
     const markerClass = 'block text-sm text-gray-600 dark:text-gray-400';
     return (

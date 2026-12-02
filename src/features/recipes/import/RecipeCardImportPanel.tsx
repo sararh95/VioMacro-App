@@ -1,9 +1,30 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { trackSave } from '../../../shared/pending-saves';
+import { batchBehavior } from '../card-view/portions';
 import { previewRecipeFiles, runRecipeCardImport } from './recipeImportService';
 
 type Preview = Awaited<ReturnType<typeof previewRecipeFiles>>;
-type Result = Awaited<ReturnType<typeof runRecipeCardImport>> & { save: boolean };
+type Result = Awaited<ReturnType<typeof runRecipeCardImport>> & { save: boolean; fixedSizeNotes: string[] };
+
+function fixedSizeNote(entry: Preview['cards'][number]): string | undefined {
+    if (entry.kind === 'error' || entry.card.batchKind || batchBehavior(entry.card) !== 'fixed') return;
+    return `${entry.card.id}: no batchKind mark and more than 7 servings; treated as fixed size`;
+}
+
+async function importWithFixedSizeNotes(uid: string, preview: Preview, save: boolean): Promise<Result> {
+    const result: Result = { save, saved: 0, checked: 0, matches: 0, lines: [], fixedSizeNotes: [] };
+    for (const entry of preview.cards) {
+        if (entry.kind === 'error') continue;
+        const cardResult = await runRecipeCardImport(uid, { ...preview, cards: [entry] }, save);
+        result.saved += cardResult.saved;
+        result.checked += cardResult.checked;
+        result.matches += cardResult.matches;
+        result.lines.push(...cardResult.lines);
+        const note = fixedSizeNote(entry);
+        if (cardResult.checked > 0 && note) result.fixedSizeNotes.push(note);
+    }
+    return result;
+}
 
 type Props = {
     uid: string;
@@ -54,14 +75,15 @@ export default function RecipeCardImportPanel({ uid, open, onClose, onSaved }: P
         if (!preview || activity) return;
         setActivity(save ? 'save' : 'check');
         setResult(undefined);
-        const operation = runRecipeCardImport(uid, preview, save);
+        const operation = importWithFixedSizeNotes(uid, preview, save);
         const outcome = await (save ? trackSave(operation) : operation);
-        setResult({ ...outcome, save });
+        setResult(outcome);
         setActivity(undefined);
         if (outcome.saved > 0) onSaved();
     }
 
     const noEligibleCards = !preview?.cards.some(entry => entry.kind !== 'error');
+    const fixedSizeNotes = preview?.cards.map(fixedSizeNote).filter(note => note !== undefined) ?? [];
     const working = activity === 'save' || activity === 'check';
     const buttonClass = 'min-h-10 rounded-lg px-4 py-2 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50';
     return (
@@ -108,6 +130,7 @@ export default function RecipeCardImportPanel({ uid, open, onClose, onSaved }: P
                             </li>
                         ))}
                         {preview.fileMessages.map((message, index) => <li key={index}>{message}</li>)}
+                        {fixedSizeNotes.map(message => <li key={message}>{message}</li>)}
                         {preview.cards.length === 0 && <li>Choose at least one JSON card.</li>}
                     </ul>
                 )}
@@ -115,9 +138,10 @@ export default function RecipeCardImportPanel({ uid, open, onClose, onSaved }: P
                     <div className="space-y-1">
                         {result.save && <p className="font-bold">{result.saved} of {preview.cards.length} saved</p>}
                         <p className="font-bold">{result.matches} of {result.checked} match their cards</p>
-                        {result.lines.length > 0 && (
+                        {(result.lines.length > 0 || result.fixedSizeNotes.length > 0) && (
                             <ul aria-label="Recipe import results" className="break-words">
                                 {result.lines.map((message, index) => <li key={index}>{message}</li>)}
+                                {result.fixedSizeNotes.map(message => <li key={message}>{message}</li>)}
                             </ul>
                         )}
                     </div>
