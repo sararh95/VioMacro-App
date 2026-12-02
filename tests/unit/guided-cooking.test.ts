@@ -119,8 +119,8 @@ for (const shape of ['empty', 'omitted'] as const) {
 for (const { label, instruction, expected } of [
     { label: 'positive first duration before Reset', instruction: { step: 'Mix Chicken and Blueberries.', timer: 120 }, expected: '02:00' },
     { label: 'saved decimal duration without rounding', instruction: { step: 'Mix Chicken and Blueberries.', timer: 45.5 }, expected: '00:45.5' },
-    { label: 'zero duration', instruction: { step: 'Mix Chicken and Blueberries.', timer: 0 }, expected: '00:00' },
-    { label: 'absent duration', instruction: { step: 'Mix Chicken and Blueberries.' }, expected: '00:00' },
+    { label: 'zero duration', instruction: { step: 'Mix Chicken and Blueberries.', timer: 0 }, expected: null },
+    { label: 'absent duration', instruction: { step: 'Mix Chicken and Blueberries.' }, expected: null },
 ]) {
     test(`VM-030: first render shows paused ${label}`, async () => {
         const instructions = [
@@ -132,6 +132,10 @@ for (const { label, instruction, expected } of [
         try {
             const { default: Cooking } = await import(sourceModule('src/features/recipes/components/GuidedCooking.tsx'));
             const html = renderToStaticMarkup(createElement(Cooking, { recipe, onExit() {} }));
+            if (expected === null) {
+                assert.doesNotMatch(html, /Step Timer|00:00|(?:Start|Pause|Reset) step timer/);
+                return;
+            }
             assert.match(html, /aria-label="Start step timer"/, 'the first countdown is paused without invoking Reset');
             assert.doesNotMatch(html, /aria-label="Pause step timer"/);
             assert.deepEqual(textContent(html).match(/\b\d{2}:\d{2}(?:\.\d+)?\b/g), [expected],
@@ -142,15 +146,13 @@ for (const { label, instruction, expected } of [
     });
 }
 
-test('VM-032: rendered Replay Video is natively disabled with visible Coming Soon copy', async () => {
+test('VM-032: guided cooking omits the unavailable Replay Video control', async () => {
     const recipe = frozenRecipe([{ step: 'Mix Chicken and Blueberries.', timer: 120 }]);
     const before = structuredClone(recipe);
     try {
         const { default: Cooking } = await import(sourceModule('src/features/recipes/components/GuidedCooking.tsx'));
         const html = renderToStaticMarkup(createElement(Cooking, { recipe, onExit() {} }));
-        const replay = renderedButton(html, /\bReplay\s+Video\b/i);
-        assert.ok(replay.attributeNames.includes('disabled'), 'the Replay Video button itself has the native disabled attribute');
-        assert.match(replay.text, /Coming Soon/i, 'the unavailable video status is visible inside its control');
+        assert.doesNotMatch(html, /Replay\s+Video|Coming Soon/i);
     } finally {
         assert.deepEqual(recipe, before, 'unavailable media rendering leaves the frozen saved recipe unchanged');
     }

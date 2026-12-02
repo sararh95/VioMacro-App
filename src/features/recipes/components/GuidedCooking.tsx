@@ -15,7 +15,7 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
     const steps = recipe.instructions?.map((inst, i) => ({
         title: `Step ${i + 1}`,
         desc: inst.step,
-        duration: inst.timer || 0
+        duration: inst.timer ?? 0
     })) ?? [];
     const [currentStep, setCurrentStep] = useState(0);
     const [timerActive, setTimerActive] = useState(false);
@@ -147,12 +147,6 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
                     <div className="relative w-full aspect-video bg-slate-800 rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/10 group max-w-4xl mx-auto">
                         <RecipeThumb title={recipe.title} imageUrl={recipe.imageUrl} macros={recipe} className="absolute inset-0 w-full h-full object-cover" initialClassName="text-6xl" />
                         <div className="absolute inset-0 bg-black/20 group-hover:bg-black/10 transition-colors"></div>
-                        <div className="absolute bottom-6 left-6 right-6 flex justify-between items-center">
-                            <button disabled aria-label="Replay Video coming soon" title="Recipe video coming soon" className="flex items-center gap-2 bg-black/60 backdrop-blur-md text-white px-4 py-2 rounded-lg border border-white/10 cursor-not-allowed opacity-70">
-                                <span className="material-symbols-outlined">play_circle</span>
-                                <span className="text-sm font-medium">Replay Video · Coming Soon</span>
-                            </button>
-                        </div>
                     </div>
                 </section>
 
@@ -186,6 +180,7 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
                         </div>
 
                         {/* Integrated Timer Widget */}
+                        {step.duration > 0 &&
                         <div className="mt-auto mb-8">
                             <div className="bg-gradient-to-br from-slate-100 to-slate-200 dark:from-surface-highlight dark:to-[#1a3824] rounded-2xl p-6 shadow-inner ring-1 ring-black/5 dark:ring-white/10">
                                 <div className="flex items-center justify-between mb-4">
@@ -208,7 +203,7 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
                                     </div>
                                 </div>
                             </div>
-                        </div>
+                        </div>}
 
                         {/* Navigation Controls */}
                         <div className="flex gap-4 mt-auto">
