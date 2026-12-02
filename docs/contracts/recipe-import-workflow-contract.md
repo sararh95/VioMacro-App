@@ -141,6 +141,19 @@ On `/recipes`, **Import recipe files** works with AI paused. Pick JSON cards and
 
 Each photo upload uses a unique name. After a save error, the importer checks the server record before deleting the new upload. If the record uses the photo, the importer keeps it and verifies the saved recipe. If the server read cannot confirm the status, the importer keeps the photo and reports the unclear outcome. Previous photos are kept. Closing the dialog during a save allows the batch to finish. Reopen it to see the result and close it after the batch finishes to clear the selection.
 
+## Recipe page and edit form for imported cards
+
+Since PR #22, PR #23 and PR #25 (2026-12-02):
+
+- The recipe page combines two sources. From `card`: headnote, servings note, all times except Cook, do-ahead and other notes, the nutrition heading, fiber, sugars, saturated fat and sodium, and the nutrition notes. From the saved recipe: title, description, meal type (the card's when missing), tags, servings, cook time, ingredients, steps, calories, protein, carbs and fat. The import copies these from the card. The form can change them, except the description and step timers; its Tags control adds and removes preset tags only.
+- A missing nutrient number shows "not known yet". A nutrient in `atLeast` shows "at least" while its number still equals the card's. When servings, cook time, calories, protein, carbs or fat differ from the card, a line says so and names the card's value. The card's notes stay word for word. Step timers show only in guided cooking.
+- An ingredient line shows the alternate amount (`altQuantity` `altUnit`) of the first unused card line with the same group, item, quantity, unit, note, altQuantity and altUnit. A line without such a match shows none.
+- Card steps show as saved, without ingredient tooltips. Recipes without `card` keep their tooltips and their servings buttons. A card recipe shows its servings without buttons.
+- In the form, a recipe made by hand starts with empty cook time, servings, calories, protein, carbs and fat; an edit starts with the saved values (a saved 0 for servings opens blank). All six are required. A typed 0 is kept, except for servings, which must be above 0. Only nonblank micronutrients are saved.
+- An edit sends only the fields whose form value changed, and the save adds `updatedAt`. A recovered edit sends the fields of the failed save plus the fields changed after recovery.
+
+Known limits: guided cooking still shows ingredient tooltips and reformatted amounts on card recipes; the form's Tags control lists only the preset tags, so an imported tag outside that list is not shown there (edits keep it).
+
 ## States
 
 Empty route state:

@@ -2387,18 +2387,18 @@ Future improvement:
 
 - ID: VM-055
 - Date opened: 2026-10-27
-- Status: Open (source-only finding; runtime confirmation in final follow-ups G22)
+- Status: Closed ([#23](https://github.com/sararh95/VioMacro-App/pull/23), merged ae173a902789429f55b8f13eb6d428bb89f4ec26; not deployed): a step with a zero or absent duration shows no timer control. Tests: unit U5 (zero and absent), browser B5 (absent). No runtime reproduction was made for this fix.
 - Severity: P3
 - Workflow/page: Guided Cooking for a saved zero/absent instruction duration.
 - Expected: The timer control accurately reflects whether a countdown can run at00:00.
-- Actual: Source inspection shows Start unconditionally sets timerActive=true while the positive-time interval guard prevents an interval at00:00; the label/icon stays Pause. This is not a claim of a newly observed Chrome failure.
-- Main comparison: The unconditional toggle and positive-time interval condition also exist on main35c5185. The current PR preserves this behavior; no separate main runtime reproduction was performed.
-- Repro for G22: Open zero/absent-duration step, press Start, observe label/time atdesktop/390, then Pause/Reset/reload. Confirm actual runtime before implementation.
+- Actual (historical, before #23): Source inspection shows Start unconditionally sets timerActive=true while the positive-time interval guard prevents an interval at00:00; the label/icon stays Pause. This is not a claim of a newly observed Chrome failure.
+- Main comparison (historical, before #23): The unconditional toggle and positive-time interval condition also exist on main35c5185. The current PR preserves this behavior; no separate main runtime reproduction was performed.
+- Repro for G22 (historical, before #23): Open zero/absent-duration step, press Start, observe label/time atdesktop/390, then Pause/Reset/reload. Confirm actual runtime before implementation.
 - Root: src/features/recipes/components/GuidedCooking.tsx:46,69,202, active-state toggle versus positive-duration eligibility.
 - Evidence: fresh [Reviewer1 correctness comment](https://github.com/sararh95/VioMacro/pull/17#issuecomment-6446909133), report under `g7/reviewer1-5d08b5d/`; source-only/P3/nonblocking explicitly recorded.
 - Assigned group: G22, after G21. Separate control-state root from G19contrast/G20shell geometry; no additional G7 code attempt.
-- Verification target: Reproduce before fix; add behavior regression for zero/absent and positive controls; accurate labels with unchanged positive countdown and saved-data behavior.
-- Date closed:
+- Verification target (historical; U5 and B5 check that the timer shows or is absent; no runtime reproduction, saved-data check or countdown check was made for this fix): Reproduce before fix; add behavior regression for zero/absent and positive controls; accurate labels with unchanged positive countdown and saved-data behavior.
+- Date closed: 2026-12-02
 
 ### VM-056 Infrastructure browser-launch failure leaves Vite resources open
 
