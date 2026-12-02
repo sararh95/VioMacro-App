@@ -1449,7 +1449,7 @@ function MealPlannerScreen() {
             {selectedRecipe && !showGuidedCooking && (
                 <RecipeDetail
                     recipe={selectedRecipe}
-                    plannedMeals={selectedRecipe.card && cookingServings === undefined
+                    plannedMeals={selectedRecipe.card && selectedRecipe.id && cookingServings === undefined
                         ? plannedMealCount(displayPlan, selectedRecipe.id) : undefined}
                     initialPortions={selectedRecipe.card ? cookingServings : undefined}
                     onClose={() => {
