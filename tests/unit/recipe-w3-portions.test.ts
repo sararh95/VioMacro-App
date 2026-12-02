@@ -8,7 +8,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import type { ImportCard } from '../../src/features/recipes/import/cardCheck.ts';
-import type { Recipe } from '../../src/features/recipes/recipeService.ts';
+import type { Ingredient, Recipe, RecipeCard } from '../../src/features/recipes/recipeService.ts';
 
 const require = createRequire(import.meta.url);
 function sourceModule(path: string): string {
@@ -106,7 +106,7 @@ function steps(html: string) {
 }
 
 function headingMarker(html: string, group: string) {
-    const headings = Array.from(html.matchAll(/<h4\b[^>]*>(.*?)<\/h4>(?:<p\b[^>]*>(Written for \d+ portions)<\/p>)?/gs));
+    const headings = Array.from(html.matchAll(/<h4\b[^>]*>(.*?)<\/h4>(?:<p\b[^>]*>(This heading is written for \d+ portions)<\/p>)?/gs));
     const matches = headings.filter(([, heading]) => text(heading) === group);
     assert.equal(matches.length, 1, 'Missing or duplicate group heading ' + group);
     return matches[0][2];
@@ -159,10 +159,10 @@ test('W3 U2 preserves every fixture step and marks only the off-size amounts and
             const marked = actual.filter(({ marker }) => marker === stepMarker(cardSize)).map(next => next.number);
             if (String(marked) !== String(expectedMarked)) problems.push(label + ' step markers ' + marked + ' expected ' + expectedMarked);
             assert.equal((html.match(/This step is written for \d+ portions/g) ?? []).length, marked.length, label + ' misplaced step markers');
-            const markedGroups = groups.filter(group => headingMarker(html, group) === 'Written for ' + cardSize + ' portions');
+            const markedGroups = groups.filter(group => headingMarker(html, group) === 'This heading is written for ' + cardSize + ' portions');
             const expectedGroups = offSize ? groups.filter(group => /\d/.test(group)) : [];
             if (String(markedGroups) !== String(expectedGroups)) problems.push(label + ' group markers ' + markedGroups + ' expected ' + expectedGroups);
-            assert.equal((html.match(/Written for \d+ portions/g) ?? []).length, markedGroups.length, label + ' misplaced group markers');
+            assert.equal((html.match(/This heading is written for \d+ portions/g) ?? []).length, markedGroups.length, label + ' misplaced group markers');
         }
     }
     assert.deepEqual(problems, [], 'Off-size step and group markers differ from the fixture reference');
@@ -235,7 +235,7 @@ test('W3 U6 uses the saved servings as the ingredient base and flags original ca
     assert.deepEqual(ingredientLines(html), ingredientLines(renderDetail(recipe)), 'Amounts at the saved yield must stay verbatim');
     assert.match(text(html), /Amounts scale from the 5 servings saved in the app\./);
     assert.match(text(html), /Changed in the app\. The card says 7 servings\./);
-    assert.equal((text(html).match(/The headnote, serving note and notes are written for 7 portions\./g) ?? []).length, 1);
+    assert.equal((text(html).match(/The headnote, serving note, times and notes are written for 7 portions\./g) ?? []).length, 1);
     assert.deepEqual(steps(html).map(({ marker }) => marker), [stepMarker(7), undefined, undefined, stepMarker(7)]);
     const changedSize = renderDetail(edited, 7);
     assert.match(text(changedSize), /Changed in the app\. The card says 7 servings\./);
@@ -287,4 +287,220 @@ test('W3 U8 leaves step numbers intact and labels amount wording in both views',
         }
     }
     assert.deepEqual(markers, [], 'Step markers must distinguish amounts from complete time, temperature, step and dimension expressions');
+});
+
+function withIngredients(ingredients: Ingredient[]) {
+    const recipe = savedCard('MOCK-A');
+    return { ...recipe, ingredients, card: { ...recipe.card, ingredients } };
+}
+
+const nameMarker = 'This name is written for 7 portions';
+const noteMarker = 'This note is written for 7 portions';
+const summaryNotice = 'The headnote, serving note, times and notes are written for 7 portions.';
+
+test('W3 R1 U1 marks saved names and notes at other sizes in both views', () => {
+    const cases = [
+        { item: 'honey crisps', note: 'Reserve 2 tsp. for serving', scale: 'batch', name: false, notes: true },
+        { item: 'chilled melon (about 3 slices)', note: 'Arrange in a layer', scale: 'portion', name: true, notes: false },
+        { item: 'golden stems (9 to 11 spears)', note: 'Serve with one spoonful of sauce', scale: 'none', name: true, notes: true },
+        { item: '2% oat drink', note: 'The glaze is 35 % syrup', scale: 'batch', name: false, notes: false },
+    ] as const;
+    const recipe = withIngredients(cases.map(({ item, note, scale }) => ({
+        item, note, scale, quantity: '1', unit: 'cup',
+    })));
+    for (const size of [5, 7]) {
+        for (const [view, rowPattern, html] of [
+            ['detail', /<label\b[^>]*>(.*?)<\/label>/gs, renderDetail(recipe, size)],
+            ['guided', /<li\b[^>]*>(.*?)<\/li>/gs, renderGuided(recipe, size)],
+        ] as const) {
+            const rows = Array.from(html.matchAll(rowPattern), ([, row]) => row);
+            assert.equal(rows.length, cases.length);
+            for (const { item, note, name, notes } of cases) {
+                const matches = rows.filter(row => text(row).includes(item));
+                assert.equal(matches.length, 1, view + ' line for ' + item);
+                const row = matches[0];
+                const expected = [size === 5 && name && nameMarker, size === 5 && notes && noteMarker].filter(Boolean);
+                const marked = Array.from(row.matchAll(/<(span|p)\b[^>]*>(This (?:name|note) is written for \d+ portions)<\/\1>/gs), ([, , marker]) => marker);
+                assert.deepEqual(marked, expected, view + ' name and note markers for ' + item);
+                const wording = text(row);
+                assert.ok(wording.includes(item) && wording.includes(note), view + ' must preserve the name and note');
+                if (expected.includes(nameMarker)) {
+                    assert.ok(wording.indexOf(item) < wording.indexOf(nameMarker) && wording.indexOf(nameMarker) < wording.indexOf(note));
+                }
+                if (expected.includes(noteMarker)) assert.ok(wording.indexOf(note) < wording.indexOf(noteMarker));
+            }
+        }
+    }
+});
+
+test('W3 R1 U2 uses alternate amounts for quantities with compound units', () => {
+    const recipe = withIngredients([
+        { item: 'pressed plum syrup', quantity: '1', unit: 'cup plus 2 tsp.', altQuantity: '246', altUnit: 'ml' },
+        { item: 'apple syrup', quantity: '1', unit: 'cup plus 2 tsp.' },
+        { item: 'crushed oat flake', quantity: '2', unit: 'tsp. + pinch' },
+        { item: 'golden yam', quantity: '3', unit: 'cups minus a pinch' },
+        { item: 'sliced quince', quantity: '2', unit: 'cups less a dash' },
+        { item: 'toasted sprout', quantity: '2', unit: 'cups and a pinch' },
+        { item: 'pear cubes', quantity: '1', unit: 'cup or a handful' },
+        { item: 'blueberry paste', quantity: '1', unit: 'cup to taste' },
+        { item: 'frosted berry', quantity: '1', unit: 'cup pinch 2' },
+    ]);
+    const expected: ExpectedLine[] = [
+        ['pressed plum syrup', '176 ml (card: 1 cup plus 2 tsp. for 7)', '', 176, 'ml'],
+        ['apple syrup', '1 cup plus 2 tsp. for 7', ''],
+        ['crushed oat flake', '2 tsp. + pinch for 7', ''],
+        ['golden yam', '3 cups minus a pinch for 7', ''],
+        ['sliced quince', '2 cups less a dash for 7', ''],
+        ['toasted sprout', '2 cups and a pinch for 7', ''],
+        ['pear cubes', '1 cup or a handful for 7', ''],
+        ['blueberry paste', '1 cup to taste for 7', ''],
+        ['frosted berry', '1 cup pinch 2 for 7', ''],
+    ];
+    assertLines(renderDetail(recipe, 5), expected);
+    assertLines(renderGuided(recipe, 5), expected, true);
+});
+
+test('W3 R1 U3 scales numeric alternates on blank quantities and labels alternate ranges', () => {
+    const recipe = withIngredients([
+        { item: 'acorn oil', quantity: '', unit: '', altQuantity: '40', altUnit: 'g' },
+        { item: 'green fig oil', quantity: '', unit: '', altQuantity: '10 to 12', altUnit: 'g' },
+        { item: 'sour plum oil', quantity: '', unit: '', altQuantity: '40', altUnit: 'g', scale: 'portion' },
+        { item: 'tart quince oil', quantity: '', unit: '', altQuantity: '40', altUnit: 'g', scale: 'none' },
+        { item: 'cracked salt', quantity: '', unit: '' },
+    ]);
+    const expected: ExpectedLine[] = [
+        ['acorn oil', '(29 g)', '', 29, 'g'],
+        ['green fig oil', '(10 to 12 g for 7)', ''],
+        ['sour plum oil', '(40 g)', '', 40, 'g'],
+        ['tart quince oil', '(40 g)', '', 40, 'g'],
+        ['cracked salt', '', ''],
+    ];
+    assertLines(renderDetail(recipe, 5), expected);
+    assertLines(renderGuided(recipe, 5), expected, true);
+    assertLines(renderDetail(recipe, 7), [
+        ['acorn oil', '(40 g)', ''],
+        ['green fig oil', '(10 to 12 g)', ''],
+        ['sour plum oil', '(40 g)', ''],
+        ['tart quince oil', '(40 g)', ''],
+        ['cracked salt', '', ''],
+    ]);
+});
+
+test('W3 R1 U4 uses the saved yield and wording for edited servings or ingredients', () => {
+    const recipe = savedCard('MOCK-A');
+    const item = 'cold-pressed walnut oil';
+    const editedIngredients = recipe.ingredients.map(ingredient => ingredient.item === item
+        ? { ...ingredient, quantity: 'up to 2', unit: 'Tbsp.' } : ingredient);
+    const cases = [
+        [{ ...recipe, servings: 5 }, '54 g (saved: about 1/3 cup plus 1 Tbsp. for 5) ' + item],
+        [{ ...recipe, servings: 5, ingredients: editedIngredients }, 'up to 2 Tbsp. for 5 ' + item],
+        [{ ...recipe, ingredients: editedIngredients }, 'up to 2 Tbsp. for 7 ' + item],
+    ] as const;
+    for (const [edited, wording] of cases) {
+        const expected = [wording + ' – whisked in slowly'];
+        assert.deepEqual(ingredientLines(renderDetail(edited, 3)).filter(line => line.includes(item)), expected);
+        assert.deepEqual(ingredientLines(renderGuided(edited, 3), true).filter(line => line.includes(item)), expected);
+    }
+});
+
+test('W3 R1 U5 keeps positive scaled amounts visible below the rounding threshold', () => {
+    const recipe = withIngredients([
+        { item: 'pinpoint flake', quantity: '1/10000000000', unit: 'tsp.' },
+        { item: 'crushed petals', quantity: '1', unit: 'cup', altQuantity: '0.056', altUnit: 'g' },
+    ]);
+    const expected: ExpectedLine[] = [
+        ['pinpoint flake', '1/10000000000 tsp. for 7', ''],
+        ['crushed petals', 'about 3/4 cup (less than 0.1 g)', ''],
+    ];
+    assertLines(renderDetail(recipe, 5), expected);
+    assertLines(renderGuided(recipe, 5), expected, true);
+});
+
+test('W3 R1 U6 rounds a half gram after removing floating-point noise', () => {
+    const recipe = {
+        ...withIngredients([{ item: 'dried violet buds', quantity: 'up to 1', unit: 'cup', altQuantity: '22.5', altUnit: 'g' }]),
+        servings: 5,
+    };
+    const expected = '32 g (saved: up to 1 cup for 5) dried violet buds';
+    const amount = /^(\d+) g/;
+    for (const lines of [ingredientLines(renderDetail(recipe, 7)), ingredientLines(renderGuided(recipe, 7), true)]) {
+        const buds = lines.filter(line => line.includes('dried violet buds'));
+        assert.equal(buds.length, 1);
+        assert.equal(Number(buds[0].match(amount)?.[1]), 32, '22.5 grams times seven-fifths must round to 32 grams');
+        assert.deepEqual(buds, [expected]);
+    }
+});
+
+test('W3 R1 U7 marks repeat counts, Unicode numbers and additional number words', () => {
+    const recipe = savedCard('MOCK-A');
+    const cases = [
+        ['Stir the mixture from the previous step 3 times.', true],
+        ['Add ½ cup milk.', true],
+        ['Use ٢ bowls.', true],
+        ['Reserve a twelfth.', true],
+        ['Cut into sixteenths.', true],
+        ['Set out a couple of trays.', true],
+        ['Use pairs of ramekins.', true],
+        ['Use a pair of tongs.', true],
+        ['Return to step 3 for 5 minutes.', false],
+        ['Warm the 2% milk to 175 C.', false],
+        ['Glaze with the syrup at 35 %.', false],
+    ] as const;
+    const missing: string[] = [];
+    for (const [step, marked] of cases) {
+        const instructions = [{ step }];
+        const copy = { ...recipe, instructions, card: { ...recipe.card, instructions } };
+        for (const rendered of [renderDetail(copy, 5), renderGuided(copy, 5)]) {
+            const [actual] = steps(rendered);
+            assert.equal(actual?.body, step);
+            if (actual.marker !== (marked ? stepMarker(7) : undefined)) missing.push(step);
+        }
+    }
+    assert.deepEqual(missing, [], 'Repeat counts, Unicode numbers and number words must get the right step marker');
+});
+
+test('W3 R1 U8 marks numbered headings with the heading-specific wording', () => {
+    const recipe = withIngredients([
+        { item: 'chopped berries', group: 'Sauce for four', quantity: '2', unit: 'cups' },
+        { item: 'toasted petals', group: 'Crunch for 7', quantity: '2', unit: 'cups' },
+        { item: 'oat drink', group: 'Foam with 2% oat drink', quantity: '2', unit: 'cups' },
+    ]);
+    const html = renderDetail(recipe, 5);
+    const marker = 'This heading is written for 7 portions';
+    assert.equal(headingMarker(html, 'Sauce for four'), marker);
+    assert.equal(headingMarker(html, 'Crunch for 7'), marker);
+    assert.equal(headingMarker(html, 'Foam with 2% oat drink'), undefined);
+    assert.equal((html.match(/This heading is written for 7 portions/g) ?? []).length, 2);
+    assert.equal(headingMarker(renderDetail(recipe, 7), 'Sauce for four'), undefined);
+});
+
+test('W3 R1 U9 shows one summary notice for each source of numbered card wording', () => {
+    const recipe = savedCard('MOCK-A');
+    const plain: RecipeCard = {
+        ...recipe.card, description: undefined, headnote: undefined, servingNote: undefined, times: undefined,
+        doAhead: undefined, notes: undefined, nutritionPerServing: undefined,
+    };
+    const cases: [source: string, patch: Partial<RecipeCard>][] = [
+        ['headnote', { headnote: 'For six diners.' }],
+        ['description', { description: 'Part ② of a menu.' }],
+        ['serving note', { servingNote: 'One bowl per guest.' }],
+        ['do ahead', { doAhead: ['Make it 2 days ahead.'] }],
+        ['tips', { notes: { tips: ['Use a pair of tins.'] } }],
+        ['why it works', { notes: { whyItWorks: ['Half goes into the bowl.'] } }],
+        ['storage', { notes: { storage: ['Refrigerate for 3 days.'] } }],
+        ['safety', { notes: { safety: ['Chill leftovers within 2 hours.'] } }],
+        ['nutrition note', { notes: { nutrition: 'Includes ½ cup per bowl.' } }],
+        ['nutrition sureness', { nutritionPerServing: { sureness: 'Measured on two bowls.' } }],
+        ['numeric times', { times: { cookMinutes: 0 } }],
+        ['times summary', { times: { summary: 'Quick rest' } }],
+        ['times note', { times: { note: 'Allow to cool' } }],
+    ];
+    const noticeCount = (html: string) => text(html).split(summaryNotice).length - 1;
+    const expected = cases.map(([source]) => ({ source, resized: 1, atCardSize: 0 }));
+    const actual = cases.map(([source, patch]) => {
+        const copy = { ...recipe, description: patch.description, card: { ...plain, ...patch } };
+        return { source, resized: noticeCount(renderDetail(copy, 5)), atCardSize: noticeCount(renderDetail(copy, 7)) };
+    });
+    assert.deepEqual(actual, expected, 'Numbered card wording and any saved times need a single portion notice');
+    assert.equal(noticeCount(renderDetail({ ...recipe, description: undefined, card: plain }, 5)), 0);
 });

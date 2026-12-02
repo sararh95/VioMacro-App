@@ -32,11 +32,13 @@ export function parseGrams(text: string): number | null {
 
 const kitchenFractions = [0, 1 / 8, 1 / 4, 1 / 3, 3 / 8, 1 / 2, 5 / 8, 2 / 3, 3 / 4, 7 / 8, 1];
 const amountQualifier = /^(about|scant|heaping|generous|rounded|level|around|roughly)\s+/i;
+const compoundUnit = /[\p{N}+]|\b(?:plus|minus|less|and|or|to)\b/iu;
 const exactTolerance = 1e-9;
 const alternateFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const smallAlternateFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
 function scalePlainAmount(ingredient: Ingredient, factor: number): string | undefined {
+    if (compoundUnit.test(ingredient.unit)) return;
     const quantity = ingredient.quantity.trim();
     const qualifier = quantity.match(amountQualifier);
     const parsed = parseIngredientAmount({ ...ingredient, quantity: quantity.slice(qualifier?.[0].length ?? 0) });
@@ -51,7 +53,7 @@ function scalePlainAmount(ingredient: Ingredient, factor: number): string | unde
     ));
     const rounded = whole + nearest;
     const difference = Math.abs(actual - rounded);
-    if (difference > actual * 0.10 + exactTolerance) return;
+    if (rounded === 0 || difference > actual * 0.10 + exactTolerance) return;
 
     const word = difference <= exactTolerance ? qualifier?.[1] : 'about';
     return [word, formatQuantity(rounded), ingredient.unit].filter(Boolean).join(' ');
@@ -61,38 +63,58 @@ export function formatCardIngredientLine(
     ingredient: Ingredient,
     saved: Ingredient | undefined,
     factor: number,
-    wordingServings: number | undefined,
+    savedServings: number,
+    cardServings?: number,
 ): string {
     const primary = [ingredient.quantity, ingredient.unit].filter(Boolean).join(' ');
     const alternate = [saved?.altQuantity, saved?.altUnit].filter(Boolean).join(' ');
     const scale = ingredient.scale ?? saved?.scale;
-    if (factor === 1 || !ingredient.quantity?.trim() || scale === 'portion' || scale === 'none') {
+    if (factor === 1 || scale === 'portion' || scale === 'none') {
         return [primary, alternate && '(' + alternate + ')', ingredient.item].filter(Boolean).join(' ');
     }
 
     const precise = parseGrams(saved?.altQuantity ?? '');
-    const scaled = precise === null ? undefined : precise * factor;
-    const scaledAlternate = scaled !== undefined && Number.isFinite(scaled)
-        ? [(scaled < 10 ? smallAlternateFormat : alternateFormat).format(scaled), saved?.altUnit].filter(Boolean).join(' ')
-        : '';
+    let scaledAlternate = '';
+    if (precise !== null) {
+        // Round the displayed number after removing noise from the serving ratio.
+        const scaled = Number((precise * factor).toPrecision(15));
+        if (Number.isFinite(scaled)) {
+            const amount = scaled > 0 && scaled < 0.05
+                ? 'less than 0.1'
+                : (scaled < 10 ? smallAlternateFormat : alternateFormat).format(scaled);
+            scaledAlternate = [amount, saved?.altUnit].filter(Boolean).join(' ');
+        }
+    }
+    if (!ingredient.quantity?.trim()) {
+        const alternateWording = scaledAlternate || (numberCharacter.test(alternate)
+            ? alternate + ' for ' + savedServings : alternate);
+        return [primary, alternateWording && '(' + alternateWording + ')', ingredient.item].filter(Boolean).join(' ');
+    }
     const plain = scalePlainAmount(ingredient, factor);
     if (plain) {
         return [plain, scaledAlternate && '(' + scaledAlternate + ')', ingredient.item].filter(Boolean).join(' ');
     }
-    const wording = wordingServings === undefined ? primary : primary + ' for ' + wordingServings;
-    return (scaledAlternate ? scaledAlternate + ' (card: ' + wording + ')' : wording) + ' ' + ingredient.item;
+    const source = saved && savedServings === cardServings ? 'card' : 'saved';
+    const wording = primary + ' for ' + savedServings;
+    return (scaledAlternate ? scaledAlternate + ' (' + source + ': ' + wording + ')' : wording) + ' ' + ingredient.item;
 }
 
 const measurement = String.raw`(?:(?:\d+\s+)?\d+\/\d+|\d+(?:\.\d+)?)`;
 const completeExpressions = [
     String.raw`\b\d+(?:\.\d+)?\s*°\s*[CF]\b|\b\d{2,3}(?:\.\d+)?\s*[CF]\b`,
     String.raw`\b` + measurement + String.raw`(?:\s*(?:to|[-–])\s*` + measurement + String.raw`)?[\s-]+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\b`,
-    String.raw`\bstep\s+\d+\b|\bsteps\s+\d+(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|to)\s+|\s*[-–]\s*)\d+)*\b`,
+    String.raw`\bstep\s+\d+\b(?!\s+times\b)|\bsteps\s+\d+(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|to)\s+|\s*[-–]\s*)\d+)*\b(?!\s+times\b)`,
     String.raw`\b` + measurement + String.raw`(?:\s*[x×]\s*` + measurement + String.raw`)*[\s-]*(?:inches|inch|cm|mm|feet|foot|ft)\b`,
+    String.raw`\b\d+(?:\.\d+)?\s*%`,
 ];
 const safeStepExpressions = new RegExp(completeExpressions.join('|'), 'gi');
-const numberWord = /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|dozen|half|halves|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?)\b/i;
+const numberCharacter = /\p{N}/u;
+const numberWord = /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|dozen|half|halves|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|twelfths?|sixteenths?|couple|pairs?)\b/i;
 
-export function stepNeedsCardSize(step: string): boolean {
-    return /\d/.test(step.replace(safeStepExpressions, ' ')) || numberWord.test(step);
+export function hasCardSizeNumber(text: string): boolean {
+    return numberCharacter.test(text) || numberWord.test(text);
+}
+
+export function needsCardSize(text: string): boolean {
+    return hasCardSizeNumber(text.replace(safeStepExpressions, ' '));
 }

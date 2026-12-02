@@ -10,7 +10,7 @@ import { qaSeedSettings } from '../../scripts/seed-qa-account.mjs';
 import type { ImportCard } from '../../src/features/recipes/import/cardCheck';
 import { assertNoUnexpectedAiCalls, installAiCallableGuard } from './helpers/mock-ai';
 
-const fixtures = ['MOCK-A', 'MOCK-B', 'MOCK-C', 'MOCK-E', 'MOCK-F'].map(id => {
+const fixtures = ['MOCK-A', 'MOCK-B', 'MOCK-C', 'MOCK-E', 'MOCK-F', 'MOCK-G'].map(id => {
     const path = fileURLToPath(new URL('../fixtures/recipe-cards/' + id + '.card.json', import.meta.url));
     return { path, card: JSON.parse(readFileSync(path, 'utf8')) as ImportCard };
 });
@@ -44,8 +44,8 @@ async function importFixtures(page: Page, width: number) {
     const dialog = page.getByRole('dialog', { name: 'Import recipe files' });
     await dialog.getByLabel('Choose recipe files').setInputFiles(fixtures.map(({ path }) => path));
     await dialog.getByRole('button', { name: 'Import', exact: true }).click();
-    await expect(dialog.getByText('5 of 5 saved', { exact: true })).toHaveText('5 of 5 saved');
-    await expect(dialog.getByText('5 of 5 match their cards', { exact: true })).toHaveText('5 of 5 match their cards');
+    await expect(dialog.getByText('6 of 6 saved', { exact: true })).toHaveText('6 of 6 saved');
+    await expect(dialog.getByText('6 of 6 match their cards', { exact: true })).toHaveText('6 of 6 match their cards');
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 }
 
@@ -93,6 +93,13 @@ test.describe('recipe-w3-page', () => {
             await decrease(detail).click();
             await decrease(detail).click();
             await expect(portions(detail, 5)).toHaveText('5 servings');
+            await increase(detail).click();
+            const selectedServings = detail.getByText(/^\d+ servings$/);
+            await expect(selectedServings, 'Increase changes the selected size to six').toHaveText('6 servings');
+            const starbeans = detail.locator('label').filter({ hasText: 'fresh green starbeans' });
+            await expect(starbeans).toHaveText('about 3 3/8 lb. (1,555 g without shells) fresh green starbeans – shelled and rinsed before cooking');
+            await decrease(detail).click();
+            await expect(portions(detail, 5)).toHaveText('5 servings');
             await assertIngredientAmounts(detail.locator('label'));
 
             const marker = 'This step is written for 7 portions';
@@ -105,7 +112,14 @@ test.describe('recipe-w3-page', () => {
             const returnToRecipe = width === 390 ? 'close Exit' : 'Full Recipe';
             await page.getByRole('button', { name: returnToRecipe, exact: true }).click();
             await expect(close(page)).toHaveCount(1);
+            await expect(selectedServings, 'Returning from Guided Cooking keeps five servings').toHaveText('5 servings');
+            await expect(detail.getByText(/meals of this recipe are planned/)).toHaveCount(0);
+            await assertIngredientAmounts(detail.locator('label'));
             await close(page).click();
+
+            const reopened = await openDetail(page, 'MOCK-A');
+            await expect(portions(reopened, 7)).toHaveText('7 servings');
+            await close(reopened).click();
 
             for (const [id, size] of [['MOCK-E', 4], ['MOCK-B', 40]] as const) {
                 const fixed = await openDetail(page, id);
@@ -114,6 +128,20 @@ test.describe('recipe-w3-page', () => {
                 await expect(increase(fixed)).toHaveCount(0);
                 await close(fixed).click();
             }
+
+            const notes = await openDetail(page, 'MOCK-G');
+            const noteMarker = 'This note is written for 7 portions';
+            const plumLabel = notes.locator('label').filter({ hasText: 'sliced amber plums' });
+            await expect(portions(notes, 7)).toHaveText('7 servings');
+            await expect(plumLabel.getByText(noteMarker, { exact: true })).toHaveCount(0);
+            await decrease(notes).click();
+            await decrease(notes).click();
+            await expect(plumLabel.getByText(noteMarker, { exact: true })).toHaveText(noteMarker);
+            await notes.getByRole('button', { name: /Start Guided Cooking/ }).click();
+            const guidedPlums = page.getByRole('listitem').filter({ hasText: 'sliced amber plums' });
+            await expect(guidedPlums.getByText(noteMarker, { exact: true })).toHaveText(noteMarker);
+            await page.getByRole('button', { name: returnToRecipe, exact: true }).click();
+            await close(page).click();
         });
     }
 

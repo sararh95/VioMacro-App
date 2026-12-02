@@ -10,21 +10,22 @@ import RecipeThumb from './RecipeThumb';
 interface RecipeDetailProps {
     recipe: Recipe;
     plannedMeals?: number;
+    initialPortions?: number;
     onClose: () => void;
     onStartCooking: (servings: number) => void;
 }
 
-export default function RecipeDetail({ recipe, plannedMeals, onClose, onStartCooking }: RecipeDetailProps) {
+export default function RecipeDetail({ recipe, plannedMeals, initialPortions, onClose, onStartCooking }: RecipeDetailProps) {
     const { card } = recipe;
     const scalableCard = !!card && batchBehavior(recipe) === 'scales';
     const baseServings = card ? cardBaseServings(recipe) : recipeServings(recipe.servings);
-    const [servings, setServings] = useState(() => scalableCard ? clampPortions(plannedMeals ?? baseServings) : baseServings);
+    const [servings, setServings] = useState(() => scalableCard ? clampPortions(initialPortions ?? plannedMeals ?? baseServings) : baseServings);
     const portions = card && !scalableCard ? baseServings : servings;
     const originalSize = card ? cardSizeToMark(card, baseServings, portions) : undefined;
     const ratio = portions / baseServings;
     const recipeIngredients = recipe.ingredients || [];
     const ingredients = card
-        ? formatCardIngredients(recipeIngredients, card.ingredients, ratio, card.servings ?? baseServings)
+        ? formatCardIngredients(recipeIngredients, card, baseServings, portions)
         : recipeIngredients.map(ing => ({ ...ing, display: `${formatIngredientAmount(ing, ratio)} ${ing.item}`.trim() }));
 
     if (!card && ingredients.length === 0) {

@@ -1,5 +1,5 @@
 import type { Recipe, RecipeCard } from '../recipeService';
-import { stepNeedsCardSize } from './portions';
+import { hasCardSizeNumber, needsCardSize } from './portions';
 
 const cardText = 'whitespace-pre-wrap text-gray-700 [overflow-wrap:anywhere] dark:text-gray-300';
 const sectionHeading = 'border-b border-gray-100 pb-4 text-2xl font-bold text-black dark:border-gray-800 dark:text-white';
@@ -16,11 +16,13 @@ export function RecipeCardSummary({ card, description, servings, savedServings, 
     tags?: Recipe['tags'];
 }) {
     const servingsChanged = originalSize !== undefined && savedServings !== originalSize;
-    const notesHaveNumbers = originalSize !== undefined && [
-        card.headnote, description, card.servingNote, ...(card.doAhead ?? []),
+    const hasNumberedWording = [
+        card.headnote, card.description, description, card.servingNote, ...(card.doAhead ?? []),
         ...(card.notes?.tips ?? []), ...(card.notes?.whyItWorks ?? []),
         ...(card.notes?.storage ?? []), ...(card.notes?.safety ?? []),
-    ].some(line => line && /\d/.test(line));
+        card.notes?.nutrition, card.nutritionPerServing?.sureness,
+    ].some(line => line !== undefined && hasCardSizeNumber(line));
+    const hasTimes = timeFields.some(([key]) => Number.isFinite(card.times?.[key])) || !!(card.times?.summary || card.times?.note);
     const portionButton = 'flex size-11 items-center justify-center rounded-full border border-gray-200 text-black hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-white dark:hover:bg-gray-800';
     return (
         <>
@@ -42,8 +44,8 @@ export function RecipeCardSummary({ card, description, servings, savedServings, 
             {onPortionsChange && plannedMeals !== undefined && plannedMeals > 7 && (
                 <p className={`${cardText} text-sm`}>{plannedMeals} meals of this recipe are planned this week. The page shows 7 portions at most.</p>
             )}
-            {notesHaveNumbers && (
-                <p className={`${cardText} text-sm`}>The headnote, serving note and notes are written for {originalSize} portions.</p>
+            {originalSize !== undefined && (hasNumberedWording || hasTimes) && (
+                <p className={`${cardText} text-sm`}>The headnote, serving note, times and notes are written for {originalSize} portions.</p>
             )}
             {mealType && (
                 <dl className="flex flex-wrap items-baseline gap-x-2 text-sm text-gray-700 dark:text-gray-300">
@@ -63,7 +65,7 @@ export function RecipeCardSummary({ card, description, servings, savedServings, 
 }
 
 export function CardStepSize({ step, originalSize }: { step: string; originalSize?: number }) {
-    if (originalSize === undefined || !stepNeedsCardSize(step)) return null;
+    if (originalSize === undefined || !needsCardSize(step)) return null;
     return <p className={`${cardText} text-sm`}>This step is written for {originalSize} portions</p>;
 }
 

@@ -1,0 +1,26 @@
+{
+  "id": "MOCK-G",
+  "title": "Juniper Plum Skillet",
+  "description": "A skillet of ripe plums with a toasted oat topping.",
+  "mealType": "dinner",
+  "tags": ["dinner"],
+  "servings": 7,
+  "times": { "cookMinutes": 15 },
+  "ingredients": [
+    {
+      "group": "Skillet",
+      "item": "sliced amber plums",
+      "quantity": "2",
+      "unit": "cups",
+      "altQuantity": "300",
+      "altUnit": "g",
+      "note": "Set aside 2 Tbsp. for the topping"
+    }
+  ],
+  "instructions": [
+    { "step": "Warm the sliced amber plums in a skillet for 15 minutes." }
+  ],
+  "nutritionPerServing": { "calories": 120, "protein": 2, "carbs": 24, "fat": 2 },
+  "status": "untested",
+  "sourceRecord": "mock-sources/mock-g.md"
+}
