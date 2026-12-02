@@ -106,7 +106,12 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
 
     const isImportRoute = initialAction === 'import';
 
-    const openEditRecipe = (recipe: Recipe) => {
+    const failedEditFields = useRef(new WeakMap<Recipe, readonly (keyof Recipe)[]>());
+    const [recoveredEdit, setRecoveredEdit] = useState<{ draft: Recipe; fields: readonly (keyof Recipe)[] } | null>(null);
+    const openEditRecipe = (recipe: Recipe, recovering = false) => {
+        setRecoveredEdit(recovering && recipe.id
+            ? { draft: recipe, fields: failedEditFields.current.get(recipe) ?? [] }
+            : null);
         setEditingRecipe(recipe);
         setIsFormOpen(true);
     };
@@ -315,10 +320,11 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         setEditingRecipe(null);
     };
 
-    const handleRecipeSaveFailed = (recipe: Recipe, active: boolean) => {
+    const handleRecipeSaveFailed = (recipe: Recipe, active: boolean, fields: readonly (keyof Recipe)[]) => {
         if (active) {
             if (!recipe.id) pendingImportAssetPathRef.current = recipe.originalAssetPath || null;
         } else {
+            failedEditFields.current.set(recipe, fields);
             setFailedRecipeDrafts(previous => [...previous, recipe]);
         }
     };
@@ -551,7 +557,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                     <button className="mt-2 underline" onClick={() => {
                         setFailedRecipeDrafts(previous => previous.filter(item => item !== recipe));
                         if (!recipe.id) pendingImportAssetPathRef.current = recipe.originalAssetPath || null;
-                        openEditRecipe(recipe);
+                        openEditRecipe(recipe, true);
                     }}>Recover recipe {recipe.title}</button>
                 </div>
             ))}
@@ -909,8 +915,11 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                                         {/* Content */}
                                         <div className="flex flex-col gap-3 p-4 flex-1">
                                             <div>
-                                                <h3 className="text-lg font-bold text-white group-hover:text-primary transition-colors line-clamp-1">{recipe.title}</h3>
-                                                <p className="text-xs text-text-secondary mt-1 capitalize">{recipe.mealType} • {recipe.tags[0]}</p>
+                                                <h3 className="text-lg font-bold text-white group-hover:text-primary transition-colors line-clamp-2 xl:text-base">{recipe.title}</h3>
+                                                <p className="text-xs text-text-secondary mt-1 capitalize">
+                                                    {recipe.mealType}
+                                                    {recipe.tags?.[0] && recipe.tags[0].toLowerCase() !== recipe.mealType.toLowerCase() && (' • ' + recipe.tags[0])}
+                                                </p>
                                             </div>
                                             {/* Macros */}
                                             <div className="mt-auto pt-3 border-t border-surface-border">
@@ -971,12 +980,19 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             {/* Recipe Form Modal */}
             <RecipeForm
                 isOpen={isFormOpen}
-                onClose={handleRecipeFormClose}
+                onClose={() => {
+                    setRecoveredEdit(null);
+                    handleRecipeFormClose();
+                }}
                 onSaved={handleRecipeSaved}
-                onPending={handleRecipePending}
+                onPending={() => {
+                    setRecoveredEdit(null);
+                    handleRecipePending();
+                }}
                 onSaveStarted={handleRecipeSaveStarted}
                 onSaveFailed={handleRecipeSaveFailed}
                 editRecipe={editingRecipe}
+                recoveredEdit={recoveredEdit?.draft === editingRecipe ? recoveredEdit : undefined}
             />
 
             {/* Recipe Detail Modal */}

@@ -6,17 +6,6 @@ interface RecipeCardProps {
 }
 
 export default function RecipeCard({ recipe }: RecipeCardProps) {
-    const getMealTypeLabel = () => {
-        switch (recipe.mealType) {
-            case 'breakfast': return 'Breakfast • Quick';
-            case 'lunch': return 'Lunch • Vegan';
-            case 'dinner': return 'Dinner • High Protein';
-            case 'snack': return 'Snack • Low Cal';
-            default: return recipe.mealType || 'Recipe';
-        }
-    };
-
-
     return (
         <div className="bg-surface-dark rounded-xl border border-surface-border overflow-hidden group hover:border-primary/50 transition-all cursor-pointer">
             {/* Image */}
@@ -44,7 +33,7 @@ export default function RecipeCard({ recipe }: RecipeCardProps) {
                 <h3 className="text-white font-semibold mb-1 truncate group-hover:text-primary transition-colors">
                     {recipe.title}
                 </h3>
-                <p className="text-xs text-text-secondary mb-4">{getMealTypeLabel()}</p>
+                <p className="text-xs text-text-secondary mb-4 capitalize">{recipe.mealType}</p>
 
                 {/* Macros */}
                 <div className="flex items-center gap-3 text-xs">
