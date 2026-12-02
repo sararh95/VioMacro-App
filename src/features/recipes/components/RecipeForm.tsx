@@ -12,8 +12,9 @@ interface RecipeFormProps {
     onSaved: (recipe: Recipe) => void;
     onPending?: (recipe: Recipe) => void;
     onSaveStarted?: (recipe: Recipe) => void;
-    onSaveFailed?: (recipe: Recipe, active: boolean) => void;
+    onSaveFailed?: (recipe: Recipe, active: boolean, fields: readonly (keyof Recipe)[]) => void;
     editRecipe?: Recipe | null;
+    recoveredEdit?: { fields: readonly (keyof Recipe)[] };
 }
 
 const mealTypes = [
@@ -29,97 +30,113 @@ const presetTags = [
     'Gluten Free', 'Dairy Free', 'Quick & Easy', 'Meal Prep'
 ];
 
-function readRecipeNumber(value: string, fallback: number, name: string, max: number, positive = false): number {
+const micronutrientFields = [
+    ['vitaminA', 'Vitamin A'],
+    ['vitaminC', 'Vitamin C'],
+    ['calcium', 'Calcium'],
+    ['iron', 'Iron'],
+] as const;
+
+function readRecipeNumber(value: string, name: string, max: number, positive = false): number {
     const raw = value.trim();
-    if (raw && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) {
+    if (!raw) throw new Error(name + ' is required');
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) {
         throw new Error(`${name} must be a number.`);
     }
-    const number = raw === '' ? fallback : Number(raw);
+    const number = Number(raw);
     if (!Number.isFinite(number) || number < 0 || number > max || (positive && number === 0)) {
         throw new Error(`${name} must be ${positive ? 'greater than zero' : 'zero or greater'} and at most ${max}.`);
     }
     return number;
 }
 
-export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSaveStarted, onSaveFailed, editRecipe }: RecipeFormProps) {
+function recipeFormValues(recipe?: Recipe | null) {
+    return {
+        title: recipe?.title ?? '',
+        mealType: recipe?.mealType ?? 'dinner',
+        cookTime: String(recipe?.cookTime ?? ''),
+        servings: recipe?.servings ? String(recipe.servings) : '',
+        calories: String(recipe?.calories ?? ''),
+        protein: String(recipe?.protein ?? ''),
+        carbs: String(recipe?.carbs ?? ''),
+        fat: String(recipe?.fat ?? ''),
+        micronutrients: {
+            vitaminA: String(recipe?.micronutrients?.vitaminA ?? ''),
+            vitaminC: String(recipe?.micronutrients?.vitaminC ?? ''),
+            calcium: String(recipe?.micronutrients?.calcium ?? ''),
+            iron: String(recipe?.micronutrients?.iron ?? ''),
+        },
+        imageUrl: recipe?.imageUrl ?? '',
+        tags: recipe?.tags ?? [],
+        folders: recipe?.folders ?? [],
+        ingredients: recipe?.ingredients ?? [],
+        instructions: recipe?.instructions ?? [],
+    };
+}
+
+export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSaveStarted, onSaveFailed, editRecipe, recoveredEdit }: RecipeFormProps) {
     const { user } = useAuth();
     const formId = useId();
     const [saving, setSaving] = useState(false);
     const [uploading, setUploading] = useState(false);
-    const [initialSnapshot, setInitialSnapshot] = useState('');
+    const [initialValues, setInitialValues] = useState(() => recipeFormValues(editRecipe));
     const versionRef = useRef(0);
 
     // Form state
-    const [title, setTitle] = useState('');
-    const [mealType, setMealType] = useState<'breakfast' | 'lunch' | 'dinner' | 'snack' | 'smoothie'>('dinner');
-
-    const [cookTime, setCookTime] = useState('30');
-    const [servings, setServings] = useState('4');
-    const [calories, setCalories] = useState('');
-    const [protein, setProtein] = useState('');
-    const [carbs, setCarbs] = useState('');
-    const [fat, setFat] = useState('');
-    const [micronutrients, setMicronutrients] = useState({ vitaminA: '', vitaminC: '', calcium: '', iron: '' });
-    const [imageUrl, setImageUrl] = useState('');
-    const [selectedTags, setSelectedTags] = useState<string[]>([]);
-    const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
-
-    // New State for Arrays
-    const [ingredients, setIngredients] = useState<Ingredient[]>([]);
-    const [instructions, setInstructions] = useState<NonNullable<Recipe['instructions']>>([]);
+    const [title, setTitle] = useState(initialValues.title);
+    const [mealType, setMealType] = useState(initialValues.mealType);
+    const [cookTime, setCookTime] = useState(initialValues.cookTime);
+    const [servings, setServings] = useState(initialValues.servings);
+    const [calories, setCalories] = useState(initialValues.calories);
+    const [protein, setProtein] = useState(initialValues.protein);
+    const [carbs, setCarbs] = useState(initialValues.carbs);
+    const [fat, setFat] = useState(initialValues.fat);
+    const [micronutrients, setMicronutrients] = useState(initialValues.micronutrients);
+    const [imageUrl, setImageUrl] = useState(initialValues.imageUrl);
+    const [selectedTags, setSelectedTags] = useState(initialValues.tags);
+    const [selectedFolders, setSelectedFolders] = useState(initialValues.folders);
+    const [ingredients, setIngredients] = useState(initialValues.ingredients);
+    const [instructions, setInstructions] = useState(initialValues.instructions);
     const [activeTab, setActiveTab] = useState<'details' | 'ingredients' | 'instructions'>('details');
 
-    // Reset form when opening or editing
-    useEffect(() => {
-        versionRef.current++;
+    // The library keeps this component mounted between form sessions.
+    const recipeKey = editRecipe?.id ?? editRecipe;
+    const [session, setSession] = useState({ isOpen, recipeKey });
+    if (session.isOpen !== isOpen || session.recipeKey !== recipeKey) {
+        setSession({ isOpen, recipeKey });
         setSaving(false);
         setUploading(false);
-        if (isOpen) {
-            const initialValues = {
-                title: editRecipe?.title ?? '',
-                mealType: editRecipe?.mealType ?? 'dinner',
-                cookTime: String(editRecipe?.cookTime ?? 30),
-                // Imported drafts use zero for an unknown yield; keep the existing four-serving default.
-                servings: String(editRecipe?.servings || 4),
-                calories: editRecipe ? String(editRecipe.calories ?? 0) : '',
-                protein: editRecipe ? String(editRecipe.protein ?? 0) : '',
-                carbs: editRecipe ? String(editRecipe.carbs ?? 0) : '',
-                fat: editRecipe ? String(editRecipe.fat ?? 0) : '',
-                micronutrients: {
-                    vitaminA: String(editRecipe?.micronutrients?.vitaminA ?? ''),
-                    vitaminC: String(editRecipe?.micronutrients?.vitaminC ?? ''),
-                    calcium: String(editRecipe?.micronutrients?.calcium ?? ''),
-                    iron: String(editRecipe?.micronutrients?.iron ?? '')
-                },
-                imageUrl: editRecipe?.imageUrl || '',
-                selectedTags: editRecipe?.tags || [],
-                selectedFolders: editRecipe?.folders || [],
-                ingredients: editRecipe?.ingredients || [],
-                instructions: editRecipe?.instructions || [],
-            };
-            setInitialSnapshot(JSON.stringify(initialValues));
-            setTitle(initialValues.title);
-            setMealType(initialValues.mealType);
-            setCookTime(initialValues.cookTime);
-            setServings(initialValues.servings);
-            setCalories(initialValues.calories);
-            setProtein(initialValues.protein);
-            setCarbs(initialValues.carbs);
-            setFat(initialValues.fat);
-            setMicronutrients(initialValues.micronutrients);
-            setImageUrl(initialValues.imageUrl);
-            setSelectedTags(initialValues.selectedTags);
-            setSelectedFolders(initialValues.selectedFolders);
-            setIngredients(initialValues.ingredients);
-            setInstructions(initialValues.instructions);
-        }
         setActiveTab('details');
-    }, [isOpen, editRecipe]);
+        if (isOpen) {
+            const next = recipeFormValues(editRecipe);
+            setInitialValues(next);
+            setTitle(next.title);
+            setMealType(next.mealType);
+            setCookTime(next.cookTime);
+            setServings(next.servings);
+            setCalories(next.calories);
+            setProtein(next.protein);
+            setCarbs(next.carbs);
+            setFat(next.fat);
+            setMicronutrients(next.micronutrients);
+            setImageUrl(next.imageUrl);
+            setSelectedTags(next.tags);
+            setSelectedFolders(next.folders);
+            setIngredients(next.ingredients);
+            setInstructions(next.instructions);
+        }
+    }
 
-    const hasChanges = uploading || Boolean(editRecipe && !editRecipe.id) || JSON.stringify({
+    useEffect(() => {
+        versionRef.current++;
+    }, [session]);
+
+    const formValues = {
         title, mealType, cookTime, servings, calories, protein, carbs, fat,
-        micronutrients, imageUrl, selectedTags, selectedFolders, ingredients, instructions,
-    }) !== initialSnapshot;
+        micronutrients, imageUrl, tags: selectedTags, folders: selectedFolders, ingredients, instructions,
+    };
+    const hasChanges = uploading || Boolean(recoveredEdit) || Boolean(editRecipe && !editRecipe.id)
+        || JSON.stringify(formValues) !== JSON.stringify(initialValues);
 
     const handleClose = () => {
         if (!hasChanges || window.confirm('Discard this recipe?')) onClose();
@@ -157,14 +174,14 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
         const newIngredients = [...ingredients];
         const swaps = [...(newIngredients[ingIndex].swaps || [])];
         swaps[swapIndex] = value;
-        newIngredients[ingIndex].swaps = swaps;
+        newIngredients[ingIndex] = { ...newIngredients[ingIndex], swaps };
         setIngredients(newIngredients);
     };
 
     const removeSwap = (ingIndex: number, swapIndex: number) => {
         const newIngredients = [...ingredients];
         const swaps = [...(newIngredients[ingIndex].swaps || [])];
-        newIngredients[ingIndex].swaps = swaps.filter((_, i) => i !== swapIndex);
+        newIngredients[ingIndex] = { ...newIngredients[ingIndex], swaps: swaps.filter((_, i) => i !== swapIndex) };
         setIngredients(newIngredients);
     };
 
@@ -189,50 +206,61 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
 
         setSaving(true);
         const version = versionRef.current;
-        let draft: Recipe | undefined;
+        let draft: { recipe: Recipe; fields: readonly (keyof Recipe)[] } | undefined;
         try {
-            const recipeData: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'> = {
+            const savedMicronutrients: NonNullable<Recipe['micronutrients']> = {};
+            for (const [key, name] of micronutrientFields) {
+                if (micronutrients[key].trim()) {
+                    savedMicronutrients[key] = readRecipeNumber(micronutrients[key], name, 100000);
+                }
+            }
+
+            const recipeData = {
                 title: title.trim(),
                 mealType,
 
-                cookTime: readRecipeNumber(cookTime, 30, 'Cook time', 1440),
-                servings: readRecipeNumber(servings, 4, 'Servings', 100, true),
-                calories: readRecipeNumber(calories, 0, 'Calories', 10000),
-                protein: readRecipeNumber(protein, 0, 'Protein', 1000),
-                carbs: readRecipeNumber(carbs, 0, 'Carbs', 1000),
-                fat: readRecipeNumber(fat, 0, 'Fat', 1000),
-                micronutrients: {
-                    vitaminA: readRecipeNumber(micronutrients.vitaminA, 0, 'Vitamin A', 100000),
-                    vitaminC: readRecipeNumber(micronutrients.vitaminC, 0, 'Vitamin C', 100000),
-                    calcium: readRecipeNumber(micronutrients.calcium, 0, 'Calcium', 100000),
-                    iron: readRecipeNumber(micronutrients.iron, 0, 'Iron', 100000)
-                },
+                cookTime: readRecipeNumber(cookTime, 'Cook time', 1440),
+                servings: readRecipeNumber(servings, 'Servings', 100, true),
+                calories: readRecipeNumber(calories, 'Calories', 10000),
+                protein: readRecipeNumber(protein, 'Protein', 1000),
+                carbs: readRecipeNumber(carbs, 'Carbs', 1000),
+                fat: readRecipeNumber(fat, 'Fat', 1000),
+                ...(Object.keys(savedMicronutrients).length || editRecipe?.micronutrients ? { micronutrients: savedMicronutrients } : {}),
                 // AUD-116: a blank field used to be saved as a third-party stock
                 // photo, permanently, as though it were the user's own image.
                 // Empty means empty; the UI renders a generated tint instead.
                 imageUrl: imageUrl.trim(),
                 tags: selectedTags,
                 folders: selectedFolders,
-                isFavorite: editRecipe?.isFavorite || false,
-                source: editRecipe?.source || 'created',
-                originalAssetUrl: editRecipe?.originalAssetUrl,
-                originalAssetPath: editRecipe?.originalAssetPath,
-                originalAssetType: editRecipe?.originalAssetType,
                 ingredients: ingredients
-                    .filter(i => i.item.trim() || i.amount) // Keep if item exists OR it's a legacy amount-only entry
+                    .filter(i => i.item?.trim() || i.amount) // Keep if item exists OR it's a legacy amount-only entry
                     .map(i => ({
                         ...i,
                         ...(i.swaps ? { swaps: i.swaps.filter(s => s.trim()) } : {}) // Keep absent legacy fields absent
                     })),
-                instructions: instructions.filter(i => i.step.trim()).map(i => ({ ...i })),
+                instructions: instructions.filter(i => i.step?.trim()).map(i => ({ ...i })),
             };
 
-            const submitted: Recipe = { ...recipeData, id: editRecipe?.id };
-            draft = submitted;
+            // Compare raw form values and carry forward the fields from the failed save.
+            const fields = (Object.keys(recipeData) as (keyof typeof recipeData)[])
+                .filter(key => recoveredEdit?.fields.includes(key)
+                    || JSON.stringify(formValues[key]) !== JSON.stringify(initialValues[key]));
+            const updates: Partial<Recipe> = Object.fromEntries(fields.map(key => [key, recipeData[key]]));
+            const submitted: Recipe = editRecipe?.id
+                ? { ...editRecipe, ...updates }
+                : {
+                    ...recipeData,
+                    isFavorite: editRecipe?.isFavorite ?? false,
+                    source: editRecipe?.source ?? 'created',
+                    originalAssetUrl: editRecipe?.originalAssetUrl,
+                    originalAssetPath: editRecipe?.originalAssetPath,
+                    originalAssetType: editRecipe?.originalAssetType,
+                };
+            draft = { recipe: submitted, fields };
             onSaveStarted?.(submitted);
             const save = editRecipe?.id
-                ? updateRecipe(user.uid, editRecipe.id, recipeData)
-                : addRecipe(user.uid, recipeData);
+                ? updateRecipe(user.uid, editRecipe.id, updates)
+                : addRecipe(user.uid, submitted);
             await trackSave<void | string>(save, () => {
                 if (versionRef.current === version) {
                     if (onPending) onPending(submitted);
@@ -240,14 +268,19 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                 }
             });
 
-            onSaved(draft);
+            onSaved(submitted);
             if (versionRef.current === version) onClose();
         } catch (error) {
             console.error('Failed to save recipe:', error);
             const active = versionRef.current === version;
-            if (draft) onSaveFailed?.(draft, active);
+            if (draft) onSaveFailed?.(draft.recipe, active, draft.fields);
             if (active || !onSaveFailed) {
-                alert("Failed to save recipe. Please try again.");
+                if (!draft && error instanceof Error) {
+                    setActiveTab('details');
+                    alert(error.message);
+                } else {
+                    alert("Failed to save recipe. Please try again.");
+                }
             }
         } finally {
             if (versionRef.current === version) setSaving(false);
@@ -359,6 +392,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                                         value={cookTime}
                                         onChange={e => setCookTime(e.target.value)}
                                         placeholder="30"
+                                        required
                                         className="w-full bg-surface-dark border border-surface-border rounded-lg px-4 py-3 text-white placeholder-text-secondary focus:outline-none focus:border-primary"
                                     />
                                 </div>
@@ -372,6 +406,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                                             value={servings}
                                             onChange={e => setServings(e.target.value)}
                                             placeholder="4"
+                                        required
                                             className="w-full bg-surface-dark border border-surface-border rounded-lg px-4 py-3 text-white placeholder-text-secondary focus:outline-none focus:border-primary pr-10"
                                         />
                                         <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
@@ -394,6 +429,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                                             value={calories}
                                             onChange={e => setCalories(e.target.value)}
                                             placeholder="450"
+                                            required
                                             className="w-full bg-surface-dark border border-surface-border rounded-lg px-3 py-2 text-white placeholder-text-secondary focus:outline-none focus:border-primary"
                                         />
                                     </div>
@@ -406,6 +442,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                                             value={protein}
                                             onChange={e => setProtein(e.target.value)}
                                             placeholder="35"
+                                            required
                                             className="w-full bg-surface-dark border border-surface-border rounded-lg px-3 py-2 text-white placeholder-text-secondary focus:outline-none focus:border-primary"
                                         />
                                     </div>
@@ -418,6 +455,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                                             value={carbs}
                                             onChange={e => setCarbs(e.target.value)}
                                             placeholder="40"
+                                            required
                                             className="w-full bg-surface-dark border border-surface-border rounded-lg px-3 py-2 text-white placeholder-text-secondary focus:outline-none focus:border-primary"
                                         />
                                     </div>
@@ -430,6 +468,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                                             value={fat}
                                             onChange={e => setFat(e.target.value)}
                                             placeholder="15"
+                                            required
                                             className="w-full bg-surface-dark border border-surface-border rounded-lg px-3 py-2 text-white placeholder-text-secondary focus:outline-none focus:border-primary"
                                         />
                                     </div>
@@ -658,6 +697,9 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                                                 className="w-full bg-surface-dark border border-surface-border rounded-lg px-3 py-2 text-white text-sm focus:border-primary appearance-none"
                                             >
                                                 <option value="">Unit</option>
+                                                {ing.unit && !ALL_UNITS.some(unit => unit === ing.unit) && (
+                                                    <option value={ing.unit}>{ing.unit}</option>
+                                                )}
                                                 {ALL_UNITS.map(u => (
                                                     <option key={u} value={u}>{u}</option>
                                                 ))}

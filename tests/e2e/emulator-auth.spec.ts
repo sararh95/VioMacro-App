@@ -2037,6 +2037,10 @@ test.describe('emulator authenticated smoke', () => {
     await page.getByPlaceholder('e.g., Mediterranean Chicken Bowl').fill(recipeName);
     await page.getByPlaceholder('450').fill('520');
     await page.getByPlaceholder('35').fill('42');
+    await page.getByLabel('Cook Time (minutes)', { exact: true }).fill('30');
+    await page.getByLabel('Servings', { exact: true }).fill('4');
+    await page.getByLabel('Carbs (g)', { exact: true }).fill('40');
+    await page.getByLabel('Fat (g)', { exact: true }).fill('10');
     await page.getByRole('button', { name: 'Create Recipe' }).click();
 
     await expect(page.getByText(recipeName)).toBeVisible();
@@ -2387,6 +2391,12 @@ test.describe('emulator authenticated smoke', () => {
     await page.getByRole('button', { name: 'New Recipe', exact: true }).click();
     await page.getByPlaceholder('e.g., Mediterranean Chicken Bowl').fill(recipeName);
 
+    await page.getByLabel('Cook Time (minutes)', { exact: true }).fill('30');
+    await page.getByLabel('Servings', { exact: true }).fill('4');
+    await page.getByLabel('Calories', { exact: true }).fill('400');
+    await page.getByLabel('Protein (g)', { exact: true }).fill('20');
+    await page.getByLabel('Carbs (g)', { exact: true }).fill('40');
+    await page.getByLabel('Fat (g)', { exact: true }).fill('10');
     await setDevFailure(page, 'addRecipe');
     const dialogMessagePromise = acceptNextDialog(page);
     await page.getByRole('button', { name: 'Create Recipe' }).click();
@@ -3380,6 +3390,7 @@ test.describe('emulator authenticated smoke', () => {
 
     await expect(page.getByRole('heading', { name: 'Edit Recipe' })).toBeVisible();
     await expect(page.getByPlaceholder('e.g., Mediterranean Chicken Bowl')).toHaveValue(recipeTitle);
+    await page.getByLabel('Servings', { exact: true }).fill('4');
     await page.getByRole('button', { name: 'Save Changes' }).click();
 
     await expect(page.getByRole('heading', { name: 'Edit Recipe' })).toBeHidden();
@@ -3819,7 +3830,7 @@ test.describe('emulator authenticated smoke', () => {
       expect(failures).toEqual([]);
     });
 
-    test(`G2 recipe form defaults unknown imported servings without changing zero cook time at ${width}px`, async ({ page }) => {
+    test(`G2 recipe form does not default unknown imported servings and keeps zero cook time at ${width}px`, async ({ page }) => {
       const failures = collectConsoleFailures(page);
       const { client, uid } = await g2Account(page, width, 'import-defaults');
       const title = `G2 Imported Defaults ${width}`;
@@ -3833,8 +3844,9 @@ test.describe('emulator authenticated smoke', () => {
         name: `g2-import-${width}.png`, mimeType: 'image/png', buffer: Buffer.from('mock-png-bytes'),
       });
       await expect(page.getByRole('heading', { name: 'Edit Recipe', exact: true })).toBeVisible();
-      await expect(page.getByLabel('Servings', { exact: true })).toHaveValue('4');
+      await expect(page.getByLabel('Servings', { exact: true })).toHaveValue('');
       await expect(page.getByLabel('Cook Time (minutes)', { exact: true })).toHaveValue('0');
+      await page.getByLabel('Servings', { exact: true }).fill('4');
       await page.getByRole('button', { name: /Save Changes/ }).click();
       await expect(page.getByRole('heading', { name: 'Edit Recipe', exact: true })).toBeHidden();
       const docs = await getDocs(collection(client.db, 'users', uid, 'recipes'));
@@ -5137,8 +5149,7 @@ test.describe('G7 guided cooking supported saved recipes and real caller lifecyc
       await expect(timer.start).toBeVisible();
 
       const replay = cooking.getByRole('button', { name: /Replay Video/ });
-      await expect(replay).toBeDisabled();
-      await expect(replay.getByText(/Coming Soon/i)).toBeVisible();
+      await expect(replay).toHaveCount(0);
       await expect(cooking.locator('video')).toHaveCount(0);
       const fullRecipe = page.getByRole('button', { name: /^(?:menu_book\s+)?Full Recipe$/ });
       if (width === 390) await expect(fullRecipe).toBeHidden();
@@ -5224,17 +5235,17 @@ test.describe('G7 guided cooking supported saved recipes and real caller lifecyc
       await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
       await page.clock.runFor(2000); await expect(timer.display).toHaveText('00:45.5');
       await g7AssertWarningClear(page, next); await next.click();
-      await expect(timer.display).toHaveText('00:00');
-      await expect(timer.start).toBeVisible();
-      await page.clock.runFor(2000); await expect(timer.display).toHaveText('00:00');
+      await expect(timer.display).toHaveCount(0);
+      await expect(timer.start).toHaveCount(0);
+      await page.clock.runFor(2000); await expect(timer.display).toHaveCount(0);
       await g7AssertWarningClear(page, previous); await previous.click();
       await expect(timer.display).toHaveText('00:45.5');
       await expect(timer.start).toBeVisible();
       await next.click(); await next.click();
       await expect(cooking.getByRole('heading', { name: 'Step 3', exact: true })).toBeVisible();
-      await expect(timer.display).toHaveText('00:00');
-      await expect(timer.start).toBeVisible();
-      await page.clock.runFor(2000); await expect(timer.display).toHaveText('00:00');
+      await expect(timer.display).toHaveCount(0);
+      await expect(timer.start).toHaveCount(0);
+      await page.clock.runFor(2000); await expect(timer.display).toHaveCount(0);
       await g7AssertWarningClear(page, finish); await finish.click();
       await g7ExpectDetail(page, auxTitle);
       expect(await g4Snapshot(client.db, uid)).toEqual(before);
@@ -7440,6 +7451,10 @@ test.describe('1.0 G3 R3 honest loading', () => {
     await page.getByPlaceholder('e.g., Mediterranean Chicken Bowl').fill(title);
     await page.getByPlaceholder('450').fill('520');
     await page.getByPlaceholder('35').fill('42');
+    await page.getByLabel('Cook Time (minutes)', { exact: true }).fill('30');
+    await page.getByLabel('Servings', { exact: true }).fill('4');
+    await page.getByLabel('Carbs (g)', { exact: true }).fill('40');
+    await page.getByLabel('Fat (g)', { exact: true }).fill('10');
     await page.getByRole('button', { name: 'check Create Recipe', exact: true }).click();
     await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Delete recipe: ' + title, exact: true }).click();
@@ -7510,6 +7525,10 @@ test.describe('1.0 G4 R4 not saved yet', () => {
     await page.getByLabel('Recipe Name *', { exact: true }).fill(title);
     await page.getByPlaceholder('450').fill('520');
     await page.getByPlaceholder('35').fill('42');
+    await page.getByLabel('Cook Time (minutes)', { exact: true }).fill('30');
+    await page.getByLabel('Servings', { exact: true }).fill('4');
+    await page.getByLabel('Carbs (g)', { exact: true }).fill('40');
+    await page.getByLabel('Fat (g)', { exact: true }).fill('10');
     await context.setOffline(true);
     await page.getByRole('button', { name: 'check Create Recipe', exact: true }).click();
     await expect(note(page)).toBeVisible();
@@ -7594,6 +7613,12 @@ test.describe('1.0 G4 round 1 responsive saves', () => {
     await page.getByRole('button', { name: 'New Recipe', exact: true }).click();
     const title = page.getByLabel('Recipe Name *', { exact: true });
     await title.fill('Round 1 Pending Recipe');
+    await page.getByLabel('Cook Time (minutes)', { exact: true }).fill('30');
+    await page.getByLabel('Servings', { exact: true }).fill('4');
+    await page.getByLabel('Calories', { exact: true }).fill('400');
+    await page.getByLabel('Protein (g)', { exact: true }).fill('20');
+    await page.getByLabel('Carbs (g)', { exact: true }).fill('40');
+    await page.getByLabel('Fat (g)', { exact: true }).fill('10');
     await context.setOffline(true);
     await page.getByRole('button', { name: 'check Create Recipe', exact: true }).click();
     await expect(note(page)).toBeVisible();
@@ -7654,6 +7679,11 @@ test.describe('1.0 G4 round 2 recipe recovery', () => {
     const title = page.getByLabel('Recipe Name *', { exact: true });
     await title.fill(rejectedTitle);
     await page.getByPlaceholder('450').fill('520');
+    await page.getByLabel('Cook Time (minutes)', { exact: true }).fill('30');
+    await page.getByLabel('Servings', { exact: true }).fill('4');
+    await page.getByLabel('Protein (g)', { exact: true }).fill('20');
+    await page.getByLabel('Carbs (g)', { exact: true }).fill('40');
+    await page.getByLabel('Fat (g)', { exact: true }).fill('10');
     await context.setOffline(true);
     await page.getByRole('button', { name: 'check Create Recipe', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'New Recipe', exact: true })).toBeHidden();
@@ -7713,6 +7743,12 @@ test.describe('1.0 G5 R5 R6 recipe form', () => {
     await page.goto('/recipes');
     await page.getByRole('button', { name: 'New Recipe', exact: true }).click();
     await page.getByLabel('Recipe Name *', { exact: true }).fill('Recipe with uploaded photo');
+    await page.getByLabel('Cook Time (minutes)', { exact: true }).fill('30');
+    await page.getByLabel('Servings', { exact: true }).fill('4');
+    await page.getByLabel('Calories', { exact: true }).fill('400');
+    await page.getByLabel('Protein (g)', { exact: true }).fill('20');
+    await page.getByLabel('Carbs (g)', { exact: true }).fill('40');
+    await page.getByLabel('Fat (g)', { exact: true }).fill('10');
     let started!: () => void;
     let release!: () => void;
     const uploadStarted = new Promise<void>(resolve => { started = resolve; });
@@ -9379,6 +9415,12 @@ test.describe('1.0 G19 Every form ingredient reaches the list', () => {
     await page.goto('/recipes');
     await page.getByRole('button', { name: 'New Recipe', exact: true }).click();
     await page.getByPlaceholder('e.g., Mediterranean Chicken Bowl').fill(title);
+    await page.getByLabel('Cook Time (minutes)', { exact: true }).fill('30');
+    await page.getByLabel('Servings', { exact: true }).fill('4');
+    await page.getByLabel('Calories', { exact: true }).fill('400');
+    await page.getByLabel('Protein (g)', { exact: true }).fill('20');
+    await page.getByLabel('Carbs (g)', { exact: true }).fill('40');
+    await page.getByLabel('Fat (g)', { exact: true }).fill('10');
     await page.getByRole('button', { name: /^Ingredients/ }).click();
     for (const [index, [quantity, unit, name]] of rows.entries()) {
       await page.getByRole('button', { name: '+ Add Item', exact: true }).click();
