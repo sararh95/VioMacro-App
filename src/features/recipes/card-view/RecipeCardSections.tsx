@@ -3,7 +3,7 @@ import type { Recipe, RecipeCard } from '../recipeService';
 const cardText = 'whitespace-pre-wrap text-gray-700 [overflow-wrap:anywhere] dark:text-gray-300';
 const sectionHeading = 'border-b border-gray-100 pb-4 text-2xl font-bold text-black dark:border-gray-800 dark:text-white';
 
-export function RecipeCardSummary({ card, servings }: { card: RecipeCard; servings?: number }) {
+export function RecipeCardSummary({ card, servings, mealType }: { card: RecipeCard; servings?: number; mealType?: Recipe['mealType'] }) {
     return (
         <>
             {card.headnote && <p className={`${cardText} leading-relaxed`}>{card.headnote}</p>}
@@ -12,6 +12,12 @@ export function RecipeCardSummary({ card, servings }: { card: RecipeCard; servin
                     {servings !== undefined && <span className="font-bold text-black dark:text-white">{servings} servings</span>}
                     {card.servingNote && <p className={cardText}>{card.servingNote}</p>}
                 </div>
+            )}
+            {mealType && (
+                <dl className="flex flex-wrap items-baseline gap-x-2 text-sm text-gray-700 dark:text-gray-300">
+                    <dt className="font-semibold">Meal type</dt>
+                    <dd className="capitalize">{mealType}</dd>
+                </dl>
             )}
             {!!card.tags?.length && (
                 <ul aria-label="Recipe tags" className="flex flex-wrap gap-2">

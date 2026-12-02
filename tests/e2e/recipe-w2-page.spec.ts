@@ -130,18 +130,24 @@ test.describe('recipe-w2-page', () => {
             expect(await page.getByText(card.headnote, { exact: true }).count()).toBe(1);
             const pageText = (await detail.innerText()).replace(/\s+/g, ' ');
             for (const { path, text } of savedStrings(card)) {
-                if (path.startsWith('.instructions.')) continue;
+                if (path === '.mealType' || path.startsWith('.instructions.')) continue;
                 expect.soft(pageText.includes(text.replace(/\s+/g, ' ')), `${card.id}${path}: ${text}`).toBe(true);
             }
+            const mealTypes = await detail.locator('dt:text-is("Meal type") + dd').allTextContents();
+            expect.soft(mealTypes, `${card.id} meal type element`).toEqual([card.mealType]);
             const steps = await detail.getByRole('heading', { name: /^Step \d+$/ }).evaluateAll(headings => headings.map(heading => {
-                const body = heading.nextElementSibling?.cloneNode(true) as HTMLElement | undefined;
-                body?.querySelectorAll('[class~="group/tooltip"] > span, [role="tooltip"], [popover]').forEach(node => node.remove());
-                return { heading: heading.textContent?.trim(), text: body?.innerText.replace(/\s+/g, ' ').trim() };
+                const body = heading.nextElementSibling;
+                return {
+                    heading: heading.textContent?.trim(),
+                    text: body?.textContent?.replace(/\s+/g, ' ').trim(),
+                    hasTooltip: !!body?.querySelector('[class~="group/tooltip"], [role="tooltip"], [popover]'),
+                };
             }));
             expect(steps, `${card.id} step count`).toHaveLength(card.instructions.length);
             for (const [index, instruction] of card.instructions.entries()) {
                 const step = `Step ${index + 1}`;
                 expect.soft(steps[index].heading, `${card.id} step number at index ${index}`).toBe(step);
+                expect.soft(steps[index].hasTooltip, `${card.id} ${step} has an ingredient tooltip`).toBe(false);
                 expect.soft(steps[index].text, `${card.id} ${step} text`).toBe(instruction.step.replace(/\s+/g, ' ').trim());
             }
             for (const internalText of [card.id, card.status, card.sourceRecord]) {

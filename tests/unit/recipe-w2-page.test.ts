@@ -85,19 +85,33 @@ function visibleText(html: string) {
         .replace(/\s+/g, ' ').trim();
 }
 
+function numberedSteps(html: string) {
+    return Array.from(html.matchAll(/<h4\b[^<>]*>(Step \d+)<\/h4><div\b[^<>]*>(.*?)<\/div>/gs),
+        ([, heading, body]) => ({ heading, body }));
+}
+
+function mealTypeValues(html: string) {
+    return Array.from(html.matchAll(/<dt\b[^>]*>Meal type<\/dt>\s*<dd\b[^>]*>(.*?)<\/dd>/gs),
+        ([, value]) => visibleText(value));
+}
+
 test('U1 recipe card page displays the saved strings from all three cards', () => {
     const missing = fixtureIds.flatMap(id => {
         const recipe = savedCard(id);
         const html = render(recipe);
-        const steps = Array.from(html.matchAll(/<h4\b[^<>]*>(Step \d+)<\/h4><div\b[^<>]*>(.*?)<\/div>/gs),
-            ([, heading, body]) => ({ heading, text: visibleText(body) }));
+        const steps = numberedSteps(html).map(({ heading, body }) => ({ heading, text: visibleText(body) }));
         assert.deepEqual(steps, recipe.card.instructions.map(({ step }, index) => ({
             heading: `Step ${index + 1}`,
             text: step.replace(/\s+/g, ' ').trim(),
         })), `${id} numbered steps must match the saved instructions in order`);
         const pageText = visibleText(html);
+        const mealTypes = mealTypeValues(html);
         return savedStrings(recipe.card)
-            .filter(({ path, text }) => !path.startsWith('.instructions.') && !pageText.includes(text.replace(/\s+/g, ' ')))
+            .filter(({ path, text }) => {
+                if (path.startsWith('.instructions.')) return false;
+                if (path === '.mealType') return mealTypes.length !== 1 || mealTypes[0] !== text;
+                return !pageText.includes(text.replace(/\s+/g, ' '));
+            })
             .map(({ path, text }) => `${id}${path}: ${text}`);
     });
     assert.deepEqual(missing, [], 'Saved card text missing from recipe detail');
@@ -256,4 +270,54 @@ test('U8 recipe card page shows saved grams only beside the original ingredient 
         actual.length !== expected.length || actual.some((line, index) => line !== expected[index])
     ));
     assert.deepEqual(mismatches, [], 'Saved grams must follow matching ingredient lines');
+});
+
+test('U9 card steps show their full text without ingredient tips and legacy steps keep tips', () => {
+    const recipe = savedCard('MOCK-A');
+    const ingredients = [
+        { item: 'cold water', quantity: '1/2', unit: 'cup', altQuantity: '120', altUnit: 'g' },
+        { item: 'cold water', quantity: '3', unit: 'Tbsp.', altQuantity: '45', altUnit: 'ml' },
+    ];
+    const instructions = [
+        { step: 'Pour the cold water (3 Tbsp., 45 ml) in.' },
+        { step: 'Heat to 180 C for 5 minutes.' },
+    ];
+    const twoWaterLines = { ...recipe, ingredients, instructions, card: { ...recipe.card, ingredients, instructions } };
+    const tooltipNode = /\bgroup\/tooltip\b|\brole="tooltip"|\bpopover(?=[\s=>])/;
+    const issues = [recipe, savedCard('MOCK-C'), twoWaterLines].flatMap(imported => {
+        const steps = numberedSteps(render(imported));
+        assert.equal(steps.length, imported.card.instructions.length, imported.card.id + ' step count');
+        return steps.flatMap(({ heading, body }, index) => {
+            const text = renderedText(body);
+            const tooltip = tooltipNode.test(body);
+            return tooltip || text !== imported.card.instructions[index].step
+                ? [{ card: imported.card.id, heading, tooltip, text }] : [];
+        });
+    });
+    assert.deepEqual(issues, [], 'Card steps must contain exact text and no tooltip nodes');
+
+    const [waterStep, heatingStep] = numberedSteps(render(twoWaterLines));
+    assert.doesNotMatch(renderedText(waterStep.body), /1\/2 cup|120 g/);
+    assert.match(heatingStep.body, /class="[^"]*\btext-red-500\b[^"]*">180 C<\/span>/);
+    assert.match(heatingStep.body, /class="[^"]*\btext-orange-500\b[^"]*">5 minutes<\/span>/);
+
+    const [legacyStep] = numberedSteps(render({ ...oldRecipe, ingredients: ingredients.slice(0, 1), instructions }));
+    assert.match(legacyStep.body, /group\/tooltip[^"]*">cold water<span\b[^>]*>1\/2 cup cold water<\/span>/,
+        'A legacy step must keep its ingredient tip');
+});
+
+test('U10 card detail displays meal type independently of tags and description', () => {
+    const dinner = savedCard('MOCK-A');
+    const tags = ['meal prep'];
+    const withDifferentTags = { ...dinner, tags, card: { ...dinner.card, tags } };
+    const smoothie = savedCard('MOCK-C');
+    assert.deepEqual({
+        dinner: mealTypeValues(render(withDifferentTags)).map(type => type.toLowerCase()),
+        smoothie: mealTypeValues(render(smoothie)),
+        edited: mealTypeValues(render({ ...withDifferentTags, mealType: 'lunch' })),
+    }, {
+        dinner: ['dinner'],
+        smoothie: ['smoothie'],
+        edited: ['lunch'],
+    }, 'Card detail must show each meal type in its own element');
 });

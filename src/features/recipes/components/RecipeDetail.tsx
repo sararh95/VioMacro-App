@@ -12,9 +12,6 @@ interface RecipeDetailProps {
     onStartCooking: (servings: number) => void;
 }
 
-// Anchor ingredient tooltips inside the step column so a long amount fits on phones.
-const cardStepText = 'relative whitespace-pre-wrap [overflow-wrap:anywhere] [&_.cursor-help]:static [&_.cursor-help>span]:max-w-full [&_.cursor-help>span]:whitespace-pre-wrap';
-
 export default function RecipeDetail({ recipe, onClose, onStartCooking }: RecipeDetailProps) {
     const { card } = recipe;
     const cardServings = card?.servings;
@@ -92,7 +89,7 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
                                     {recipe.description}
                                 </p>
                             )}
-                            {card && <RecipeCardSummary card={card} servings={savedServings} />}
+                            {card && <RecipeCardSummary card={card} servings={savedServings} mealType={recipe.mealType || card.mealType} />}
                         </div>
 
                         {card ? <RecipeCardTimes times={card.times} /> : (
@@ -168,8 +165,8 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
                                         <div className="size-10 shrink-0 rounded-full bg-primary flex items-center justify-center font-black text-background-dark">{i + 1}</div>
                                         <div className="flex min-w-0 flex-col gap-2 pt-1">
                                             <h4 className="font-bold text-lg">{step.title}</h4>
-                                            <div className={`text-gray-600 dark:text-gray-400 leading-relaxed ${card ? cardStepText : ''}`}>
-                                                <SmartText text={step.desc} ingredients={ingredients} />
+                                            <div className={`text-gray-600 dark:text-gray-400 leading-relaxed ${card ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>
+                                                <SmartText text={step.desc} ingredients={card ? undefined : ingredients} />
                                             </div>
                                         </div>
                                     </div>
