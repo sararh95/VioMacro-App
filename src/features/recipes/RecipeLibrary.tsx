@@ -106,7 +106,11 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
 
     const isImportRoute = initialAction === 'import';
 
-    const openEditRecipe = (recipe: Recipe) => {
+    const [recoveredEdit, setRecoveredEdit] = useState<{ draft: Recipe; baseRecipe?: Recipe } | null>(null);
+    const openEditRecipe = (recipe: Recipe, recovering = false) => {
+        setRecoveredEdit(recovering && recipe.id
+            ? { draft: recipe, baseRecipe: recipes.find(saved => saved.id === recipe.id) }
+            : null);
         setEditingRecipe(recipe);
         setIsFormOpen(true);
     };
@@ -551,7 +555,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                     <button className="mt-2 underline" onClick={() => {
                         setFailedRecipeDrafts(previous => previous.filter(item => item !== recipe));
                         if (!recipe.id) pendingImportAssetPathRef.current = recipe.originalAssetPath || null;
-                        openEditRecipe(recipe);
+                        openEditRecipe(recipe, true);
                     }}>Recover recipe {recipe.title}</button>
                 </div>
             ))}
@@ -974,12 +978,19 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             {/* Recipe Form Modal */}
             <RecipeForm
                 isOpen={isFormOpen}
-                onClose={handleRecipeFormClose}
+                onClose={() => {
+                    setRecoveredEdit(null);
+                    handleRecipeFormClose();
+                }}
                 onSaved={handleRecipeSaved}
-                onPending={handleRecipePending}
+                onPending={() => {
+                    setRecoveredEdit(null);
+                    handleRecipePending();
+                }}
                 onSaveStarted={handleRecipeSaveStarted}
                 onSaveFailed={handleRecipeSaveFailed}
                 editRecipe={editingRecipe}
+                recoveredEdit={recoveredEdit?.draft === editingRecipe ? recoveredEdit : undefined}
             />
 
             {/* Recipe Detail Modal */}

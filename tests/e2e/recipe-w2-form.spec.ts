@@ -328,3 +328,53 @@ test.describe('recipe-w2-form', () => {
     });
   }
 });
+
+test.describe('recipe-w2-form recovered edit', () => {
+  for (const width of [1440, 390]) {
+    test.describe(width + 'px', () => {
+      test.use({ viewport: { width, height: width === 390 ? 844 : 1000 } });
+
+      test('B9 saves the original edits after recovering a rejected recipe update', async ({ page, context, account }) => {
+        const id = 'MOCK-A';
+        const reference = cardRecord(account, id);
+        const originalTitle = card(id).title;
+        const rejectedTitle = originalTitle + ' ' + 'x'.repeat(200);
+        const recoveredTitle = originalTitle + ' (Recovered)';
+        await seedCard(account, id, { calories: 400 });
+        const before = await readRecord(reference);
+        await openLibrary(page);
+        await expect(page.getByRole('button', { name: 'Edit recipe: ' + originalTitle, exact: true })).toBeVisible();
+        await editRecipe(page, originalTitle);
+        await titleInput(page).fill(rejectedTitle);
+        await byLabel(page, 'Calories').fill('500');
+        await context.setOffline(true);
+        try {
+          await saveEdit(page);
+          await openNewRecipe(page);
+          await titleInput(page).fill('Separate unsaved recipe');
+        } finally {
+          await context.setOffline(false);
+        }
+
+        const rejectedDraft = page.getByRole('alert').filter({ hasText: 'Could not save recipe' });
+        await expect(rejectedDraft).toContainText('Your draft is available to recover.');
+        await expect(titleInput(page)).toHaveValue('Separate unsaved recipe');
+        page.once('dialog', dialog => dialog.accept());
+        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(titleInput(page)).toHaveCount(0);
+
+        await rejectedDraft.getByRole('button', { name: /^Recover recipe/ }).click();
+        await expect(titleInput(page)).toHaveValue(rejectedTitle);
+        await expect(byLabel(page, 'Calories')).toHaveValue('500');
+        await titleInput(page).fill(recoveredTitle);
+        await saveEdit(page);
+
+        await expect.poll(async () => (await readRecord(reference)).title).toBe(recoveredTitle);
+        const after = await readRecord(reference);
+        expect(after.calories, 'the original calorie edit persisted after recovery').toBe(500);
+        expect(after.updatedAt).toBeInstanceOf(Timestamp);
+        expect(after).toEqual({ ...before, title: recoveredTitle, calories: 500, updatedAt: after.updatedAt });
+      });
+    });
+  }
+});

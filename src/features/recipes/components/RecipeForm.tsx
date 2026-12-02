@@ -14,6 +14,7 @@ interface RecipeFormProps {
     onSaveStarted?: (recipe: Recipe) => void;
     onSaveFailed?: (recipe: Recipe, active: boolean) => void;
     editRecipe?: Recipe | null;
+    recoveredEdit?: { baseRecipe?: Recipe };
 }
 
 const mealTypes = [
@@ -73,7 +74,7 @@ function recipeFormValues(recipe?: Recipe | null) {
     };
 }
 
-export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSaveStarted, onSaveFailed, editRecipe }: RecipeFormProps) {
+export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSaveStarted, onSaveFailed, editRecipe, recoveredEdit }: RecipeFormProps) {
     const { user } = useAuth();
     const formId = useId();
     const [saving, setSaving] = useState(false);
@@ -134,7 +135,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
         title, mealType, cookTime, servings, calories, protein, carbs, fat,
         micronutrients, imageUrl, tags: selectedTags, folders: selectedFolders, ingredients, instructions,
     };
-    const hasChanges = uploading || Boolean(editRecipe && !editRecipe.id)
+    const hasChanges = uploading || Boolean(recoveredEdit) || Boolean(editRecipe && !editRecipe.id)
         || JSON.stringify(formValues) !== JSON.stringify(initialValues);
 
     const handleClose = () => {
@@ -242,13 +243,20 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
 
             // Compare form values before normalizing them so an untouched field
             // never replaces a saved value or adds an absent key.
-            const updates: Partial<Recipe> = Object.fromEntries(
+            const changesFrom = (baseline: typeof initialValues): Partial<Recipe> => Object.fromEntries(
                 (Object.keys(recipeData) as (keyof typeof recipeData)[])
-                    .filter(key => JSON.stringify(formValues[key]) !== JSON.stringify(initialValues[key]))
+                    .filter(key => JSON.stringify(formValues[key]) !== JSON.stringify(baseline[key]))
                     .map(key => [key, recipeData[key]]),
             );
+            const draftChanges = changesFrom(initialValues);
+            let updates = draftChanges;
+            if (recoveredEdit) {
+                const { baseRecipe } = recoveredEdit;
+                updates = baseRecipe ? changesFrom(recipeFormValues(baseRecipe)) : recipeData;
+            }
+            // A later rejection must recover what was shown at submit time, including reverted values.
             const submitted: Recipe = editRecipe?.id
-                ? { ...editRecipe, ...updates }
+                ? { ...editRecipe, ...draftChanges }
                 : {
                     ...recipeData,
                     isFavorite: editRecipe?.isFavorite ?? false,
