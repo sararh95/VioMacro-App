@@ -155,3 +155,42 @@ test('U1 five meals of a four-serving fixed card still buy two whole batches', (
         skippedCount: 0,
     });
 });
+
+test('U1 qualitative card amounts stay on the list and word-only compounds use grams', () => {
+    const recipe = readRecipe('MOCK-A');
+    const ingredients = [
+        { item: 'sea salt', quantity: 'to taste', unit: '' },
+        { item: 'smoked salt', quantity: '', unit: 'to taste' },
+        { item: 'black pepper', quantity: '', unit: 'Pinch' },
+        { item: 'walnut oil', quantity: '1', unit: 'cup less a spoonful', altQuantity: '124', altUnit: 'g' },
+    ];
+    assert.deepEqual(groceries({ ...recipe, servings: 4, card: { ...recipe.card, ingredients }, ingredients }, 2), {
+        amounts: {
+            'sea salt': { quantity: 1, unit: 'to taste' },
+            'smoked salt': { quantity: 1, unit: 'to taste' },
+            'black pepper': { quantity: 1, unit: 'pinch' },
+            'walnut oil': { quantity: 62, unit: 'g' },
+        },
+        skippedCount: 0,
+    });
+});
+
+test('U2 card groceries omit only plain water and do not count it as skipped', () => {
+    const recipe = readRecipe('MOCK-A');
+    const ingredients = [
+        ...['water', 'Cold water', 'water, for rinsing', 'fresh hot water, for loosening',
+            'coconut water', 'sparkling water', 'spring water', 'water chestnuts']
+            .map(item => ({ item, quantity: '7', unit: 'cups' })),
+        { item: 'kosher salt, for the simmering water', quantity: '', unit: '', altQuantity: '18', altUnit: 'g' },
+    ];
+    assert.deepEqual(groceries({ ...recipe, card: { ...recipe.card, ingredients }, ingredients }, 7), {
+        amounts: {
+            'coconut water': { quantity: 7, unit: 'cups' },
+            'sparkling water': { quantity: 7, unit: 'cups' },
+            'spring water': { quantity: 7, unit: 'cups' },
+            'water chestnuts': { quantity: 7, unit: 'cups' },
+            'kosher salt, for the simmering water': { quantity: 18, unit: 'g' },
+        },
+        skippedCount: 0,
+    });
+});

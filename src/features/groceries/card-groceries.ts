@@ -2,13 +2,13 @@ import { normalizeIngredientUnit, parseIngredientAmount, recipeServings, type In
 import { batchBehavior, compoundUnit, parseGrams } from '../recipes/card-view/portions';
 import type { Ingredient, Recipe } from '../recipes/recipeService';
 
-const matchingFields = ['group', 'quantity', 'unit', 'altQuantity', 'altUnit'] as const;
+const matchingFields = ['group', 'item', 'quantity', 'unit', 'altQuantity', 'altUnit'] as const;
+const plainWaterNames = new Set(['water', 'cold water', 'warm water', 'hot water', 'fresh hot water', 'boiling water', 'ice water']);
 
-function takeUnusedCardLine(ingredient: Ingredient, unused: Ingredient[]): Ingredient | undefined {
+export function takeUnusedCardLine(ingredient: Ingredient, unused: Ingredient[]): Ingredient | undefined {
     let firstMatch = -1;
     for (const [index, line] of unused.entries()) {
-        if (!line || line.item !== ingredient.item
-            || !matchingFields.every(field => (line[field] ?? '') === (ingredient[field] ?? ''))) continue;
+        if (!line || !matchingFields.every(field => (line[field] ?? '') === (ingredient[field] ?? ''))) continue;
 
         if ((line.note ?? '') === (ingredient.note ?? '')) return unused.splice(index, 1)[0];
         if (firstMatch === -1) firstMatch = index;
@@ -31,12 +31,16 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
             continue;
         }
         const cardLine = takeUnusedCardLine(ingredient, unused);
+        const name = typeof ingredient.item === 'string' ? ingredient.item.split(',', 1)[0].trim().toLowerCase() : '';
+        if (plainWaterNames.has(name)) continue;
+
         const scale = ingredient.scale ?? cardLine?.scale;
         if (scale === 'none') continue;
         const factor = scale === 'portion' ? meals : batchFactor;
 
         const everyday = parseIngredientAmount(ingredient);
-        if (everyday && !compoundUnit.test(everyday.unit) && normalizeIngredientUnit(everyday.unit).length <= 50) {
+        if (everyday && (everyday.qualitative || !compoundUnit.test(ingredient.unit ?? ''))
+            && normalizeIngredientUnit(everyday.unit).length <= 50) {
             entries.push({ ingredient, factor });
             continue;
         }

@@ -504,3 +504,58 @@ test('W3 R1 U9 shows one summary notice for each source of numbered card wording
     assert.deepEqual(actual, expected, 'Numbered card wording and any saved times need a single portion notice');
     assert.equal(noticeCount(renderDetail({ ...recipe, description: undefined, card: plain }, 5)), 0);
 });
+
+test('W3 U10 note edits keep paired grams and duplicate marks in both recipe views', () => {
+    const oil = { item: 'walnut oil', quantity: '', unit: '', altQuantity: '40', altUnit: 'g' };
+    const recipe = withIngredients([{ ...oil, note: 'Original note' }]);
+    const edited = { ...recipe, ingredients: [{ ...oil, note: 'Edited note' }] };
+    const duplicates = withIngredients([
+        { ...oil, note: 'Original batch note', scale: 'batch' },
+        { ...oil, note: 'Original portion note', scale: 'portion' },
+    ]);
+    const editedDuplicates = {
+        ...duplicates,
+        ingredients: [{ ...oil, note: 'Edited batch note' }, { ...oil, note: 'Edited portion note' }],
+    };
+
+    for (const [render, guided] of [[renderDetail, false], [renderGuided, true]] as const) {
+        assert.deepEqual(ingredientLines(render(edited, 5), guided), ['(29 g) walnut oil – Edited note']);
+        assert.deepEqual(ingredientLines(render(edited, 7), guided), ['(40 g) walnut oil – Edited note']);
+        for (const change of [{ quantity: '2' }, { unit: 'cup' }]) {
+            const changed = { ...edited, ingredients: [{ ...edited.ingredients[0], ...change }] };
+            assert.doesNotMatch(ingredientLines(render(changed, 7), guided)[0], /\(40 g\)/);
+        }
+        assert.deepEqual(ingredientLines(render(editedDuplicates, 5), guided), [
+            '(29 g) walnut oil – Edited batch note',
+            '(40 g) walnut oil – Edited portion note',
+        ]);
+    }
+});
+
+test('W3 U11 a missing ingredient name renders at both sizes in both views', () => {
+    const missingName = { quantity: '7', unit: 'cups' } as Ingredient;
+    const recipe = withIngredients([
+        missingName,
+        { item: 'oat drink', quantity: '7', unit: 'cups', note: 'Stir gently' },
+    ]);
+
+    for (const [render, guided] of [[renderDetail, false], [renderGuided, true]] as const) {
+        for (const size of [5, 7]) {
+            let rows: string[] = [];
+            assert.doesNotThrow(() => { rows = ingredientLines(render(recipe, size), guided); });
+            assert.deepEqual(rows, [`${size} cups`, `${size} cups oat drink – Stir gently`]);
+        }
+    }
+});
+
+test('W3 U2 plain water still scales on the recipe page and in guided cooking', () => {
+    const items = ['water', 'Cold water', 'water, for rinsing', 'fresh hot water, for loosening',
+        'coconut water', 'sparkling water', 'spring water', 'water chestnuts'];
+    const recipe = withIngredients([
+        ...items.map(item => ({ item, quantity: '7', unit: 'cups' })),
+        { item: 'kosher salt, for the simmering water', quantity: '', unit: '', altQuantity: '18', altUnit: 'g' },
+    ]);
+    const expected = [...items.map(item => `5 cups ${item}`), '(13 g) kosher salt, for the simmering water'];
+    assert.deepEqual(ingredientLines(renderDetail(recipe, 5)), expected);
+    assert.deepEqual(ingredientLines(renderGuided(recipe, 5), true), expected);
+});

@@ -351,10 +351,13 @@ test.describe('recipe-w3-groceries', () => {
         await expect.poll(async () => (await groceryRows(account)).find(row => row.id === 'manual-apples')?.data).toEqual(manual);
     });
 
-    test('B10 a failed card save leaves its fixed-size note in preview only', async ({ page }) => {
+    test('B10 a failed card save leaves its fixed-size note in preview only', async ({ page }, testInfo) => {
         await page.goto('/recipes');
-        const dialog = await previewFiles(page, [mockB.path, mockA.path]);
+        const fixedCardPath = testInfo.outputPath('MOCK-A.card.json');
+        await writeFile(fixedCardPath, JSON.stringify({ ...mockA.card, servings: 8 }), 'utf8');
+        const dialog = await previewFiles(page, [mockB.path, fixedCardPath]);
         const note = 'MOCK-B: no batchKind mark and more than 7 servings; treated as fixed size';
+        const savedNote = 'MOCK-A: no batchKind mark and more than 7 servings; treated as fixed size';
         const preview = dialog.getByRole('list', { name: 'Recipe file preview' });
         await expect(preview.getByText(note, { exact: true })).toBeVisible();
         await page.evaluate(() => sessionStorage.setItem('viomacro:e2e:fail:recipeImportSave', 'once'));
@@ -365,5 +368,6 @@ test.describe('recipe-w3-groceries', () => {
         await expect(results.getByText('MOCK-B: save failed', { exact: true })).toBeVisible();
         await expect(preview.getByText(note, { exact: true })).toBeVisible();
         await expect(results.getByText(note, { exact: true }), 'A card whose save failed has no fixed-size note in results').toHaveCount(0);
+        await expect(results.getByText(savedNote, { exact: true }), 'A successful card keeps its fixed-size note in mixed results').toHaveCount(1);
     });
 });
