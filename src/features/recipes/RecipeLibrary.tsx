@@ -13,6 +13,7 @@ import { deleteRecipeAsset, getRecipes, updateRecipe, deleteRecipe, uploadRecipe
 import RecipeForm from './components/RecipeForm';
 import RecipeDetail from './components/RecipeDetail';
 import GuidedCooking from './components/GuidedCooking';
+import RecipeCardImportPanel from './import/RecipeCardImportPanel';
 import { trackSave } from '../../shared/pending-saves';
 
 interface RecipeLibraryProps {
@@ -66,6 +67,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
     const [loadAttempt, setLoadAttempt] = useState(0);
+    const [isCardImportOpen, setIsCardImportOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [activeFilters, setActiveFilters] = useState<string[]>([]);
     const [activeTab, setActiveTab] = useState('all');
@@ -591,7 +593,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                                 : 'Manage your database. Create, import, and organize recipes.'}
                         </p>
                     </div>
-                    <div className="flex gap-3 shrink-0">
+                    <div className="flex flex-wrap gap-3 shrink-0">
                         {isImportRoute ? (
                             <button
                                 onClick={handleFileClick}
@@ -612,6 +614,16 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                                 <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>auto_awesome</span>
                                 <span className="hidden sm:inline">Magic Import</span>
                             </Link>
+                        )}
+                        {!isImportRoute && user && (
+                            <button
+                                type="button"
+                                onClick={() => setIsCardImportOpen(true)}
+                                className="flex h-10 items-center gap-2 rounded-lg border border-white/15 px-3 text-sm font-bold text-white transition-colors hover:bg-white/10"
+                            >
+                                <span className="material-symbols-outlined text-xl" aria-hidden="true">upload_file</span>
+                                Import recipe files
+                            </button>
                         )}
                         <button
                             onClick={openNewRecipe}
@@ -945,6 +957,16 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                     </>
                 )}
             </div>
+
+            {!isImportRoute && user && (
+                <RecipeCardImportPanel
+                    key={user.uid}
+                    uid={user.uid}
+                    open={isCardImportOpen}
+                    onClose={() => setIsCardImportOpen(false)}
+                    onSaved={() => setLoadAttempt(attempt => attempt + 1)}
+                />
+            )}
 
             {/* Recipe Form Modal */}
             <RecipeForm

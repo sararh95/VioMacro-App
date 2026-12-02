@@ -1,0 +1,123 @@
+{
+  "id": "MOCK-A",
+  "title": "Amberleaf Hearth Pot with Sevenfold Herb Sauce",
+  "description": "A slow-braised pot of shelled starbeans and pearl barley finished with a bright walnut oil and meadow parsley sauce.",
+  "headnote": "Earthy beans and tender barley simmer together in one heavy pot, while a spoonful of fresh herb sauce brightens each bowl at the table.",
+  "mealType": "dinner",
+  "tags": [
+    "dinner",
+    "braised",
+    "make-ahead",
+    "one-pot"
+  ],
+  "servings": 7,
+  "servingNote": "Makes 7 generous bowls with herb sauce spooned on top",
+  "times": {
+    "prepMinutes": 25,
+    "cookMinutes": 55,
+    "restMinutes": 10,
+    "totalMinutes": 90,
+    "activeMinutes": 30,
+    "includesMarinating": false,
+    "timesAreEstimates": true,
+    "summary": "25 min prep, 55 min cook, 10 min rest",
+    "note": "Allow extra time if the heavy pot starts cold."
+  },
+  "ingredients": [
+    {
+      "group": "Hearth Pot",
+      "item": "fresh green starbeans",
+      "quantity": "4",
+      "unit": "lb.",
+      "altQuantity": "1,814",
+      "altUnit": "g without shells",
+      "note": "shelled and rinsed before cooking"
+    },
+    {
+      "group": "Hearth Pot",
+      "item": "pearl barley",
+      "quantity": "scant 1/2",
+      "unit": "cup",
+      "altQuantity": "95",
+      "altUnit": "g",
+      "note": "rinsed well in cold water"
+    },
+    {
+      "group": "Hearth Pot",
+      "item": "smoked sea salt",
+      "quantity": "",
+      "unit": "",
+      "altQuantity": "",
+      "altUnit": "",
+      "note": "to taste at the table"
+    },
+    {
+      "group": "Sauce for 7",
+      "item": "cold-pressed walnut oil",
+      "quantity": "about 1/3 cup plus 1",
+      "unit": "Tbsp.",
+      "altQuantity": "90",
+      "altUnit": "g",
+      "note": "whisked in slowly"
+    },
+    {
+      "group": "Sauce for 7",
+      "item": "chopped meadow parsley",
+      "quantity": "1",
+      "unit": "cup",
+      "altQuantity": "45",
+      "altUnit": "g",
+      "note": "lightly packed"
+    }
+  ],
+  "instructions": [
+    {
+      "step": "Set a wide pot over medium heat, add the shelled starbeans and pearl barley with 4 cups of water, and simmer until tender.",
+      "timer": 3300
+    },
+    {
+      "step": "While the pot simmers, whisk the walnut oil and chopped meadow parsley in a bowl until glossy."
+    },
+    {
+      "step": "Take the pot off the heat and let it stand covered so the grain absorbs the broth.",
+      "timer": 600
+    },
+    {
+      "step": "Divide the hearth pot into 7 equal shares, spoon the herb sauce over each bowl, and finish with smoked sea salt."
+    }
+  ],
+  "doAhead": [
+    "Shell and rinse the green starbeans up to 1 day ahead and keep chilled in a covered tub.",
+    "Whisk the herb sauce up to 4 hours ahead and stir again before serving."
+  ],
+  "notes": {
+    "tips": [
+      "Keep the simmer gentle so the starbeans hold their shape while the barley softens.",
+      "Warm the bowls first before ladling out the 7 shares."
+    ],
+    "whyItWorks": [
+      "Resting the covered pot for 10 minutes thickens the cooking broth around the barley."
+    ],
+    "storage": [
+      "Keep leftovers in sealed containers in the fridge for up to 3 days."
+    ],
+    "safety": [
+      "Reheat leftovers until steaming hot throughout before serving."
+    ],
+    "nutrition": "Made-up test values for this sample card."
+  },
+  "nutritionPerServing": {
+    "calories": 410,
+    "protein": 16,
+    "carbs": 52,
+    "fat": 15,
+    "fiber": 11,
+    "sugars": 5,
+    "saturatedFat": 2,
+    "sodium": 380,
+    "atLeast": [],
+    "sureness": "Made-up test values."
+  },
+  "status": "untested",
+  "sourceRecord": "mock-sources/mock-a.md"
+}

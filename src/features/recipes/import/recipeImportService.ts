@@ -1,0 +1,120 @@
+import { getDocFromServer, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { db } from '../../../services/firebase/firebase';
+import { recipeDoc } from '../../../services/firebase/paths';
+import { consumeDevFailure, deleteRecipeAsset, uploadRecipeAsset } from '../recipeService';
+import { checkRecipeFiles, isRecipeRecordTooLarge, type ImportCard, type RecipePhoto } from './cardCheck';
+import { compareRecipeCard, differentFields } from './cardComparer';
+import { mapRecipeCard } from './cardMapper';
+import { readRecipeCard } from './cardReadBack';
+
+type Importable = {
+    kind: 'new' | 'update';
+    label: string;
+    card: ImportCard;
+    photo?: RecipePhoto;
+    previous?: Record<string, unknown>;
+    fields: string[];
+};
+
+type Preview = {
+    cards: (Importable | { kind: 'error'; label: string; errors: string[] })[];
+    fileMessages: string[];
+};
+
+const recipeReference = (uid: string, id: string) => recipeDoc(db, uid, `card-${id}`);
+const tooLargeMessage = 'card too large to save';
+
+export async function previewRecipeFiles(uid: string, files: File[]): Promise<Preview> {
+    const checked = await checkRecipeFiles(files);
+    const cards = await Promise.all(checked.cards.map(async (entry): Promise<Preview['cards'][number]> => {
+        const { label, card, photo, errors } = entry;
+        if (!card || errors.length) return { kind: 'error', label, errors };
+        try {
+            const previous = (await getDocFromServer(recipeReference(uid, card.id))).data();
+            const record = mapRecipeCard(card, serverTimestamp(), previous, photo ? '' : undefined);
+            if (isRecipeRecordTooLarge(record)) return { kind: 'error', label, errors: [tooLargeMessage] };
+            const fields = previous
+                ? [...new Set(compareRecipeCard(card, previous).map(path => path.split(/[.[]/, 1)[0]))]
+                : [];
+            if (photo) fields.push('imageUrl');
+            return { kind: previous ? 'update' : 'new', label, card, photo, previous, fields };
+        } catch {
+            return { kind: 'error', label, errors: ['could not read saved recipe; pick again'] };
+        }
+    }));
+    return { cards, fileMessages: checked.fileMessages };
+}
+
+class StalePreview extends Error {}
+class RecipeRecordTooLarge extends Error {}
+
+async function saveRecipeCard(uid: string, entry: Importable): Promise<string[]> {
+    const { card, photo, previous } = entry;
+    const reference = recipeReference(uid, card.id);
+    let uploadedPath: string | undefined;
+    let photoUrl: string | undefined;
+    try {
+        if (photo) {
+            const file = new File([photo.file], `card-${card.id}-${crypto.randomUUID()}.${photo.extension}`, {
+                type: photo.contentType,
+            });
+            const upload = await uploadRecipeAsset(uid, file, {
+                onUploaded: path => { uploadedPath = path; },
+            });
+            photoUrl = upload.url;
+        }
+        await runTransaction(db, async transaction => {
+            const current = (await transaction.get(reference)).data();
+            if (differentFields(previous, current, 'recipe').length > 0) throw new StalePreview();
+            const record = mapRecipeCard(card, serverTimestamp(), current, photoUrl);
+            if (isRecipeRecordTooLarge(record)) throw new RecipeRecordTooLarge();
+            if (consumeDevFailure('recipeImportSave')) throw new Error('Injected recipeImportSave failure');
+            transaction.set(reference, record);
+        });
+        if (consumeDevFailure('recipeImportCommitReply')) throw new Error('Injected recipeImportCommitReply failure');
+        return [];
+    } catch (error) {
+        const lines = error instanceof StalePreview ? [`${card.id}: changed since the preview; pick again`] : [];
+        if (error instanceof RecipeRecordTooLarge) lines.push(`${card.id}: ${tooLargeMessage}`);
+        if (uploadedPath) {
+            try {
+                const confirmed = await getDocFromServer(reference);
+                if (confirmed.metadata.hasPendingWrites) throw new Error('Recipe has pending writes');
+                if (photoUrl && confirmed.data()?.imageUrl === photoUrl) return [];
+            } catch {
+                return [...lines, `${card.id}: outcome unclear; photo kept`];
+            }
+            try {
+                await deleteRecipeAsset(uploadedPath);
+                lines.push(`${card.id}: save failed; uploaded photo removed`);
+            } catch {
+                lines.push(`${card.id}: save failed; could not remove uploaded photo`);
+            }
+        }
+        if (lines.length === 0) lines.push(`${card.id}: save failed`);
+        return lines;
+    }
+}
+
+export async function runRecipeCardImport(uid: string, preview: Preview, save: boolean) {
+    let saved = 0;
+    let matches = 0;
+    let checked = 0;
+    const lines: string[] = [];
+    for (const entry of preview.cards) {
+        if (entry.kind === 'error') continue;
+        if (save) {
+            const errors = await saveRecipeCard(uid, entry);
+            if (errors.length) {
+                lines.push(...errors);
+                continue;
+            }
+            saved++;
+        }
+        checked++;
+        const result = await readRecipeCard(recipeReference(uid, entry.card.id), entry.card, save);
+        if (result.matches) matches++;
+        lines.push(...result.lines);
+    }
+    return { saved, checked, matches, lines };
+}

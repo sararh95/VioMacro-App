@@ -1,0 +1,109 @@
+{
+  "id": "MOCK-B",
+  "title": "Goldgrain Seed Bites",
+  "description": "Crisp baked oat and squash seed squares bound with warm clover syrup and cut into 40 small bites.",
+  "headnote": "A single-pan batch snack that cools firm on the rack and packs neatly into a tin for the week.",
+  "mealType": "snack",
+  "tags": [
+    "snack",
+    "batch-bake",
+    "oats",
+    "seeds"
+  ],
+  "servings": 40,
+  "servingNote": "1 square per serving from a 40-piece tray",
+  "times": {
+    "prepMinutes": 15,
+    "cookMinutes": 20,
+    "restMinutes": 25,
+    "totalMinutes": 60,
+    "timesAreEstimates": false,
+    "summary": "15 min prep, 20 min bake, 25 min cool"
+  },
+  "ingredients": [
+    {
+      "group": "Dry Mix",
+      "item": "rolled oat flakes",
+      "quantity": "4",
+      "unit": "cups",
+      "altQuantity": "360",
+      "altUnit": "g",
+      "note": "lightly toasted"
+    },
+    {
+      "group": "Dry Mix",
+      "item": "toasted squash seeds",
+      "quantity": "1",
+      "unit": "cup",
+      "altQuantity": "140",
+      "altUnit": "g",
+      "note": "roughly chopped"
+    },
+    {
+      "group": "Binder",
+      "item": "clover syrup",
+      "quantity": "3/4",
+      "unit": "cup",
+      "altQuantity": "240",
+      "altUnit": "g",
+      "note": "warmed slightly so it pours cleanly"
+    },
+    {
+      "group": "Binder",
+      "item": "roasted seed paste",
+      "quantity": "1/2",
+      "unit": "cup",
+      "altQuantity": "125",
+      "altUnit": "g",
+      "note": "stirred smooth"
+    }
+  ],
+  "instructions": [
+    {
+      "step": "Line a rimmed baking pan with parchment and heat the oven to 175 C."
+    },
+    {
+      "step": "Stir the rolled oats, squash seeds, clover syrup, and seed paste together until coated, then press firmly into an even layer."
+    },
+    {
+      "step": "Bake until the edges turn deep gold.",
+      "timer": 1200
+    },
+    {
+      "step": "Cool completely on a wire rack before cutting into 40 even squares.",
+      "timer": 1500
+    }
+  ],
+  "doAhead": [
+    "Combine the dry oats and chopped seeds up to 3 days ahead in a sealed jar."
+  ],
+  "notes": {
+    "tips": [
+      "Press the sheet down with the flat bottom of a heavy glass so the squares hold together cleanly."
+    ],
+    "whyItWorks": [
+      "Cooling the baked tray all the way lets the warm syrup set firm enough for sharp cuts."
+    ],
+    "storage": [
+      "Keep in a dry tin at room temperature for up to 5 days."
+    ],
+    "safety": [
+      "Let the hot syrup glaze cool fully before lifting the parchment out of the pan."
+    ],
+    "nutrition": "Made-up test values for this sample card."
+  },
+  "nutritionPerServing": {
+    "calories": 95,
+    "protein": 3,
+    "carbs": 12,
+    "fat": 4,
+    "fiber": 2,
+    "sugars": 5,
+    "saturatedFat": 1,
+    "sodium": 25,
+    "atLeast": [],
+    "sureness": "Made-up test values."
+  },
+  "status": "untested",
+  "sourceRecord": "mock-sources/mock-b.md"
+}
