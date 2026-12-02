@@ -143,11 +143,11 @@ Each photo upload uses a unique name. After a save error, the importer checks th
 
 ## Recipe page and edit form for imported cards
 
-Since PR #22 and PR #23 (2026-12-02):
+Since PR #22, PR #23 and PR #25 (2026-12-02):
 
-- The recipe page shows the card from `card`: headnote, servings note, meal type, tags, times, grouped ingredients with grams and notes, do-ahead and other notes, and eight nutrients. A null nutrient shows "not known yet". An `atLeast` nutrient shows "at least". The app's own title, meal type, ingredients, steps, calories, protein, carbs and fat win when the user edited them. Step timers show only in guided cooking.
-- An ingredient line shows the card's grams only when one unused card line has the same group, item, quantity, unit and note. An edited line shows no grams.
-- Card steps show exactly as written, without ingredient tooltips. Recipes without `card` keep their tooltips and their servings buttons. A card recipe shows its saved servings without buttons.
+- The recipe page shows the card from `card`: headnote, servings note, meal type, tags, times, grouped ingredients with grams and notes, do-ahead and other notes, and eight nutrients. A null nutrient shows "not known yet". An `atLeast` nutrient shows "at least" while its number still equals the card's. The app's own title, description, meal type, tags, servings, cook time, ingredients, steps, calories, protein, carbs and fat are shown. When servings, cook time or one of those four numbers differs from the card, a line says so and names the card's value; the card's notes stay word for word. Step timers show only in guided cooking.
+- An ingredient line shows the card's grams only when one unused card line has the same group, item, quantity, unit, note, altQuantity and altUnit. An edited line shows no grams.
+- Card steps show exactly as written, without ingredient tooltips. Recipes without `card` keep their tooltips and their servings buttons. A card recipe shows its servings without buttons.
 - In the form, cook time, servings, calories, protein, carbs and fat start empty and are required. A typed 0 is kept. Micronutrients are saved only when typed.
 - An edit sends only the changed fields. A recovered edit sends the fields of the failed save plus the fields changed after recovery.
 
