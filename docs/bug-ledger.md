@@ -2387,7 +2387,7 @@ Future improvement:
 
 - ID: VM-055
 - Date opened: 2026-10-27
-- Status: Open (source-only finding; runtime confirmation in final follow-ups G22)
+- Status: Closed ([#23](https://github.com/sararh95/VioMacro-App/pull/23), merged ae173a902789429f55b8f13eb6d428bb89f4ec26; not deployed): a step with a zero or absent duration shows no timer control. Tests: unit U5, browser B5. The failure itself was never reproduced at runtime.
 - Severity: P3
 - Workflow/page: Guided Cooking for a saved zero/absent instruction duration.
 - Expected: The timer control accurately reflects whether a countdown can run at00:00.
