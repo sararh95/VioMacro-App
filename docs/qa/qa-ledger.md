@@ -1,5 +1,17 @@
 # VioMacro QA Ledger
 
+## 2026-12-01 Recipe Import W1 T4 review round 1
+
+A failed commit reply now triggers a server read before the importer removes an uploaded photo. The transaction compares all previewed record values. Read-back reports extra record keys, and preview enforces numeric, timer, and mapped UTF-8 size limits. [PR #20](https://github.com/sararh95/VioMacro-App/pull/20)
+
+- Red on review baseline `6e25075` with the post-commit test seam at `2732746`. `node --test --test-name-pattern=^U6 tests/unit/recipe-card-import.test.ts` reported `instructions[0].timer should be rejected`. The browser filter `-g B1[0-3].` reported four review failures. B10 had a committed photo URL and zero Storage objects. B11 received `1 of 1 saved` after a title-only edit. B12 received `1 of 1 match their cards` with an extra `micronutrients` field. B13 received `MOCK-A: new` for a 600 KB step. Three existing cases selected by the filter passed.
+- The first green run rejected B3 as stale under SDK snapshot equality. Comparing the record fields by value fixed it. B3 passed unchanged. B2 and B8 now verify a new title from the server, and B8 still verifies the original embedding.
+- Controls on `8d736ee` reproduced all four original failure modes. Missing notes gave `MOCK-A: card.notes differs`. A cache read returned `actual: { matches: true, lines: [] }`. Omitting photo deletion left a UUID-named file. Removing the stale guard showed `1 of 1 saved` where B9 requires zero. The restorations left a clean tree.
+- Green. `npm.cmd run test:unit` passed 381. `npm.cmd run test:rules` passed 40 Firestore and 3 Storage. The browser filters `-g recipe-import` and `-g recipe` passed 13 and 94. Each browser command passed four infrastructure cases.
+- `npm.cmd run check` passed lint, both builds, 381 app tests, and 129 Functions tests. Final green runs had 0 failures, 0 skips, and 0 flaky cases. Ports were free when the test lock was released.
+- The 390 px walkthrough passed and all four captures were inspected. Cancel and Close worked, and the results survived closing during a save. The oversized-card preview showed the error and disabled Import.
+- The original browser file prefix on `main` is byte-for-byte unchanged. Production, real recipe cards, and a failure of the server confirmation read itself were outside this verification.
+
 ## 2026-12-01 Recipe Import W1 T4 file import and read-back
 
 The Recipes page imports JSON cards and optional photos with AI paused. Preview lists validation errors and fields that will change. One transaction per card checks that the preview is still current. The server read-back checks the saved card and copied fields. [PR #20](https://github.com/sararh95/VioMacro-App/pull/20)
