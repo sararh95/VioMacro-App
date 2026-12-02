@@ -23,9 +23,9 @@ export default function RecipeDetail({ recipe, onClose, onStartCooking }: Recipe
     const baseServings = recipeServings(recipe.servings);
     const [servings, setServings] = useState(baseServings);
     const ratio = servings / baseServings;
-    const ingredients = (recipe.ingredients || []).map(ing => ({
+    const ingredients = (recipe.ingredients || []).map((ing, index) => ({
         ...ing,
-        display: card ? formatCardIngredient(ing) : `${formatIngredientAmount(ing, ratio)} ${ing.item}`.trim(),
+        display: card ? formatCardIngredient(ing, card.ingredients?.[index]) : `${formatIngredientAmount(ing, ratio)} ${ing.item}`.trim(),
     }));
 
     if (!card && ingredients.length === 0) {

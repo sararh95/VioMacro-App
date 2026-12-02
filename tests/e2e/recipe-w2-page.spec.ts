@@ -129,10 +129,18 @@ test.describe('recipe-w2-page', () => {
             const detail = await openDetail(page, card.title);
             expect(await page.getByText(card.headnote, { exact: true }).count()).toBe(1);
             const pageText = (await detail.innerText()).replace(/\s+/g, ' ');
-            const stepText = await detail.evaluate(textWithoutTooltips);
             for (const { path, text } of savedStrings(card)) {
-                const visible = path.startsWith('.instructions.') ? stepText : pageText;
-                expect.soft(visible.includes(text.replace(/\s+/g, ' ')), `${card.id}${path}: ${text}`).toBe(true);
+                if (path.startsWith('.instructions.')) continue;
+                expect.soft(pageText.includes(text.replace(/\s+/g, ' ')), `${card.id}${path}: ${text}`).toBe(true);
+            }
+            const headings = detail.getByRole('heading', { name: /^Step \d+$/ });
+            expect(await headings.count(), `${card.id} step count`).toBe(card.instructions.length);
+            for (const [index, instruction] of card.instructions.entries()) {
+                const heading = headings.nth(index);
+                const step = `Step ${index + 1}`;
+                expect.soft(await heading.innerText(), `${card.id} step number at index ${index}`).toBe(step);
+                const text = await heading.locator('xpath=following-sibling::*[1]').evaluate(textWithoutTooltips);
+                expect.soft(text.trim(), `${card.id} ${step} text`).toBe(instruction.step.replace(/\s+/g, ' ').trim());
             }
             for (const internalText of [card.id, card.status, card.sourceRecord]) {
                 if (internalText) expect.soft(pageText.includes(internalText), `${internalText} is internal`).toBe(false);

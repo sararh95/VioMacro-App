@@ -88,9 +88,16 @@ function visibleText(html: string) {
 test('U1 recipe card page displays the saved strings from all three cards', () => {
     const missing = fixtureIds.flatMap(id => {
         const recipe = savedCard(id);
-        const pageText = visibleText(render(recipe));
+        const html = render(recipe);
+        const steps = Array.from(html.matchAll(/<h4\b[^<>]*>(Step \d+)<\/h4><div\b[^<>]*>(.*?)<\/div>/gs),
+            ([, heading, body]) => ({ heading, text: visibleText(body) }));
+        assert.deepEqual(steps, recipe.card.instructions.map(({ step }, index) => ({
+            heading: `Step ${index + 1}`,
+            text: step.replace(/\s+/g, ' ').trim(),
+        })), `${id} numbered steps must match the saved instructions in order`);
+        const pageText = visibleText(html);
         return savedStrings(recipe.card)
-            .filter(({ text }) => !pageText.includes(text.replace(/\s+/g, ' ')))
+            .filter(({ path, text }) => !path.startsWith('.instructions.') && !pageText.includes(text.replace(/\s+/g, ' ')))
             .map(({ path, text }) => `${id}${path}: ${text}`);
     });
     assert.deepEqual(missing, [], 'Saved card text missing from recipe detail');
@@ -175,4 +182,25 @@ test('U7 recipe card page uses the edited title and keeps the saved headnote', (
     assert.ok(pageText.includes(title), 'Edited app title is missing');
     assert.ok(!pageText.includes(recipe.card.title), 'Original card title should not override the edited title');
     assert.ok(pageText.includes(recipe.card.headnote), 'Saved headnote is missing after the app title edit');
+});
+
+test('U8 recipe card page shows saved grams only beside the original ingredient and amount', () => {
+    const recipe = savedCard('MOCK-A');
+    const [starbeans, ...unchanged] = recipe.ingredients;
+    const edits = [
+        { ingredient: { ...starbeans, quantity: '2' }, text: '2 lb. fresh green starbeans' },
+        { ingredient: { ...starbeans, unit: 'oz' }, text: '4 oz fresh green starbeans' },
+        { ingredient: { ...starbeans, item: 'test beans' }, text: '4 lb. test beans' },
+    ];
+
+    for (const { ingredient, text } of edits) {
+        const pageText = visibleText(render({ ...recipe, ingredients: [ingredient, ...unchanged] }));
+        assert.ok(!pageText.includes('1,814'), `Stale grams shown after editing ${text}`);
+        assert.ok(pageText.includes(text), `Edited ingredient is missing: ${text}`);
+        assert.ok(pageText.includes('scant 1/2 cup (95 g) pearl barley'), 'Unchanged barley lost its saved grams');
+    }
+
+    const shifted = visibleText(render({ ...recipe, ingredients: unchanged }));
+    assert.ok(shifted.includes('scant 1/2 cup pearl barley'), 'Barley is missing after removing the preceding line');
+    assert.ok(!shifted.includes('(95 g)'), 'A shifted ingredient kept grams from a different card index');
 });

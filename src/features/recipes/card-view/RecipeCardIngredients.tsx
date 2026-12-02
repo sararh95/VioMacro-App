@@ -1,8 +1,14 @@
 import type { Ingredient } from '../recipeService';
 
-export function formatCardIngredient(ingredient: Ingredient) {
+export function formatCardIngredient(ingredient: Ingredient, savedIngredient?: Ingredient) {
     const primary = [ingredient.quantity, ingredient.unit].filter(Boolean).join(' ');
-    const alternate = [ingredient.altQuantity, ingredient.altUnit].filter(Boolean).join(' ');
+    const matchesSavedLine = savedIngredient !== undefined
+        && ingredient.item === savedIngredient.item
+        && ingredient.quantity === savedIngredient.quantity
+        && ingredient.unit === savedIngredient.unit;
+    const alternate = matchesSavedLine
+        ? [savedIngredient.altQuantity, savedIngredient.altUnit].filter(Boolean).join(' ')
+        : '';
     return [primary, alternate && `(${alternate})`, ingredient.item].filter(Boolean).join(' ');
 }
 
