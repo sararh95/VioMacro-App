@@ -1,0 +1,21 @@
+{
+  "id": "MOCK-F",
+  "title": "Golden Root Dinner Broth",
+  "description": "A mellow broth to use as a base for dinner bowls.",
+  "mealType": "dinner",
+  "tags": ["dinner"],
+  "servings": 8,
+  "batchKind": "base",
+  "times": { "cookMinutes": 35 },
+  "ingredients": [
+    { "group": "Broth for 8", "item": "golden root batons", "quantity": "2", "unit": "cups", "altQuantity": "240", "altUnit": "g" },
+    { "group": "Broth for 8", "item": "spring water", "quantity": "6", "unit": "cups", "altQuantity": "1,440", "altUnit": "ml" }
+  ],
+  "instructions": [
+    { "step": "Cover the golden root batons with 6 cups of spring water." },
+    { "step": "Simmer for 35 minutes.", "timer": 2100 }
+  ],
+  "nutritionPerServing": { "calories": 35, "protein": 1, "carbs": 7, "fat": 0 },
+  "status": "untested",
+  "sourceRecord": "mock-sources/mock-f.md"
+}

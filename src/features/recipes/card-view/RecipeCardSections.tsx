@@ -1,25 +1,52 @@
 import type { Recipe, RecipeCard } from '../recipeService';
+import { hasCardSizeNumber, needsCardSize } from './portions';
 
 const cardText = 'whitespace-pre-wrap text-gray-700 [overflow-wrap:anywhere] dark:text-gray-300';
 const sectionHeading = 'border-b border-gray-100 pb-4 text-2xl font-bold text-black dark:border-gray-800 dark:text-white';
 
-export function RecipeCardSummary({ card, servings, mealType, tags }: {
+export function RecipeCardSummary({ card, description, servings, savedServings, originalSize, plannedMeals, onPortionsChange, mealType, tags }: {
     card: RecipeCard;
-    servings?: number;
+    description?: string;
+    servings: number;
+    savedServings: number;
+    originalSize?: number;
+    plannedMeals?: number;
+    onPortionsChange?: (servings: number) => void;
     mealType?: Recipe['mealType'];
     tags?: Recipe['tags'];
 }) {
-    const servingsChanged = servings !== undefined && Number.isFinite(card.servings) && servings !== card.servings;
+    const servingsChanged = originalSize !== undefined && savedServings !== originalSize;
+    const hasNumberedWording = [
+        card.headnote, card.description, description, card.servingNote, ...(card.doAhead ?? []),
+        ...(card.notes?.tips ?? []), ...(card.notes?.whyItWorks ?? []),
+        ...(card.notes?.storage ?? []), ...(card.notes?.safety ?? []),
+        card.notes?.nutrition, card.nutritionPerServing?.sureness,
+    ].some(line => line !== undefined && hasCardSizeNumber(line));
+    const hasTimes = timeFields.some(([key]) => Number.isFinite(card.times?.[key])) || !!(card.times?.summary || card.times?.note);
+    const portionButton = 'flex size-11 items-center justify-center rounded-full border border-gray-200 text-black hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-white dark:hover:bg-gray-800';
     return (
         <>
             {card.headnote && <p className={`${cardText} leading-relaxed`}>{card.headnote}</p>}
-            {(servings !== undefined || card.servingNote) && (
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-                    {servings !== undefined && <span className="font-bold text-black dark:text-white">{servings} servings</span>}
-                    {card.servingNote && <p className={cardText}>{card.servingNote}</p>}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <div className="flex items-center gap-3">
+                    {onPortionsChange && (
+                        <button type="button" className={portionButton} aria-label="Decrease servings" disabled={servings <= 1} onClick={() => onPortionsChange(servings - 1)}>-</button>
+                    )}
+                    <span className="font-bold text-black dark:text-white">{servings} servings</span>
+                    {onPortionsChange && (
+                        <button type="button" className={portionButton} aria-label="Increase servings" disabled={servings >= 7} onClick={() => onPortionsChange(servings + 1)}>+</button>
+                    )}
                 </div>
-            )}
+                {card.servingNote && <p className={cardText}>{card.servingNote}</p>}
+            </div>
             {servingsChanged && <p className={`${cardText} text-sm`}>Changed in the app. The card says {card.servings} servings.</p>}
+            {servingsChanged && <p className={`${cardText} text-sm`}>Amounts scale from the {savedServings} servings saved in the app.</p>}
+            {onPortionsChange && plannedMeals !== undefined && plannedMeals > 7 && (
+                <p className={`${cardText} text-sm`}>{plannedMeals} meals of this recipe are planned this week. The page shows 7 portions at most.</p>
+            )}
+            {originalSize !== undefined && (hasNumberedWording || hasTimes) && (
+                <p className={`${cardText} text-sm`}>The headnote, serving note, times and notes are written for {originalSize} portions.</p>
+            )}
             {mealType && (
                 <dl className="flex flex-wrap items-baseline gap-x-2 text-sm text-gray-700 dark:text-gray-300">
                     <dt className="font-semibold">Meal type</dt>
@@ -35,6 +62,11 @@ export function RecipeCardSummary({ card, servings, mealType, tags }: {
             )}
         </>
     );
+}
+
+export function CardStepSize({ step, originalSize }: { step: string; originalSize?: number }) {
+    if (originalSize === undefined || !needsCardSize(step)) return null;
+    return <p className={`${cardText} text-sm`}>This step is written for {originalSize} portions</p>;
 }
 
 const timeFields = [

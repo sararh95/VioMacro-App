@@ -280,7 +280,8 @@ test.describe('recipe-w2-page edits', () => {
             }, 'detail matches the saved form values').toEqual({ servings: ['5 servings'], cook: '12 min' });
             await expect(detail.getByText('Changed in the app. The card says 7 servings.', { exact: true })).toBeVisible();
             await expect(detail.getByText("Cook time changed in the app. The card says 55 min; the other times are the card's.", { exact: true })).toBeVisible();
-            await expect(detail.getByRole('button', { name: /^(Increase|Decrease) servings$/ })).toHaveCount(0);
+            await expect(detail.getByRole('button', { name: 'Increase servings', exact: true })).toHaveCount(1);
+            await expect(detail.getByRole('button', { name: 'Decrease servings', exact: true })).toHaveCount(1);
             const nutrition = detail.getByTestId('recipe-card-nutrition');
             await expect(nutrition.locator('dt:text-is("Protein") + dd')).toHaveText('20 g');
             const nutritionNote = "Changed in the app: Protein. The card says 16 g. The notes below are about the card's numbers.";

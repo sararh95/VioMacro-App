@@ -179,11 +179,11 @@ test('U5 legacy recipe detail omits invented labels, time, description and bars'
     assert.ok(withTime.includes('Cook time') && withTime.includes('20 min'), 'Legacy recipe detail should show the saved cook time');
 });
 
-test('U6 recipe card page displays original servings and only legacy recipes can scale', () => {
+test('U4 recipe card page displays original servings and keeps scaling controls on legacy and scalable cards', () => {
     const card = render(savedCard('MOCK-A'));
     const legacy = render(oldRecipe);
     for (const name of ['Increase servings', 'Decrease servings']) {
-        assert.ok(!card.includes(`aria-label="${name}"`), `Imported card unexpectedly offers ${name}`);
+        assert.ok(card.includes(`aria-label="${name}"`), `Scalable card is missing ${name}`);
         assert.ok(legacy.includes(`aria-label="${name}"`), `Legacy recipe is missing ${name}`);
     }
     assert.ok(visibleText(card).includes('7 servings'), 'Imported servings should be visible as plain text');

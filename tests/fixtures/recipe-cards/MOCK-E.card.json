@@ -1,0 +1,22 @@
+{
+  "id": "MOCK-E",
+  "title": "Silver Pear Cooler",
+  "description": "A chilled pear smoothie finished with crunchy rice.",
+  "mealType": "smoothie",
+  "tags": ["smoothie"],
+  "servings": 4,
+  "batchKind": "fixed",
+  "times": { "cookMinutes": 0 },
+  "ingredients": [
+    { "group": "Blend for 4", "item": "frosted pears", "quantity": "2", "unit": "cups", "altQuantity": "300", "altUnit": "g", "scale": "batch" },
+    { "group": "Topping", "item": "crisp rice", "quantity": "1", "unit": "Tbsp.", "altQuantity": "9", "altUnit": "g", "scale": "portion" },
+    { "group": "Topping", "item": "lime mist", "quantity": "1/2", "unit": "tsp.", "altQuantity": "2", "altUnit": "ml", "scale": "none" }
+  ],
+  "instructions": [
+    { "step": "Blend the frosted pears (2 cups, 300 g) until smooth.", "timer": 30 },
+    { "step": "Dust with crisp rice just before serving." }
+  ],
+  "nutritionPerServing": { "calories": 130, "protein": 2, "carbs": 28, "fat": 1 },
+  "status": "untested",
+  "sourceRecord": "mock-sources/mock-e.md"
+}

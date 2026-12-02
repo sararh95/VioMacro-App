@@ -999,7 +999,11 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             {selectedRecipe && !showGuidedCooking && (
                 <RecipeDetail
                     recipe={selectedRecipe}
-                    onClose={() => setSelectedRecipe(null)}
+                    initialPortions={selectedRecipe.card ? cookingServings : undefined}
+                    onClose={() => {
+                        setSelectedRecipe(null);
+                        setCookingServings(undefined);
+                    }}
                     onStartCooking={servings => { setCookingServings(servings); setShowGuidedCooking(true); }}
                 />
             )}
