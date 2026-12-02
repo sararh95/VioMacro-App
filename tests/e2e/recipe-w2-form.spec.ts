@@ -89,7 +89,7 @@ async function openLibrary(page: Page) {
   await page.goto('/recipes');
   await expect(page.getByRole('heading', { name: 'My Kitchen', exact: true })).toBeVisible();
   const create = page.getByRole('button', { name: 'New Recipe', exact: true });
-  expect(await create.count(), 'one New Recipe entry point').toBe(1);
+  await expect(create, 'one New Recipe entry point').toHaveCount(1);
 }
 
 const titleInput = (page: Page) => page.getByLabel('Recipe Name *', { exact: true });
@@ -98,17 +98,17 @@ const byLabel = (page: Page, label: string) => page.getByLabel(label, { exact: t
 
 async function openNewRecipe(page: Page) {
   await page.getByRole('button', { name: 'New Recipe', exact: true }).click();
-  expect(await page.getByRole('heading', { name: 'New Recipe', exact: true }).count()).toBe(1);
+  await expect(page.getByRole('heading', { name: 'New Recipe', exact: true })).toHaveCount(1);
   const inputs = numericLabels.map(label => byLabel(page, label));
-  expect(await Promise.all(inputs.map(input => input.count())), 'all six numeric inputs are present once').toEqual([1, 1, 1, 1, 1, 1]);
+  await Promise.all(inputs.map(input => expect(input, 'all six numeric inputs are present once').toHaveCount(1)));
   return inputs;
 }
 
 async function editRecipe(page: Page, title: string) {
   const edit = page.getByRole('button', { name: 'Edit recipe: ' + title, exact: true });
-  expect(await edit.count(), 'one edit entry for ' + title).toBe(1);
+  await expect(edit, 'one edit entry for ' + title).toHaveCount(1);
   await edit.click();
-  expect(await page.getByRole('heading', { name: 'Edit Recipe', exact: true }).count()).toBe(1);
+  await expect(page.getByRole('heading', { name: 'Edit Recipe', exact: true })).toHaveCount(1);
 }
 
 async function saveEdit(page: Page) {
@@ -122,10 +122,10 @@ async function fillNumbers(inputs: Awaited<ReturnType<typeof openNewRecipe>>, va
 
 async function importCards(page: Page) {
   const button = page.getByRole('button', { name: 'Import recipe files', exact: true });
-  expect(await button.count()).toBe(1);
+  await expect(button).toHaveCount(1);
   await button.click();
   const panel = page.getByRole('dialog', { name: 'Import recipe files', exact: true });
-  expect(await panel.count()).toBe(1);
+  await expect(panel).toHaveCount(1);
   await panel.getByLabel('Choose recipe files', { exact: true }).setInputFiles(cardIds.map(fixturePath));
   await panel.getByRole('button', { name: 'Import', exact: true }).click();
   await expect(panel.getByText('3 of 3 saved', { exact: true })).toBeVisible();
@@ -146,7 +146,7 @@ test.describe('recipe-w2-form', () => {
         await titleInput(page).fill('Synthetic required-fields recipe');
         const create = page.getByRole('button', { name: /Create Recipe$/ });
         await create.click();
-        expect(await page.getByRole('heading', { name: 'New Recipe', exact: true }).count()).toBe(1);
+        await expect(page.getByRole('heading', { name: 'New Recipe', exact: true })).toHaveCount(1);
         expect((await getDocsFromServer(recipeCollection(account))).size).toBe(0);
 
         await fillNumbers(inputs, [12, 3, 400, 20, 40, 10]);
@@ -205,7 +205,7 @@ test.describe('recipe-w2-form', () => {
         await expect(page.getByRole('button', { name: 'Edit recipe: ' + dinner, exact: true })).toBeVisible();
         await editRecipe(page, dinner);
         await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-        expect(await page.getByRole('heading', { name: 'Edit Recipe', exact: true }).count()).toBe(0);
+        await expect(page.getByRole('heading', { name: 'Edit Recipe', exact: true })).toHaveCount(0);
         await page.evaluate(() => {
           const observer = new MutationObserver(records => {
             const heading = [...document.querySelectorAll('h2')].find(element => element.textContent?.trim() === 'Edit Recipe');
@@ -261,18 +261,18 @@ test.describe('recipe-w2-form', () => {
         await openLibrary(page);
         const tile = page.getByRole('heading', { name: card('MOCK-A').title, exact: true });
         await expect(tile).toBeVisible();
-        expect(await tile.count()).toBe(1);
+        await expect(tile).toHaveCount(1);
         await tile.click();
         await page.getByRole('button', { name: /Start Guided Cooking/ }).click();
         const cooking = page.locator('main').last();
-        expect(await cooking.getByText('55:00', { exact: true }).count()).toBe(1);
+        await expect(cooking.getByText('55:00', { exact: true })).toHaveCount(1);
         await cooking.getByRole('button', { name: 'Start step timer', exact: true }).click();
         await expect(cooking.getByRole('button', { name: 'Pause step timer', exact: true })).toBeVisible();
         await cooking.getByRole('button', { name: /Next Step/ }).click();
-        expect(await cooking.getByRole('heading', { name: 'Step 2', exact: true }).count()).toBe(1);
-        expect.soft(await cooking.getByText('Step Timer', { exact: true }).count(), 'an untimed step has no timer block').toBe(0);
-        expect.soft(await cooking.getByText('00:00', { exact: true }).count()).toBe(0);
-        expect.soft(await page.getByText(/Replay Video/).count()).toBe(0);
+        await expect(cooking.getByRole('heading', { name: 'Step 2', exact: true })).toHaveCount(1);
+        await expect.soft(cooking.getByText('Step Timer', { exact: true }), 'an untimed step has no timer block').toHaveCount(0);
+        await expect.soft(cooking.getByText('00:00', { exact: true })).toHaveCount(0);
+        await expect.soft(page.getByText(/Replay Video/)).toHaveCount(0);
         await cooking.getByRole('button', { name: /Previous/ }).click();
         await expect(cooking.getByText('55:00', { exact: true })).toBeVisible();
         await expect(cooking.getByRole('button', { name: 'Start step timer', exact: true })).toBeVisible();
@@ -284,9 +284,9 @@ test.describe('recipe-w2-form', () => {
         const title = card('MOCK-A').title;
         const heading = page.getByRole('heading', { name: title, exact: true });
         await expect(heading).toBeVisible();
-        expect(await heading.count()).toBe(1);
+        await expect(heading).toHaveCount(1);
         const caption = heading.locator('..').locator('p');
-        expect.soft(await caption.textContent(), 'matching first tag does not duplicate dinner').toBe('dinner');
+        await expect.soft(caption, 'matching first tag does not duplicate dinner').toHaveText(/^dinner$/);
         const layout = await heading.evaluate(element => ({
           text: element.textContent, clamp: getComputedStyle(element).webkitLineClamp,
           clipped: element.scrollHeight > element.clientHeight,
@@ -315,15 +315,19 @@ test.describe('recipe-w2-form', () => {
         await editRecipe(page, title);
         await page.getByRole('button', { name: /^Ingredients/ }).click();
         const custom = byLabel(page, 'Ingredient 1 unit');
-        expect(await custom.count()).toBe(1);
-        expect(await custom.locator('option:checked').textContent(), 'the saved exact unit is selected').toBe('lb.');
+        await expect(custom).toHaveCount(1);
+        await expect(custom.locator('option:checked'), 'the saved exact unit is selected').toHaveText(/^lb\.$/);
 
         // MOCK-A uses lowercase "cup". Choose the exact listed value for the comparison.
         const listed = byLabel(page, 'Ingredient 2 unit');
         await listed.selectOption('Cup');
         const placeholderOnly = byLabel(page, 'Ingredient 3 unit');
-        expect(await listed.locator('option:checked').textContent()).toBe('Cup');
-        expect(await listed.locator('option').count()).toBe(await placeholderOnly.locator('option').count());
+        await expect(listed.locator('option:checked')).toHaveText(/^Cup$/);
+        const listedOptions = listed.locator('option');
+        const placeholderOptions = placeholderOnly.locator('option');
+        await expect(listedOptions).not.toHaveCount(0);
+        await expect(placeholderOptions).not.toHaveCount(0);
+        await expect(listedOptions).toHaveCount(await placeholderOptions.count());
       });
     });
   }
