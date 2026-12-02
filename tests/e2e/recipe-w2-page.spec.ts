@@ -232,3 +232,49 @@ test.describe('recipe-w2-page', () => {
         await expect(dialog).toBeHidden();
     });
 });
+
+test.describe('recipe-w2-page edits', () => {
+    test.beforeEach(async ({ page }) => { await installAiCallableGuard(page); });
+    test.afterEach(async ({ page }) => { assertNoUnexpectedAiCalls(page); });
+
+    for (const width of [390, 1440]) {
+        test('B11 saved servings and cook time agree after reload at ' + width + 'px', async ({ page }) => {
+            await login(page, width);
+            const fixture = cards[0];
+            const title = fixture.card.title;
+            await importCards(page, [fixture]);
+
+            const edit = page.getByRole('button', { name: 'Edit recipe: ' + title, exact: true });
+            const formHeading = page.getByRole('heading', { name: 'Edit Recipe', exact: true });
+            const servings = page.getByLabel('Servings', { exact: true });
+            const cook = page.getByLabel('Cook Time (minutes)', { exact: true });
+            await edit.click();
+            await servings.fill('5');
+            await cook.fill('12');
+            await page.getByRole('button', { name: /Save Changes$/ }).click();
+            await expect(formHeading).toBeHidden();
+            await page.reload();
+
+            const heading = page.getByRole('heading', { name: title, exact: true });
+            const tile = heading.locator('..').locator('..').locator('..');
+            await expect(tile.getByText('timer', { exact: true }).locator('..')).toHaveText(/12m$/);
+
+            await edit.click();
+            await expect(servings).toHaveValue('5');
+            await expect(cook).toHaveValue('12');
+            await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+            await expect(formHeading).toBeHidden();
+
+            const detail = await openDetail(page, title);
+            expect({
+                servings: await detail.getByText(/^\d+ servings$/).allTextContents(),
+                cook: await detail.locator('dt:text-is("Cook") + dd').textContent(),
+            }, 'detail matches the saved form values').toEqual({ servings: ['5 servings'], cook: '12 min' });
+            await expect(detail.getByText('Changed in the app. The card says 7 servings.', { exact: true })).toBeVisible();
+            await expect(detail.getByText("Cook time changed in the app. The card says 55 min; the other times are the card's.", { exact: true })).toBeVisible();
+            await expect(detail.getByRole('button', { name: /^(Increase|Decrease) servings$/ })).toHaveCount(0);
+            await closeDetail(page).click();
+            await expect(closeDetail(page)).toBeHidden();
+        });
+    }
+});

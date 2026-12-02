@@ -429,3 +429,49 @@ test.describe('recipe-w2-form recovery after a newer save', () => {
     });
   }
 });
+
+test('recipe-w2-form B12 lists and filters a tagged recipe with no meal type', async ({ page, request, account }) => {
+  await seedCard(account, 'MOCK-A');
+  await seedCard(account, 'MOCK-B');
+
+  const { projectId, host, ports } = readEmulatorConfig();
+  const address = 'http://' + host + ':' + ports.firestore + '/v1/projects/' + projectId
+    + '/databases/(default)/documents/users/' + account.uid + '/recipes/card-MOCK-B';
+  const result = await request.patch(address + '?updateMask.fieldPaths=mealType', {
+    headers: { Authorization: 'Bearer owner' },
+    data: { fields: {} },
+  });
+  expect(result.ok(), await result.text()).toBe(true);
+
+  const legacyTitle = card('MOCK-B').title;
+  const legacy = page.getByRole('heading', { name: legacyTitle, exact: true });
+  const other = page.getByRole('heading', { name: card('MOCK-A').title, exact: true });
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+
+  const crash = page.getByRole('heading', { name: "We couldn't open this page.", exact: true });
+  await page.goto('/recipes');
+  await expect.poll(async () => (
+    await crash.isVisible() || pageErrors.length > 0 || (await legacy.isVisible() && await other.isVisible())
+  )).toBe(true);
+  expect(await crash.isVisible(), "Recipes fell back to: We couldn't open this page.").toBe(false);
+  expect(pageErrors, 'rendering the tagged recipe must not crash the library').toEqual([]);
+  await expect(page.getByRole('heading', { name: 'My Kitchen', exact: true })).toBeVisible();
+  await expect(legacy).toBeVisible();
+  await expect(other).toBeVisible();
+  await expect(legacy.locator('..').getByText('snack', { exact: false })).toBeVisible();
+
+  const underThirty = page.getByRole('button', { name: /^Under 30m/ });
+  await underThirty.click();
+  await expect(legacy).toBeVisible();
+  await expect(other).toBeHidden();
+  await underThirty.click();
+
+  const search = page.getByPlaceholder('Search recipes, ingredients...');
+  await search.fill(legacyTitle);
+  await expect(legacy).toBeVisible();
+  await expect(other).toBeHidden();
+  await search.clear();
+  await expect(other).toBeVisible();
+  expect(pageErrors, 'search and filters must handle the tagged recipe').toEqual([]);
+});

@@ -321,3 +321,92 @@ test('U10 card detail displays meal type independently of tags and description',
         edited: ['lunch'],
     }, 'Card detail must show each meal type in its own element');
 });
+
+function descriptionRows(html: string) {
+    return new Map(Array.from(html.matchAll(/<dt\b[^>]*>(.*?)<\/dt>\s*<dd\b[^>]*>(.*?)<\/dd>/gs),
+        ([, label, value]) => [visibleText(label), visibleText(value)]));
+}
+
+test('U11 recipe card ingredient twins keep their own alternate amounts after deletion', () => {
+    const recipe = savedCard('MOCK-A');
+    const first = { group: 'Dry mix', item: 'test oats', quantity: '1', unit: 'cup', note: 'toast first', altQuantity: '40', altUnit: 'g' };
+    const second = { ...first, altQuantity: '75' };
+    const third = { ...second, altUnit: 'ml' };
+    const card = { ...recipe.card, ingredients: [first, second, third] };
+
+    const remainingLabel = (ingredient: typeof first) => {
+        const html = render({ ...recipe, card, ingredients: [ingredient] });
+        return Array.from(html.matchAll(/<label\b[^>]*>(.*?)<\/label>/gs), ([, row]) => visibleText(row));
+    };
+
+    assert.deepEqual(remainingLabel(second), ['1 cup (75 g) test oats – toast first']);
+    assert.deepEqual(remainingLabel(third), ['1 cup (75 ml) test oats – toast first']);
+});
+
+test('U12 recipe card detail shows edited servings, cook time and tags alongside card values', () => {
+    const recipe = savedCard('MOCK-A');
+    const servingsNote = 'Changed in the app. The card says 7 servings.';
+    const cookNote = "Cook time changed in the app. The card says 55 min; the other times are the card's.";
+    const original = visibleText(render(recipe));
+    assert.ok(!original.includes(servingsNote));
+    assert.ok(!original.includes(cookNote));
+
+    const edited = render({ ...recipe, servings: 5, cookTime: 12, tags: ['quick'] });
+    const text = visibleText(edited);
+    const tags = edited.match(/<ul\b[^>]*aria-label="Recipe tags"[^>]*>(.*?)<\/ul>/s)?.[1] ?? '';
+    assert.deepEqual({
+        servings: /<span\b[^>]*>5 servings<\/span>/.test(edited),
+        servingsNote: text.includes(servingsNote),
+        cook: descriptionRows(edited).get('Cook'),
+        cookNote: text.includes(cookNote),
+        tags: Array.from(tags.matchAll(/<li\b[^>]*>(.*?)<\/li>/gs), ([, tag]) => visibleText(tag)),
+    }, {
+        servings: true, servingsNote: true, cook: '12 min', cookNote: true, tags: ['quick'],
+    });
+
+    const missingCook = { ...recipe.card.times, cookMinutes: undefined };
+    for (const times of [undefined, missingCook]) {
+        const html = render({ ...recipe, cookTime: 12, card: { ...recipe.card, times } });
+        assert.equal(descriptionRows(html).get('Cook'), '12 min');
+        assert.doesNotMatch(visibleText(html), /NaN|Cook time changed in the app\./);
+    }
+});
+
+test('U13 recipe card nutrition drops the card lower bound after a protein edit', () => {
+    const recipe = savedCard('MOCK-C');
+    const original = render(recipe);
+    assert.equal(descriptionRows(original).get('Protein'), 'at least 6 g');
+    assert.equal((visibleText(original).match(/at least 6 g/g) ?? []).length, 1);
+
+    const edited = render({ ...recipe, protein: 20 });
+    assert.equal(descriptionRows(edited).get('Protein'), '20 g');
+});
+
+test('U14 recipe card numbers are shown next to their labels on all three unedited cards', () => {
+    const durations = [
+        ['prepMinutes', 'Prep'], ['cookMinutes', 'Cook'], ['restMinutes', 'Rest'],
+        ['totalMinutes', 'Total'], ['activeMinutes', 'Active'], ['firstServingMinutes', 'First serving'],
+    ] as const;
+    const nutrients = [
+        ['calories', 'Calories', 'kcal'], ['protein', 'Protein', 'g'], ['carbs', 'Carbs', 'g'],
+        ['fat', 'Fat', 'g'], ['fiber', 'Fiber', 'g'], ['sugars', 'Sugars', 'g'],
+        ['saturatedFat', 'Saturated fat', 'g'], ['sodium', 'Sodium', 'mg'],
+    ] as const;
+
+    for (const id of fixtureIds) {
+        const recipe = savedCard(id);
+        const html = render(recipe);
+        const rows = descriptionRows(html);
+        const card = recipe.card;
+        assert.ok(html.includes('>' + card.servings + ' servings</span>'), id + ' servings');
+        for (const [field, label] of durations) {
+            const minutes = card.times[field];
+            assert.equal(rows.get(label), minutes === undefined ? undefined : minutes + ' min', id + ' ' + label);
+        }
+        for (const [field, label, unit] of nutrients) {
+            const value = card.nutritionPerServing[field];
+            const lowerBound = card.nutritionPerServing.atLeast?.includes(field) ? 'at least ' : '';
+            assert.equal(rows.get(label), value == null ? 'not known yet' : lowerBound + value + ' ' + unit, id + ' ' + label);
+        }
+    }
+});
