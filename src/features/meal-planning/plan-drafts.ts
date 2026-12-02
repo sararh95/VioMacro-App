@@ -218,6 +218,7 @@ export function planSaveInput(plan: MealPlan): Omit<MealPlan, 'id' | 'createdAt'
                 isEaten: meal.isEaten || false,
                 ...(meal.recipeId && { recipeId: meal.recipeId }), ...(meal.imageUrl && { imageUrl: meal.imageUrl }),
                 ...(meal.tag && { tag: meal.tag }),
+                ...(meal.cookDate && { cookDate: meal.cookDate }),
             })),
         })),
         isAiGenerated: plan.isAiGenerated ?? false,
