@@ -131,6 +131,7 @@ test('W5b U3 guided cooking matches the recipe page ingredient groups, order and
     assert.deepEqual(smoothiePage.flatMap(group => group.items), smoothieItems);
 
     const legacyRows = Array.from(renderGuided(legacy, 2).matchAll(/<li\b[^>]*>(.*?)<\/li>/gs),
-        ([, row]) => row.replace(/<[^>]*>/g, ''));
-    assert.deepEqual(legacyRows, ['test oats1/2 cup']);
+        ([, row]) => row);
+    assert.equal(legacyRows.length, 1);
+    assert.match(legacyRows[0], /^<span\b[^>]*>test oats<\/span><span\b[^>]*>1\/2 cup<\/span>$/);
 });
