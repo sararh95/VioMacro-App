@@ -4,6 +4,20 @@ import { hasCardSizeNumber, needsCardSize } from './portions';
 const cardText = 'whitespace-pre-wrap text-gray-700 [overflow-wrap:anywhere] dark:text-gray-300';
 const sectionHeading = 'border-b border-gray-100 pb-4 text-2xl font-bold text-black dark:border-gray-800 dark:text-white';
 
+export function CardBatchNotice({ plannedMeals, savedServings, className = '' }: {
+    plannedMeals?: number;
+    savedServings: number;
+    className?: string;
+}) {
+    if (plannedMeals === undefined || plannedMeals <= savedServings) return null;
+    const batches = Math.ceil(plannedMeals / savedServings);
+    return (
+        <p className={`${cardText} text-sm ${className}`}>
+            {plannedMeals} meals of this recipe are planned this week. It makes {savedServings} servings: make it {batches} times.
+        </p>
+    );
+}
+
 export function RecipeCardSummary({ card, description, servings, savedServings, originalSize, plannedMeals, onPortionsChange, mealType, tags }: {
     card: RecipeCard;
     description?: string;
@@ -44,6 +58,7 @@ export function RecipeCardSummary({ card, description, servings, savedServings, 
             {onPortionsChange && plannedMeals !== undefined && plannedMeals > 7 && (
                 <p className={`${cardText} text-sm`}>{plannedMeals} meals of this recipe are planned this week. The page shows 7 portions at most.</p>
             )}
+            {!onPortionsChange && <CardBatchNotice plannedMeals={plannedMeals} savedServings={savedServings} />}
             {originalSize !== undefined && (hasNumberedWording || hasTimes) && (
                 <p className={`${cardText} text-sm`}>The headnote, serving note, times and notes are written for {originalSize} portions.</p>
             )}
