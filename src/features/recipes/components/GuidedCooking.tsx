@@ -4,17 +4,18 @@ import { type Recipe } from '../recipeService';
 import { SmartText } from '../../../shared/smart-text';
 import { formatIngredientAmount, recipeServings } from '../../../shared/ingredients';
 import { batchBehavior, cardBaseServings, cardSizeToMark, clampPortions } from '../card-view/portions';
-import { CardIngredientText, formatCardIngredients } from '../card-view/RecipeCardIngredients';
-import { CardStepSize } from '../card-view/RecipeCardSections';
+import { formatCardIngredients, RecipeCardIngredients } from '../card-view/RecipeCardIngredients';
+import { CardBatchNotice, CardStepSize } from '../card-view/RecipeCardSections';
 import RecipeThumb from './RecipeThumb';
 
 interface GuidedCookingProps {
     recipe: Recipe;
     onExit: () => void;
     servings?: number;
+    plannedMeals?: number;
 }
 
-export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookingProps) {
+export default function GuidedCooking({ recipe, onExit, servings, plannedMeals }: GuidedCookingProps) {
     const steps = recipe.instructions?.map((inst, i) => ({
         title: `Step ${i + 1}`,
         desc: inst.step,
@@ -40,8 +41,9 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
     // Prepare ingredients map (showing all ingredients on side since we don't have per-step mapping)
     // In complex app we would map them, for now we list all needed for the recipe
     const { card } = recipe;
+    const scalableCard = !!card && batchBehavior(card) === 'scales';
     const cardBase = cardBaseServings(recipe);
-    const portions = card && batchBehavior(card) === 'scales' ? clampPortions(servings ?? cardBase) : cardBase;
+    const portions = scalableCard ? clampPortions(servings ?? cardBase) : cardBase;
     const originalSize = card ? cardSizeToMark(card, cardBase, portions) : undefined;
     const cardIngredients = card
         ? formatCardIngredients(recipe.ingredients ?? [], card, cardBase, portions)
@@ -127,6 +129,10 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
                 </div>
             </header>
 
+            {card && !scalableCard && (
+                <CardBatchNotice plannedMeals={plannedMeals} savedServings={cardBase} className="px-6 py-3" />
+            )}
+
             {/* Main Content Area */}
             {steps.length === 0 ? (
                 <main className="flex-1 min-h-0 overflow-y-auto px-6 py-12">
@@ -180,19 +186,18 @@ export default function GuidedCooking({ recipe, onExit, servings }: GuidedCookin
                                 <span className="material-symbols-outlined text-[20px]">grocery</span>
                                 <span className="text-xs font-bold uppercase tracking-widest">Recipe Ingredients</span>
                             </div>
-                            <ul className="space-y-3 max-h-40 overflow-y-auto pr-2">
-                                {cardIngredients?.map((line, i) => (
-                                    <li key={i} className="border-b border-slate-200 pb-2 text-sm text-slate-700 last:border-0 last:pb-0 whitespace-pre-wrap [overflow-wrap:anywhere] dark:border-white/5 dark:text-slate-200">
-                                        <CardIngredientText line={line} originalSize={originalSize} />
-                                    </li>
-                                ))}
-                                {allIngredients?.map((ing, i) => (
-                                    <li key={i} className="flex justify-between items-center text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-white/5 pb-2 last:border-0 last:pb-0">
-                                        <span className="font-medium text-sm">{ing.item}</span>
-                                        <span className="font-bold opacity-80 text-sm whitespace-nowrap ml-2">{ing.displayAmount}</span>
-                                    </li>
-                                ))}
-                            </ul>
+                            {cardIngredients ? (
+                                <RecipeCardIngredients ingredients={cardIngredients} originalSize={originalSize} guided />
+                            ) : (
+                                <ul className="space-y-3 max-h-40 overflow-y-auto pr-2">
+                                    {allIngredients?.map((ing, i) => (
+                                        <li key={i} className="flex justify-between items-center text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-white/5 pb-2 last:border-0 last:pb-0">
+                                            <span className="font-medium text-sm">{ing.item}</span>
+                                            <span className="font-bold opacity-80 text-sm whitespace-nowrap ml-2">{ing.displayAmount}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
                         </div>
 
                         {/* Integrated Timer Widget */}

@@ -1162,6 +1162,9 @@ function MealPlannerScreen() {
         );
     }
 
+    const recipePlannedMeals = selectedRecipe?.card && selectedRecipe.id
+        ? plannedMealCount(displayPlan, selectedRecipe.id) : undefined;
+
     return (
         <div className="p-4 md:p-8 max-w-7xl mx-auto">
             {(isDirty || plannerNotice) && (
@@ -1457,8 +1460,8 @@ function MealPlannerScreen() {
                 <RecipeDetail
                     key={selectedRecipe.id}
                     recipe={selectedRecipe}
-                    plannedMeals={selectedRecipe.card && selectedRecipe.id && cookingServings === undefined
-                        ? plannedMealCount(displayPlan, selectedRecipe.id) : undefined}
+                    plannedMeals={cookingServings === undefined || batchBehavior(selectedRecipe) !== 'scales'
+                        ? recipePlannedMeals : undefined}
                     initialPortions={selectedRecipe.card ? cookingServings : undefined}
                     onClose={() => {
                         recipeRequestRef.current += 1;
@@ -1474,6 +1477,7 @@ function MealPlannerScreen() {
                 <GuidedCooking
                     recipe={selectedRecipe}
                     servings={cookingServings}
+                    plannedMeals={recipePlannedMeals}
                     onExit={() => setShowGuidedCooking(false)}
                 />
             )}

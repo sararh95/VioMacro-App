@@ -8,8 +8,11 @@ import { db, functions } from '../../services/firebase/firebase';
 import { recipesCollection } from '../../services/firebase/paths';
 import { recipeFolders } from '../../dev/mock/mock-data';
 import { useAuth } from '../../app/providers/auth-context';
+import { useAppStore } from '../../app/providers/store';
 import { createAiCallableRequestId } from '../../services/aiSpendService';
+import { plannedMealCount } from '../meal-planning/lib/cook-day';
 import { deleteRecipeAsset, getRecipes, updateRecipe, deleteRecipe, uploadRecipeAsset, RECIPE_PAGE_SIZE, type Recipe } from './recipeService';
+import { batchBehavior } from './card-view/portions';
 import RecipeForm from './components/RecipeForm';
 import RecipeDetail from './components/RecipeDetail';
 import GuidedCooking from './components/GuidedCooking';
@@ -63,6 +66,7 @@ const categoryTabs = [
 
 export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const { user } = useAuth();
+    const { activePlan } = useAppStore();
     const [recipes, setRecipes] = useState<Recipe[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
@@ -525,6 +529,9 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         };
         return colors[color] || 'bg-primary/20 text-primary';
     };
+
+    const recipePlannedMeals = selectedRecipe?.card && selectedRecipe.id && batchBehavior(selectedRecipe) !== 'scales'
+        ? plannedMealCount(activePlan, selectedRecipe.id) : undefined;
 
     return (
         <div
@@ -1000,6 +1007,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                 <RecipeDetail
                     recipe={selectedRecipe}
                     initialPortions={selectedRecipe.card ? cookingServings : undefined}
+                    plannedMeals={recipePlannedMeals}
                     onClose={() => {
                         setSelectedRecipe(null);
                         setCookingServings(undefined);
@@ -1013,6 +1021,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                 <GuidedCooking
                     recipe={selectedRecipe}
                     servings={cookingServings}
+                    plannedMeals={recipePlannedMeals}
                     onExit={() => setShowGuidedCooking(false)}
                 />
             )}
