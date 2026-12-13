@@ -77,6 +77,15 @@ test('W5c-B U1 renamed card ingredients keep their grams', () => {
     assert.deepEqual(groceryText({ ...recipe, ingredients: [{ ...renamed, quantity: '2 Tbsp. plus 1 tsp.' }] }, 4), {
         lines: [], skippedCount: 1,
     });
+    assert.deepEqual(groceryText({ ...recipe, ingredients: [renamed, salt] }, 4), {
+        lines: ['18 g kosher salt'], skippedCount: 1,
+    });
+
+    const readable = line('kosher salt', '1', 'tbsp', '18');
+    const readableRecipe = cardRecipe('spoon-salt', 4, [readable], 'fixed');
+    const edited = { ...readableRecipe, ingredients: [{ ...readable, item: 'coarse kosher salt' }] };
+    assert.deepEqual(groceryText(edited, 4), { lines: ['1 tbsp coarse kosher salt'], skippedCount: 0 });
+    assert.equal(cardGroceryEntries(edited, 4).entries[0].alternate, undefined);
 });
 
 test('W5c-B U2 scaled groceries remove the original piece-count bracket', () => {

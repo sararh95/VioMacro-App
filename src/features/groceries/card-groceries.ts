@@ -2,26 +2,32 @@ import { aggregateIngredients, groceryIngredientKey, normalizeIngredientUnit, pa
 import { batchBehavior, cardBaseServings, compoundUnit, hasCardSizeNumber, parseGrams } from '../recipes/card-view/portions';
 import type { Ingredient, Recipe } from '../recipes/recipeService';
 
-const amountFields = ['group', 'quantity', 'unit', 'altQuantity', 'altUnit'] as const;
+const matchingFields = ['group', 'item', 'quantity', 'unit', 'altQuantity', 'altUnit'] as const;
 const plainWaterNames = new Set(['water', 'cold water', 'warm water', 'hot water', 'fresh hot water', 'boiling water', 'ice water']);
 
 export function takeUnusedCardLine(ingredient: Ingredient, unused: Ingredient[]): Ingredient | undefined {
-    const sameAmount = (line: Ingredient) => amountFields.every(field => (line[field] ?? '') === (ingredient[field] ?? ''));
     let firstMatch = -1;
     for (const [index, line] of unused.entries()) {
-        if (!line || (line.item ?? '') !== (ingredient.item ?? '') || !sameAmount(line)) continue;
+        if (!line || !matchingFields.every(field => (line[field] ?? '') === (ingredient[field] ?? ''))) continue;
 
         if ((line.note ?? '') === (ingredient.note ?? '')) return unused.splice(index, 1)[0];
         if (firstMatch === -1) firstMatch = index;
     }
-    const match = firstMatch === -1 ? unused.findIndex(line => line && sameAmount(line)) : firstMatch;
-    return match === -1 ? undefined : unused.splice(match, 1)[0];
+    return firstMatch === -1 ? undefined : unused.splice(firstMatch, 1)[0];
 }
 
 export interface CardGroceryEntry {
     ingredient: IngredientInput;
     factor: number;
     alternate?: { quantity: number; unit: string };
+}
+
+function cardAlternate(line?: Ingredient): CardGroceryEntry['alternate'] {
+    const quantity = typeof line?.altQuantity === 'string' ? parseGrams(line.altQuantity) : null;
+    const unit = typeof line?.altUnit === 'string'
+        ? line.altUnit.trim().match(/^(g|kg|ml|l|oz|lb)\.?(?:\s|$)/i)?.[1].toLowerCase()
+        : undefined;
+    return quantity !== null && unit ? { quantity, unit } : undefined;
 }
 
 export function cardGroceryEntries(recipe: Recipe, meals: number) {
@@ -33,14 +39,36 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
     const ratio = meals / cardBaseServings(recipe);
     const batchFactor = batchBehavior(recipe) === 'scales' ? ratio : Math.ceil(ratio);
 
+    // Reserve exact matches before a renamed line can borrow an unused amount.
+    const matched: { ingredient: Ingredient; cardLine?: Ingredient }[] = [];
     for (const ingredient of recipe.ingredients ?? []) {
         if (!ingredient || typeof ingredient !== 'object' || Array.isArray(ingredient)) {
             skippedCount++;
             continue;
         }
-        const cardLine = takeUnusedCardLine(ingredient, unused);
+        matched.push({ ingredient, cardLine: takeUnusedCardLine(ingredient, unused) });
+    }
+
+    for (const match of matched) {
+        const { ingredient } = match;
         const name = typeof ingredient.item === 'string' ? ingredient.item.split(',', 1)[0].trim().toLowerCase() : '';
         if (plainWaterNames.has(name)) continue;
+
+        const everyday = parseIngredientAmount(ingredient);
+        const useEveryday = everyday && (everyday.qualitative || !compoundUnit.test(ingredient.unit ?? ''))
+            && normalizeIngredientUnit(everyday.unit).length <= 50;
+        let { cardLine } = match;
+        let alternate = cardAlternate(cardLine);
+        if (!cardLine && !useEveryday && ingredient.scale !== 'none') {
+            const index = unused.findIndex(line => line && matchingFields.every(field => (
+                field === 'item' || (line[field] ?? '') === (ingredient[field] ?? '')
+            )));
+            const renamedAlternate = cardAlternate(unused[index]);
+            if (renamedAlternate && renamedAlternate.quantity > 0 && /^(?:g|kg|ml|l)$/.test(renamedAlternate.unit)) {
+                cardLine = unused.splice(index, 1)[0];
+                alternate = renamedAlternate;
+            }
+        }
 
         const scale = ingredient.scale ?? cardLine?.scale;
         if (scale === 'none') continue;
@@ -50,14 +78,7 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
                 /\bpieces?\b/i.test(bracket) && hasCardSizeNumber(bracket) ? ' ' : bracket
             ));
 
-        const quantity = typeof cardLine?.altQuantity === 'string' ? parseGrams(cardLine.altQuantity) : null;
-        const unit = typeof cardLine?.altUnit === 'string'
-            ? cardLine.altUnit.trim().match(/^(g|kg|ml|l|oz|lb)\.?(?:\s|$)/i)?.[1].toLowerCase()
-            : undefined;
-        const alternate = quantity !== null && unit ? { quantity, unit } : undefined;
-        const everyday = parseIngredientAmount(ingredient);
-        if (everyday && (everyday.qualitative || !compoundUnit.test(ingredient.unit ?? ''))
-            && normalizeIngredientUnit(everyday.unit).length <= 50) {
+        if (useEveryday) {
             entries.push({ ingredient: { ...ingredient, item }, factor, alternate });
         } else if (alternate) {
             entries.push({ ingredient: { item, ...alternate }, factor });
