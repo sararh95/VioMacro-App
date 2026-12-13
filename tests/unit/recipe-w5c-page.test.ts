@@ -169,3 +169,34 @@ test('W5c-A U7 guided cooking shows the recipe storage lines in order on the las
     assert.deepEqual(detail(finalStep).match(storageText), ['Storing and reheating', ...storage]);
     assert.deepEqual(guided(finalStep).match(storageText), ['Storing and reheating', ...storage], 'The final cooking step must show the storage heading and lines');
 });
+
+test('W5c-A U8 labels numbered storage notes with the card size in guided cooking', () => {
+    const storage = ['Cool 2 jars before storing.', 'Warm the last jar before serving.'];
+    const step = { step: 'Serve the test flakes.' };
+    const card = { ...scalable, notes: { ...scalable.notes, storage }, instructions: [step] };
+    const recipe = recipeFromCard(card);
+    const render = (saved: Recipe, servings: number) =>
+        renderToStaticMarkup(createElement(Guided, { recipe: saved, servings, onExit() {} }));
+    const label = /These notes are written for \d+ portions\./;
+
+    assert.doesNotMatch(render(recipe, card.servings), label);
+    assert.doesNotMatch(render({ ...recipe, servings: 5 }, card.servings), label);
+    assert.doesNotMatch(render(recipeFromCard({ ...card, notes: { storage: [storage[1]] } }), 1), label);
+    assert.doesNotMatch(render(recipeFromCard({ ...card, instructions: [step, step] }), 1), label);
+
+    const offSize = render(recipe, 1);
+    const storageText = /Storing and reheating|These notes are written for \d+ portions\.|Cool 2 jars before storing\.|Warm the last jar before serving\./g;
+    assert.deepEqual(offSize.match(storageText), [
+        'Storing and reheating',
+        `These notes are written for ${card.servings} portions.`,
+        ...storage,
+    ], 'Numbered storage notes should name the card portions directly below their heading');
+});
+
+test('W5c-A U10 uses singular serving in the card summary and batch notice', () => {
+    const html = detail(recipeFromCard({ ...fixed, servings: 1 }), 3);
+    assert.deepEqual(html.match(/>1 servings?<\/span>|It makes 1 servings?: make it 3 times\./g), [
+        '>1 serving</span>',
+        'It makes 1 serving: make it 3 times.',
+    ], 'Both serving labels should use the singular for one');
+});

@@ -238,3 +238,37 @@ test.describe('recipe-w3-batches recipe-w5c-page', () => {
         });
     });
 });
+
+test('recipe-w3-batches W5c-A U9 Recipes tiles show a chip only for valid cook times', async ({ page }) => {
+    const { email, password, uid } = await seedAccount(getStartOfWeek());
+    const cases = [
+        { title: 'Missing test cook time', cookTime: undefined, chip: [] },
+        { title: 'Text test cook time', cookTime: '25', chip: [] },
+        { title: 'Infinite test cook time', cookTime: Infinity, chip: [] },
+        { title: 'Negative test cook time', cookTime: -5, chip: [] },
+        { title: 'Zero test cook time', cookTime: 0, chip: ['No cook'] },
+        { title: 'Positive test cook time', cookTime: 25, chip: ['25m'] },
+    ];
+    await withFixtures(async context => {
+        const recipes = context.firestore().collection(`users/${uid}/recipes`);
+        for (const { title, cookTime } of cases) {
+            const record: Record<string, unknown> = { ...mapRecipeCard(smoothie, serverTimestamp()), title };
+            if (cookTime === undefined) delete record.cookTime;
+            else record.cookTime = cookTime;
+            await recipes.doc(title).set(record);
+        }
+    });
+
+    await installAiCallableGuard(page);
+    await login(page, email, password);
+    await page.goto('/recipes');
+    const chips = [];
+    for (const { title } of cases) {
+        const heading = page.getByRole('heading', { name: title, exact: true });
+        await expect(heading).toBeVisible();
+        const time = heading.locator('../../..').getByText('timer', { exact: true }).locator('..');
+        chips.push((await time.allTextContents()).map(text => text.replace(/^timer\s*/, '').trim()));
+    }
+    assertNoUnexpectedAiCalls(page);
+    expect(chips, 'Only finite nonnegative cook times should produce a tile chip').toEqual(cases.map(({ chip }) => chip));
+});
