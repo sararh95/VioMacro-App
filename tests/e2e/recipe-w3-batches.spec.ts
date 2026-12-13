@@ -148,3 +148,127 @@ test.describe('recipe-w3-batches', () => {
         });
     }
 });
+
+test.describe('recipe-w3-batches recipe-w5c-page', () => {
+    test.afterEach(({ page }) => assertNoUnexpectedAiCalls(page));
+
+    for (const width of [390, 1440]) {
+        test(`W5c-A B1 Recipes reads the plan saved in another tab at ${width}px`, async ({ page, context }) => {
+            const week = getStartOfWeek();
+            const { email, password, uid } = await seedAccount(week);
+            const weekStart = toLocalDateKey(week);
+            const planPath = `users/${uid}/mealPlans/${weekStart}`;
+            await withFixtures(async fixtureContext => {
+                const plan = fixtureContext.firestore().doc(planPath);
+                const days = (await plan.get()).get('days') as { meals: unknown[]; totalCalories: number }[];
+                await plan.update({
+                    days: days.map((day, index) => index < 4 ? day : { ...day, meals: [], totalCalories: 0 }),
+                });
+            });
+
+            const viewport = { width, height: width === 390 ? 844 : 1000 };
+            await installAiCallableGuard(page);
+            await page.setViewportSize(viewport);
+            await login(page, email, password);
+            await page.goto('/recipes');
+            const tileHeading = page.getByRole('heading', { name: smoothie.title, exact: true });
+            await expect(tileHeading).toBeVisible();
+
+            const planner = await context.newPage();
+            await installAiCallableGuard(planner);
+            await planner.setViewportSize(viewport);
+            await planner.goto('/plan');
+            await planner.getByTitle('Toggle Daily Smoothie', { exact: true }).click();
+            const picker = planner.getByRole('heading', { name: 'Select Smoothie', exact: true }).locator('../../..');
+            for (const day of [4, 5]) {
+                const date = toLocalDateKey(addDays(week, day));
+                const heading = formatDateKey(date, { month: 'short', day: 'numeric' }, 'en-US');
+                const column = planner.getByRole('heading', { name: heading, exact: true, level: 3 }).locator('../../..');
+                await column.getByText('Add Smoothie', { exact: true }).click();
+                await picker.getByRole('heading', { name: smoothie.title, exact: true }).click();
+                await expect(column.getByRole('heading', { name: smoothie.title, exact: true })).toBeVisible();
+            }
+            await planner.getByRole('button', { name: /Confirm Plan$/ }).click();
+            await expect(planner.getByRole('button', { name: /Saved!$/ })).toBeVisible();
+            await withFixtures(async fixtureContext => {
+                const plan = fixtureContext.firestore().doc(planPath);
+                await expect.poll(async () => {
+                    const days = (await plan.get()).get('days') as { meals: { recipeId?: string }[] }[];
+                    return days.filter(day => day.meals.some(meal => meal.recipeId === `card-${smoothie.id}`)).length;
+                }, { message: 'the second tab saved the smoothie on six days' }).toBe(6);
+            });
+            assertNoUnexpectedAiCalls(planner);
+
+            await tileHeading.click();
+            const close = page.getByRole('button', { name: 'Close recipe details', exact: true });
+            await expect(close).toBeVisible();
+            await expect(close.locator('..'), 'opening the recipe uses the six saved meals').toContainText(notice);
+        });
+    }
+
+    test('W5c-A B2 zero cook tile and taller scrollable cooking ingredients at 390px', async ({ page }) => {
+        const { email, password, uid } = await seedAccount(getStartOfWeek());
+        await withFixtures(async fixtureContext => {
+            const ingredients = Array.from({ length: 12 }, (_, index) => ({
+                group: 'Test mix', item: `test flake ${index + 1}`, quantity: '1', unit: 'tsp.',
+            }));
+            const card = { ...smoothie, ingredients };
+            await fixtureContext.firestore().doc(`users/${uid}/recipes/card-${card.id}`).set(mapRecipeCard(card, serverTimestamp()));
+        });
+
+        await installAiCallableGuard(page);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await login(page, email, password);
+        await page.goto('/recipes');
+        const heading = page.getByRole('heading', { name: smoothie.title, exact: true });
+        await expect(heading).toBeVisible();
+        await expect.soft(heading.locator('../../..'), 'a zero-minute recipe tile says No cook').toContainText('No cook');
+        await heading.click();
+        await page.getByRole('button', { name: /Start Guided Cooking/ }).click();
+        const lastIngredient = page.getByRole('listitem').filter({ hasText: 'test flake 12' });
+        const list = page.getByRole('list').filter({ has: lastIngredient });
+        await expect(list.getByRole('listitem')).toHaveCount(12);
+        const box = list.locator('../..');
+        await expect.poll(() => box.evaluate(element => ({
+            tallerThan160: element.clientHeight > 160,
+            canScroll: element.scrollHeight > element.clientHeight && getComputedStyle(element).overflowY === 'auto',
+        })), { message: 'the guided ingredient box exceeds 160 px and scrolls' }).toEqual({
+            tallerThan160: true,
+            canScroll: true,
+        });
+    });
+});
+
+test('recipe-w3-batches W5c-A U9 Recipes tiles show a chip only for valid cook times', async ({ page }) => {
+    const { email, password, uid } = await seedAccount(getStartOfWeek());
+    const cases = [
+        { title: 'Missing test cook time', cookTime: undefined, chip: [] },
+        { title: 'Text test cook time', cookTime: '25', chip: [] },
+        { title: 'Infinite test cook time', cookTime: Infinity, chip: [] },
+        { title: 'Negative test cook time', cookTime: -5, chip: [] },
+        { title: 'Zero test cook time', cookTime: 0, chip: ['No cook'] },
+        { title: 'Positive test cook time', cookTime: 25, chip: ['25m'] },
+    ];
+    await withFixtures(async context => {
+        const recipes = context.firestore().collection(`users/${uid}/recipes`);
+        for (const { title, cookTime } of cases) {
+            const record: Record<string, unknown> = { ...mapRecipeCard(smoothie, serverTimestamp()), title };
+            if (cookTime === undefined) delete record.cookTime;
+            else record.cookTime = cookTime;
+            await recipes.doc(title).set(record);
+        }
+    });
+
+    await installAiCallableGuard(page);
+    await login(page, email, password);
+    await page.goto('/recipes');
+    const chips = [];
+    for (const { title } of cases) {
+        const heading = page.getByRole('heading', { name: title, exact: true });
+        await expect(heading).toBeVisible();
+        const time = heading.locator('../../..').getByText('timer', { exact: true }).locator('..');
+        chips.push((await time.allTextContents()).map(text => text.replace(/^timer\s*/, '').trim()));
+    }
+    assertNoUnexpectedAiCalls(page);
+    expect(chips, 'Only finite nonnegative cook times should produce a tile chip').toEqual(cases.map(({ chip }) => chip));
+});

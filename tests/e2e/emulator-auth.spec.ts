@@ -11187,13 +11187,13 @@ test.describe('recipe-import W1 T4', () => {
     expect((await getDocFromServer(reference)).data()).toEqual(edited);
   });
 
-  test('B12 check only names an unexpected micronutrients field without writing', async ({ page }) => {
+  test('B12 check only names an unexpected originalAssetType field without writing', async ({ page }) => {
     const { client, uid } = await openLibrary(page, 'extra-record-field');
     const id = 'MOCK-A';
     await close(await importOne(page, id));
     const reference = savedRecipe(client.db, uid, id);
     const { getDocFromServer, updateDoc } = await import('firebase/firestore');
-    await updateDoc(reference, { micronutrients: { iron: 2 } });
+    await updateDoc(reference, { originalAssetType: 'image' });
     const before = (await getDocFromServer(reference)).data();
 
     const panel = await pick(page, [fixturePath(id)]);
@@ -11201,7 +11201,7 @@ test.describe('recipe-import W1 T4', () => {
     const count = panel.getByText(/^[01] of 1 match their cards$/);
     await expect(count).toBeVisible();
     expect(await count.innerText()).toBe('0 of 1 match their cards');
-    await expect(panel.getByText('MOCK-A: micronutrients differs', { exact: true })).toBeVisible();
+    await expect(panel.getByText('MOCK-A: originalAssetType differs', { exact: true })).toBeVisible();
     expect((await getDocFromServer(reference)).data()).toEqual(before);
   });
 

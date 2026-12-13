@@ -1462,6 +1462,7 @@ function MealPlannerScreen() {
                     recipe={selectedRecipe}
                     plannedMeals={cookingServings === undefined || batchBehavior(selectedRecipe) !== 'scales'
                         ? recipePlannedMeals : undefined}
+                    plannedWeekStart={displayPlan.weekStart}
                     initialPortions={selectedRecipe.card ? cookingServings : undefined}
                     onClose={() => {
                         recipeRequestRef.current += 1;
@@ -1478,6 +1479,7 @@ function MealPlannerScreen() {
                     recipe={selectedRecipe}
                     servings={cookingServings}
                     plannedMeals={recipePlannedMeals}
+                    plannedWeekStart={displayPlan.weekStart}
                     onExit={() => setShowGuidedCooking(false)}
                 />
             )}

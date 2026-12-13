@@ -402,7 +402,8 @@ test('U14 recipe card numbers are shown next to their labels on all three unedit
         assert.ok(html.includes('>' + card.servings + ' servings</span>'), id + ' servings');
         for (const [field, label] of durations) {
             const minutes = card.times[field];
-            assert.equal(rows.get(label), minutes === undefined ? undefined : minutes + ' min', id + ' ' + label);
+            const expected = minutes === undefined ? undefined : minutes + ' min';
+            assert.equal(rows.get(label), field === 'cookMinutes' && minutes === 0 ? 'No cooking' : expected, id + ' ' + label);
         }
         for (const [field, label, unit] of nutrients) {
             const value = card.nutritionPerServing[field];

@@ -19,6 +19,7 @@ export function mapRecipeCard(card: ImportCard, now: FieldValue, previous?: Reco
         source: 'imported',
         imageUrl: photoUrl ?? previous?.imageUrl ?? '',
         folders: previous?.folders ?? [],
+        ...(previous && Object.hasOwn(previous, 'micronutrients') ? { micronutrients: previous.micronutrients } : {}),
         ...(previous && Object.hasOwn(previous, 'isFavorite') ? { isFavorite: previous.isFavorite } : {}),
         ...(previous && Object.hasOwn(previous, 'embedding') ? { embedding: previous.embedding } : {}),
         createdAt: previous?.createdAt ?? now,
