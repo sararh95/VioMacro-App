@@ -207,16 +207,19 @@ export function aggregateIngredients(entries: { ingredient: IngredientInput; fac
 
 export function guessAisle(name: string): string {
     const words = name.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+    if (/\bfresh\b/.test(words) && /\b(?:(?:thyme|oregano|basil|parsley|cilantro|mint|dill|sage|chive|ginger)s?|rosemary|rosemaries)\b/.test(words)) return 'Produce';
     if (/\b(?:black pepper|white pepper|peppercorns?|peanut butter|almond butter|canned|spices?|oils?|vinegars?|powders?|pastes?|broths?|stocks?|sweeteners?|extracts?|sauces?)\b/.test(words)) return 'Pantry';
+    if (/\b(?:salts?|(?:corn)?starch(?:es)?|gelatins?|mustards?|cookies?|crackers?|alluloses?|citrates?|cumins?|corianders?|turmerics?|paprikas?|achiotes?|cinnamons?|nutmegs?|cardamoms?|cayennes?|allspices?|dried|ground gingers?)\b/.test(words)) return 'Pantry';
     // These are food families (blueberry/berries, whitefish, walnuts), rather
     // than arbitrary substring matches such as "egg" inside "eggplant".
     if (/\b[a-z]*(?:berry|berries)\b/.test(words)) return 'Produce';
     if (/\b(?:apples?|bananas?|spinach|avocados?|fruits?|vegetables?|lemons?|limes?|onions?|garlic|tomatoes|tomato|potatoes|potato|carrots?|peppers?|cilantro|herbs?|lettuce|salad|berries|blueberries|strawberries|raspberries|eggplants?)\b/.test(words)) return 'Produce';
+    if (/\b(?:celery|celeries|mushrooms?|romaines?|kiwis?|scallions?|pineapples?|cucumbers?|zucchinis?|cabbages?|broccolis?|cauliflowers?|kales?|mango(?:e?s)?|peach(?:es)?|pears?|grapes?|gingers?)\b/.test(words)) return 'Produce';
     if (/\b[a-z]*fish\b/.test(words)) return 'Proteins';
     if (/\b(?:chicken|beef|pork|tofu|eggs?|fish|salmon|tuna|steak|turkey|meat|sausages?|bacon)\b/.test(words)) return 'Proteins';
     if (/\b(?:oatmeal|[a-z]*nuts?|[a-z]*beans?|[a-z]*seeds?)\b/.test(words)) return 'Pantry';
     if (/\b(?:rice|pasta|bread|cereal|oats?|quinoa|flour|sugar|oils?|sauces?|cans?|beans?|lentils?|nuts?|seeds?)\b/.test(words)) return 'Pantry';
-    if (/\b(?:milk|cheese|yogurt|butter|cream)\b/.test(words)) return 'Dairy';
+    if (/\b(?:milk|cheese|yogurt|butter|cream|mozzarellas?|parmesans?|cotijas?|ghees?|fetas?|ricottas?|cheddars?|kefirs?)\b/.test(words)) return 'Dairy';
     return 'Other';
 }
 
@@ -311,6 +314,9 @@ export function formatGroceryAmount(quantity: number, unit: string): string {
     if (metric === 'g' || metric === 'ml') return `${(quantity < 10 ? metricTenths : metricWhole).format(quantity)} ${unit}`;
     if (metric === 'kg' || metric === 'l') return `${metricHundredths.format(quantity)} ${unit}`;
 
-    const amount = formatQuantity(quantity);
-    return `${amount} ${formatKitchenUnit(scalar(amount) ?? quantity, unit)}`;
+    // The allowed kitchen fractions are the union of steps of 1/8 and 1/3.
+    const lowerThird = Math.floor(quantity * 3);
+    const nextThird = lowerThird / 3 >= quantity ? lowerThird / 3 : (lowerThird + 1) / 3;
+    const shownQuantity = Math.min(Math.ceil(quantity * 8) / 8, nextThird);
+    return `${formatQuantity(shownQuantity)} ${formatKitchenUnit(shownQuantity, unit)}`;
 }
