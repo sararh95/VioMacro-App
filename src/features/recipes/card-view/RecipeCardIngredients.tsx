@@ -41,16 +41,16 @@ export function RecipeCardIngredients({ ingredients, originalSize, guided = fals
 }) {
     if (!ingredients.length) return null;
 
-    const groups = new Map<string, typeof ingredients>([['', []]]);
+    const groups: { group: string; lines: typeof ingredients }[] = [];
     for (const ingredient of ingredients) {
         const group = ingredient.group ?? '';
-        const lines = groups.get(group) ?? [];
-        lines.push(ingredient);
-        groups.set(group, lines);
+        const previous = groups.at(-1);
+        if (previous?.group === group) previous.lines.push(ingredient);
+        else groups.push({ group, lines: [ingredient] });
     }
 
-    const ingredientGroups = [...groups].filter(([, lines]) => lines.length > 0).map(([group, lines]) => (
-        <div key={group}>
+    const ingredientGroups = groups.map(({ group, lines }, index) => (
+        <div key={index}>
             {group && <h4 className="px-2 pt-2 text-lg font-bold [overflow-wrap:anywhere]">{group}</h4>}
             {originalSize !== undefined && needsCardSize(group) && (
                 <p className="px-2 text-sm text-gray-600 dark:text-gray-400">This heading is written for {originalSize} portions</p>
@@ -75,7 +75,7 @@ export function RecipeCardIngredients({ ingredients, originalSize, guided = fals
     ));
 
     return guided ? (
-        <div className="space-y-3 max-h-40 overflow-y-auto pr-2">{ingredientGroups}</div>
+        <div className="space-y-3 max-h-[max(10rem,40vh)] overflow-y-auto pr-2">{ingredientGroups}</div>
     ) : (
         <section className="flex flex-col gap-4 text-black dark:text-white">
             <h3 className="border-b border-gray-100 pb-4 text-2xl font-bold dark:border-gray-800">Ingredients</h3>

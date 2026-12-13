@@ -1,11 +1,18 @@
+import { formatDateKey, getWeekStartKey } from '../../../shared/date-utils';
 import type { Recipe, RecipeCard } from '../recipeService';
 import { hasCardSizeNumber, needsCardSize } from './portions';
 
 const cardText = 'whitespace-pre-wrap text-gray-700 [overflow-wrap:anywhere] dark:text-gray-300';
 const sectionHeading = 'border-b border-gray-100 pb-4 text-2xl font-bold text-black dark:border-gray-800 dark:text-white';
 
-export function CardBatchNotice({ plannedMeals, savedServings, className = '' }: {
+function plannedWeekLabel(plannedWeekStart?: string) {
+    if (!plannedWeekStart || plannedWeekStart === getWeekStartKey()) return 'this week';
+    return 'for the week of ' + formatDateKey(plannedWeekStart, { month: 'short', day: 'numeric' }, 'en-US');
+}
+
+export function CardBatchNotice({ plannedMeals, plannedWeekStart, savedServings, className = '' }: {
     plannedMeals?: number;
+    plannedWeekStart?: string;
     savedServings: number;
     className?: string;
 }) {
@@ -13,18 +20,32 @@ export function CardBatchNotice({ plannedMeals, savedServings, className = '' }:
     const batches = Math.ceil(plannedMeals / savedServings);
     return (
         <p className={`${cardText} text-sm ${className}`}>
-            {plannedMeals} meals of this recipe are planned this week. It makes {savedServings} servings: make it {batches} times.
+            {plannedMeals} meals of this recipe are planned {plannedWeekLabel(plannedWeekStart)}. It makes {savedServings} servings: make it {batches} times.
         </p>
     );
 }
 
-export function RecipeCardSummary({ card, description, servings, savedServings, originalSize, plannedMeals, onPortionsChange, mealType, tags }: {
+export function CardPortionLimitNotice({ plannedMeals, plannedWeekStart, guided = false, className = '' }: {
+    plannedMeals?: number;
+    plannedWeekStart?: string;
+    guided?: boolean;
+    className?: string;
+}) {
+    return plannedMeals !== undefined && plannedMeals > 7 ? (
+        <p className={`${cardText} text-sm ${className}`}>
+            {plannedMeals} meals of this recipe are planned {plannedWeekLabel(plannedWeekStart)}. {guided ? 'Guided cooking' : 'The page'} shows 7 portions at most.
+        </p>
+    ) : null;
+}
+
+export function RecipeCardSummary({ card, description, servings, savedServings, originalSize, plannedMeals, plannedWeekStart, onPortionsChange, mealType, tags }: {
     card: RecipeCard;
     description?: string;
     servings: number;
     savedServings: number;
     originalSize?: number;
     plannedMeals?: number;
+    plannedWeekStart?: string;
     onPortionsChange?: (servings: number) => void;
     mealType?: Recipe['mealType'];
     tags?: Recipe['tags'];
@@ -55,10 +76,11 @@ export function RecipeCardSummary({ card, description, servings, savedServings, 
             </div>
             {servingsChanged && <p className={`${cardText} text-sm`}>Changed in the app. The card says {card.servings} servings.</p>}
             {servingsChanged && <p className={`${cardText} text-sm`}>Amounts scale from the {savedServings} servings saved in the app.</p>}
-            {onPortionsChange && plannedMeals !== undefined && plannedMeals > 7 && (
-                <p className={`${cardText} text-sm`}>{plannedMeals} meals of this recipe are planned this week. The page shows 7 portions at most.</p>
+            {onPortionsChange ? (
+                <CardPortionLimitNotice plannedMeals={plannedMeals} plannedWeekStart={plannedWeekStart} />
+            ) : (
+                <CardBatchNotice plannedMeals={plannedMeals} plannedWeekStart={plannedWeekStart} savedServings={savedServings} />
             )}
-            {!onPortionsChange && <CardBatchNotice plannedMeals={plannedMeals} savedServings={savedServings} />}
             {originalSize !== undefined && (hasNumberedWording || hasTimes) && (
                 <p className={`${cardText} text-sm`}>The headnote, serving note, times and notes are written for {originalSize} portions.</p>
             )}
@@ -106,12 +128,15 @@ export function RecipeCardTimes({ times, cookTime }: { times: RecipeCard['times'
             <h3 className={sectionHeading}>Times</h3>
             {durations.length > 0 && (
                 <dl className="flex flex-wrap gap-x-6 gap-y-2">
-                    {durations.map(({ key, label, minutes }) => (
-                        <div key={key} className="flex items-baseline gap-2">
-                            <dt className="font-semibold">{label}</dt>
-                            <dd>{minutes} min</dd>
-                        </div>
-                    ))}
+                    {durations.map(({ key, label, minutes }) => {
+                        const noCooking = key === 'cookMinutes' && minutes === 0;
+                        return (
+                            <div key={key} className="flex items-baseline gap-2">
+                                <dt className={noCooking ? 'sr-only' : 'font-semibold'}>{label}</dt>
+                                <dd>{noCooking ? 'No cooking' : `${minutes} min`}</dd>
+                            </div>
+                        );
+                    })}
                 </dl>
             )}
             {cookTimeChanged && (
@@ -125,23 +150,31 @@ export function RecipeCardTimes({ times, cookTime }: { times: RecipeCard['times'
     );
 }
 
-export function RecipeCardNotes({ card }: { card: RecipeCard }) {
-    const sections = [
-        { heading: 'Do ahead', lines: card.doAhead },
-        { heading: "Cook's notes", lines: card.notes?.tips },
-        { heading: 'Why it works', lines: card.notes?.whyItWorks },
-        { heading: 'Storing and reheating', lines: card.notes?.storage },
-        { heading: 'Safe kitchen', lines: card.notes?.safety },
-    ];
-
-    return sections.map(({ heading, lines }) => lines?.length ? (
-        <section key={heading} className="space-y-4">
+function CardNoteSection({ heading, lines }: { heading: string; lines?: readonly string[] }) {
+    return lines?.length ? (
+        <section className="space-y-4">
             <h3 className={sectionHeading}>{heading}</h3>
             <ul className={`list-disc space-y-2 pl-5 ${cardText}`}>
                 {lines.map((line, index) => <li key={index}>{line}</li>)}
             </ul>
         </section>
-    ) : null);
+    ) : null;
+}
+
+export function RecipeCardStorage({ card }: { card: RecipeCard }) {
+    return <CardNoteSection heading="Storing and reheating" lines={card.notes?.storage} />;
+}
+
+export function RecipeCardNotes({ card }: { card: RecipeCard }) {
+    return (
+        <>
+            <CardNoteSection heading="Do ahead" lines={card.doAhead} />
+            <CardNoteSection heading="Cook's notes" lines={card.notes?.tips} />
+            <CardNoteSection heading="Why it works" lines={card.notes?.whyItWorks} />
+            <RecipeCardStorage card={card} />
+            <CardNoteSection heading="Safe kitchen" lines={card.notes?.safety} />
+        </>
+    );
 }
 
 export function RecipeCardNutrition({ card, recipe }: { card: RecipeCard; recipe: Recipe }) {

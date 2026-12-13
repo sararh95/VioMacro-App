@@ -10,12 +10,13 @@ import RecipeThumb from './RecipeThumb';
 interface RecipeDetailProps {
     recipe: Recipe;
     plannedMeals?: number;
+    plannedWeekStart?: string;
     initialPortions?: number;
     onClose: () => void;
     onStartCooking: (servings: number) => void;
 }
 
-export default function RecipeDetail({ recipe, plannedMeals, initialPortions, onClose, onStartCooking }: RecipeDetailProps) {
+export default function RecipeDetail({ recipe, plannedMeals, plannedWeekStart, initialPortions, onClose, onStartCooking }: RecipeDetailProps) {
     const { card } = recipe;
     const scalableCard = !!card && batchBehavior(recipe) === 'scales';
     const baseServings = card ? cardBaseServings(recipe) : recipeServings(recipe.servings);
@@ -100,6 +101,7 @@ export default function RecipeDetail({ recipe, plannedMeals, initialPortions, on
                                     savedServings={baseServings}
                                     originalSize={originalSize}
                                     plannedMeals={plannedMeals}
+                                    plannedWeekStart={plannedWeekStart}
                                     onPortionsChange={scalableCard ? size => setServings(clampPortions(size)) : undefined}
                                     mealType={recipe.mealType || card.mealType}
                                     tags={recipe.tags}

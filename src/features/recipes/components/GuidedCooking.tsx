@@ -5,7 +5,7 @@ import { SmartText } from '../../../shared/smart-text';
 import { formatIngredientAmount, recipeServings } from '../../../shared/ingredients';
 import { batchBehavior, cardBaseServings, cardSizeToMark, clampPortions } from '../card-view/portions';
 import { formatCardIngredients, RecipeCardIngredients } from '../card-view/RecipeCardIngredients';
-import { CardBatchNotice, CardStepSize } from '../card-view/RecipeCardSections';
+import { CardBatchNotice, CardPortionLimitNotice, CardStepSize, RecipeCardStorage } from '../card-view/RecipeCardSections';
 import RecipeThumb from './RecipeThumb';
 
 interface GuidedCookingProps {
@@ -13,9 +13,10 @@ interface GuidedCookingProps {
     onExit: () => void;
     servings?: number;
     plannedMeals?: number;
+    plannedWeekStart?: string;
 }
 
-export default function GuidedCooking({ recipe, onExit, servings, plannedMeals }: GuidedCookingProps) {
+export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, plannedWeekStart }: GuidedCookingProps) {
     const steps = recipe.instructions?.map((inst, i) => ({
         title: `Step ${i + 1}`,
         desc: inst.step,
@@ -129,9 +130,11 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals }
                 </div>
             </header>
 
-            {card && !scalableCard && (
-                <CardBatchNotice plannedMeals={plannedMeals} savedServings={cardBase} className="px-6 py-3" />
-            )}
+            {card && (scalableCard ? (
+                <CardPortionLimitNotice plannedMeals={plannedMeals} plannedWeekStart={plannedWeekStart} guided className="px-6 py-3" />
+            ) : (
+                <CardBatchNotice plannedMeals={plannedMeals} plannedWeekStart={plannedWeekStart} savedServings={cardBase} className="px-6 py-3" />
+            ))}
 
             {/* Main Content Area */}
             {steps.length === 0 ? (
@@ -189,7 +192,7 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals }
                             {cardIngredients ? (
                                 <RecipeCardIngredients ingredients={cardIngredients} originalSize={originalSize} guided />
                             ) : (
-                                <ul className="space-y-3 max-h-40 overflow-y-auto pr-2">
+                                <ul className="space-y-3 max-h-[max(10rem,40vh)] overflow-y-auto pr-2">
                                     {allIngredients?.map((ing, i) => (
                                         <li key={i} className="flex justify-between items-center text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-white/5 pb-2 last:border-0 last:pb-0">
                                             <span className="font-medium text-sm">{ing.item}</span>
@@ -199,6 +202,12 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals }
                                 </ul>
                             )}
                         </div>
+
+                        {card && !!card.notes?.storage?.length && currentStep === steps.length - 1 && (
+                            <div className="mb-8">
+                                <RecipeCardStorage card={card} />
+                            </div>
+                        )}
 
                         {/* Integrated Timer Widget */}
                         {step.duration > 0 &&

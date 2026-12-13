@@ -5,7 +5,7 @@ const directFields = ['title', 'description', 'mealType', 'tags', 'servings', 'i
 const macros = ['calories', 'protein', 'carbs', 'fat'] as const;
 const allowedRecordFields = new Set<string>([
     'card', ...directFields, 'cookTime', ...macros, 'source', 'imageUrl',
-    'folders', 'isFavorite', 'createdAt', 'updatedAt', 'embedding',
+    'folders', 'isFavorite', 'createdAt', 'updatedAt', 'embedding', 'micronutrients',
 ]);
 
 function isMap(value: unknown): value is Record<string, unknown> {
