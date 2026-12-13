@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
 import { type GroceryItem } from './shoppingService';
-import { parseGroceryInput, formatGroceryAmount } from '../../shared/ingredients';
+import { parseGroceryInput, formatGroceryAmount, formatSizedIngredientName } from '../../shared/ingredients';
 import { formatDateKey, tryParseLocalDateKey } from '../../shared/date-utils';
 
 export default function ShoppingList() {
@@ -209,7 +209,7 @@ export default function ShoppingList() {
                                             </button>
                                             <div className="flex-1">
                                                 <h4 className={`font-medium ${item.isChecked ? 'line-through text-text-secondary' : 'text-white'}`}>
-                                                    {item.name}
+                                                    {formatSizedIngredientName(item.quantity, item.unit, item.name)}
                                                 </h4>
                                                 <p className="text-xs text-text-secondary">{formatGroceryAmount(item.quantity, item.unit)}</p>
                                             </div>

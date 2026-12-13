@@ -5419,8 +5419,8 @@ test.describe('G8 VM037 equivalent package identity through normal grocery workf
       expect.soft(oneRendered).toEqual(expect.arrayContaining([
         { name: 'Tomatoes', amount: '1 can (14 oz)', checked: false },
         { name: 'Tomatoes', amount: '1 (28 oz) can', checked: false },
-        { name: 'Rice', amount: '3/4 cups', checked: false },
-        { name: 'G8 manual sentinel', amount: '7 1/8 can (14 oz)', checked: true },
+        { name: 'Rice', amount: '3/4 cup', checked: false },
+        { name: 'G8 manual sentinel', amount: '7 1/8 cans (14 oz)', checked: true },
         { name: 'G8 legacy sentinel', amount: '2 3/4 (28 oz) cans', checked: false },
       ]));
 
@@ -5452,7 +5452,7 @@ test.describe('G8 VM037 equivalent package identity through normal grocery workf
         { name: 'Tomatoes', amount: '3 cans (14 oz)', checked: false },
         { name: 'Tomatoes', amount: '2 (28 oz) cans', checked: false },
         { name: 'Rice', amount: '3 3/4 cups', checked: false },
-        { name: 'G8 manual sentinel', amount: '7 1/8 can (14 oz)', checked: true },
+        { name: 'G8 manual sentinel', amount: '7 1/8 cans (14 oz)', checked: true },
         { name: 'G8 legacy sentinel', amount: '2 3/4 (28 oz) cans', checked: false },
       ]));
       expect((await getDoc(recipeRef)).data()).toEqual(originalRecipe);
@@ -5545,7 +5545,7 @@ test.describe('G8 VM037 equivalent package identity through normal grocery workf
           { name: 'Size control tomatoes', amount: '1 can (14 oz)', checked: false },
           { name: 'Name control chickpeas', amount: '1 can (14 oz)', checked: false },
           { name: 'Count control tomatoes', amount: '1 stick (14 oz)', checked: false },
-          { name: 'G8 manual sentinel', amount: '7 1/8 can (14 oz)', checked: true },
+          { name: 'G8 manual sentinel', amount: '7 1/8 cans (14 oz)', checked: true },
           { name: 'G8 legacy sentinel', amount: '2 3/4 (28 oz) cans', checked: false },
         ]));
         expect((await getDoc(recipeRef)).data()).toEqual(originalRecipe);
@@ -9465,7 +9465,7 @@ test.describe('1.0 G19 Every form ingredient reaches the list', () => {
     await expect(page.getByRole('button', { name: 'Mark as purchased: G19 Salt', exact: true })).toBeVisible();
     await expect(g19Amount(page, 'G19 Salt')).toHaveText('to taste');
     await expect(g19Amount(page, 'G19 Pepper')).toHaveText('pinch');
-    await expect(g19Amount(page, 'G19 Rice')).toHaveText('1/2 cups');
+    await expect(g19Amount(page, 'G19 Rice')).toHaveText('1/2 cup');
     await expect(page.getByText('G19 Flour')).toHaveCount(0);
   });
 

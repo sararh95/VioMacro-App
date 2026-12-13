@@ -237,7 +237,7 @@ test('VM047: unchanged measures, qualitative words and unknown units are retaine
         assert.equal(formatGroceryAmount(1, unit), `1 ${unit}`, unit);
     }
     for (const unit of ['pinch', 'a dash', 'to taste', 'as needed']) assert.equal(formatGroceryAmount(1, unit), unit);
-    for (const quantity of [0, 0.5, 1.25, 2, 2.75]) assert.equal(formatGroceryAmount(quantity, 'cups'), `${formatQuantity(quantity)} cups`);
+    for (const quantity of [0, 0.5, 1.25, 2, 2.75]) assert.equal(formatGroceryAmount(quantity, 'cups'), quantity === 0.5 ? '1/2 cup' : `${formatQuantity(quantity)} cups`);
 });
 
 test('VM047: singular display does not mutate totals, identity or original recipe wording', () => {
@@ -384,7 +384,7 @@ test('1.0 G19 N8: a blank quantity with a qualitative unit is 1 x that unit and 
         assert.deepEqual(parse(ingredient), { min: 1, max: 1, unit: unit.trim(), quantityText: '', separator: '', qualitative: true }, unit);
         // Planned twice: still one line, never 2 x "to taste".
         assert.deepEqual(aggregate([{ ingredient, factor: 0.25 }, { ingredient, factor: 0.25 }]),
-            { items: [{ name: 'Salt', quantity: 1, unit: unit.trim().toLowerCase(), aisle: 'Other' }], skippedCount: 0 }, unit);
+            { items: [{ name: 'Salt', quantity: 1, unit: unit.trim().toLowerCase(), aisle: 'Pantry' }], skippedCount: 0 }, unit);
     }
 });
 
@@ -392,7 +392,7 @@ test('1.0 G19 B16: a zero quantity with a qualitative unit is 1 x that unit, not
     for (const quantity of ['0', 0, '0.0']) {
         const ingredient = { item: 'Salt', quantity, unit: 'to taste' };
         assert.deepEqual(parse(ingredient), { min: 1, max: 1, unit: 'to taste', quantityText: '', separator: '', qualitative: true }, JSON.stringify(quantity));
-        assert.deepEqual(aggregate([{ ingredient, factor: 5 }]), { items: [{ name: 'Salt', quantity: 1, unit: 'to taste', aisle: 'Other' }], skippedCount: 0 });
+        assert.deepEqual(aggregate([{ ingredient, factor: 5 }]), { items: [{ name: 'Salt', quantity: 1, unit: 'to taste', aisle: 'Pantry' }], skippedCount: 0 });
         // The one text that changes: recipe views showed "0 to taste" for a saved zero.
         assert.equal(format(ingredient), 'to taste');
         assert.equal(format(ingredient, 3), 'to taste');
@@ -439,7 +439,7 @@ test('1.0 G19 N8: a blank quantity is still skipped without a qualitative unit, 
     assert.deepEqual(parse(pinches), { min: 2, max: 2, unit: 'Pinch', quantityText: '2', separator: '', qualitative: false });
     assert.equal(format(pinches, 2), '4 Pinch');
     assert.deepEqual(aggregate([{ ingredient: pinches, factor: 0.5 }, { ingredient: pinches, factor: 0.5 }]),
-        { items: [{ name: 'Salt', quantity: 2, unit: 'pinch', aisle: 'Other' }], skippedCount: 0 });
+        { items: [{ name: 'Salt', quantity: 2, unit: 'pinch', aisle: 'Pantry' }], skippedCount: 0 });
 });
 
 test('1.0 G19 N8: recipe views show a form-made qualitative ingredient with the same words at every serving size', () => {
@@ -472,11 +472,11 @@ test('1.0 G19 GA11: quick add reads common short forms and a unit word with one 
         ['3 tbsps butter', 'butter', 3, 'tbsp', 'Dairy'],
         ['2 tsps sugar', 'sugar', 2, 'tsp', 'Pantry'],
         ['1 lb. ground beef', 'ground beef', 1, 'lbs', 'Proteins'],
-        ['1 tsp. salt', 'salt', 1, 'tsp', 'Other'],
+        ['1 tsp. salt', 'salt', 1, 'tsp', 'Pantry'],
         ['8 oz. cheese', 'cheese', 8, 'oz', 'Dairy'],
         ['2 Tbsp. flour', 'flour', 2, 'tbsp', 'Pantry'],
         ['1 bunch cilantro', 'cilantro', 1, 'bunches', 'Produce'],
-        ['2 bunches kale', 'kale', 2, 'bunches', 'Other'],
+        ['2 bunches kale', 'kale', 2, 'bunches', 'Produce'],
         ['1 head lettuce', 'lettuce', 1, 'heads', 'Produce'],
         ['2 heads garlic', 'garlic', 2, 'heads', 'Produce'],
     ] as const) {
