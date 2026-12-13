@@ -207,7 +207,7 @@ export function aggregateIngredients(entries: { ingredient: IngredientInput; fac
 
 export function guessAisle(name: string): string {
     const words = name.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-    if (/\b(?:black pepper|white pepper|peppercorns?|peanut butter|almond butter|canned|spices?)\b/.test(words)) return 'Pantry';
+    if (/\b(?:black pepper|white pepper|peppercorns?|peanut butter|almond butter|canned|spices?|oils?|vinegars?|powders?|pastes?|broths?|stocks?|sweeteners?|extracts?|sauces?)\b/.test(words)) return 'Pantry';
     // These are food families (blueberry/berries, whitefish, walnuts), rather
     // than arbitrary substring matches such as "egg" inside "eggplant".
     if (/\b[a-z]*(?:berry|berries)\b/.test(words)) return 'Produce';
@@ -241,17 +241,76 @@ const grocerySingularUnits: Record<string, string> = {
     pounds: 'pound', lbs: 'lb', ounces: 'ounce', milliliters: 'milliliter', liters: 'liter',
     cloves: 'clove', eggs: 'egg', pieces: 'piece', pcs: 'pc', units: 'unit', sticks: 'stick',
     cans: 'can', slices: 'slice', stalks: 'stalk', heads: 'head', bunches: 'bunch',
+    pinches: 'pinch', sprigs: 'sprig', leaves: 'leaf', envelopes: 'envelope',
 };
+
+const sizeNouns: Record<string, string> = {
+    eggs: 'egg', 'egg yolks': 'egg yolk', 'egg whites': 'egg white', onions: 'onion', lemons: 'lemon', limes: 'lime',
+    oranges: 'orange', avocados: 'avocado', potatoes: 'potato', 'sweet potatoes': 'sweet potato', tomatoes: 'tomato',
+    cucumbers: 'cucumber', carrots: 'carrot', shallots: 'shallot', apples: 'apple', bananas: 'banana', pears: 'pear',
+    peaches: 'peach', 'bell peppers': 'bell pepper',
+};
+
+function numberForms(singularWords: Record<string, string>) {
+    return new Map(Object.entries(singularWords).flatMap(([plural, singular]) => {
+        const forms = { singular, plural };
+        return [[singular, forms], [plural, forms]] as const;
+    }));
+}
+
+const unitNumberForms = numberForms(grocerySingularUnits);
+const sizeNounNumberForms = numberForms(sizeNouns);
+
+function numberWord(word: string, quantity: number, forms: ReadonlyMap<string, { singular: string; plural: string }>): string {
+    const pair = forms.get(word.toLowerCase());
+    if (!pair) return word;
+    const target = quantity > 0 && quantity <= 1 ? pair.singular : pair.plural;
+    if (target === word.toLowerCase()) return word;
+
+    // Only the final word changes in a name like "Egg Yolks".
+    const start = word.lastIndexOf(' ') + 1;
+    const ending = word.slice(start);
+    let replacement = target.slice(target.lastIndexOf(' ') + 1);
+    if (ending === ending.toUpperCase()) replacement = replacement.toUpperCase();
+    else if (ending[0] === ending[0].toUpperCase()) replacement = replacement[0].toUpperCase() + replacement.slice(1);
+    return word.slice(0, start) + replacement;
+}
+
+const kitchenUnitWord = /^(\s*(?:\([^)]*\)\s*|\[[^\]]*\]\s*)?(?:(?:large|medium|small)\s+)?(?:(?:loosely|lightly|firmly|filled|packed|heaping|level|scant|generous)\s+)*)([a-z]+)\b(?!-)/i;
+
+export function formatKitchenUnit(quantity: number, unit: string): string {
+    if (typeof unit !== 'string') return unit;
+    return unit.replace(kitchenUnitWord, (_match, prefix: string, word: string) => {
+        // Keep short forms as written while retaining the existing labels for saved lbs and pcs.
+        if (/^(?:lb|pc)$/i.test(word)) return prefix + word;
+        return prefix + numberWord(word, quantity, unitNumberForms);
+    });
+}
+
+export function isSizeOnlyUnit(unit: string): boolean {
+    return typeof unit === 'string' && /^(?:large|medium|small|extra-large|jumbo)(?:\s*(?:\([^()]*\)|\[[^\]]*\]))?$/i.test(unit.trim());
+}
+
+export function formatSizedIngredientName(quantity: number, unit: string, item: string): string {
+    if (typeof item !== 'string' || !isSizeOnlyUnit(unit)) return item;
+    const boundary = item.search(/[,([]/);
+    const name = boundary === -1 ? item : item.slice(0, boundary);
+    const noun = name.trim();
+    const shownQuantity = scalar(formatQuantity(quantity)) ?? quantity;
+    const display = numberWord(noun, shownQuantity, sizeNounNumberForms);
+    return display === noun ? item : name.replace(noun, display) + item.slice(name.length);
+}
+
+const metricWhole = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 0 });
+const metricTenths = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 1 });
+const metricHundredths = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 2 });
 
 export function formatGroceryAmount(quantity: number, unit: string): string {
     if (quantity === 1 && qualitativeUnit.test(unit)) return unit;
-    const displayUnit = quantity === 1 && typeof unit === 'string' ? unit.replace(/^(\s*(?:\([^)]*\)\s*)?)([a-z]+)\b/i, (match, prefix, word) => {
-        const key = word.toLowerCase();
-        if (!Object.hasOwn(grocerySingularUnits, key)) return match;
-        let singular = grocerySingularUnits[key];
-        if (word === word.toUpperCase()) singular = singular.toUpperCase();
-        else if (word[0] === word[0].toUpperCase()) singular = singular[0].toUpperCase() + singular.slice(1);
-        return `${prefix}${singular}`;
-    }) : unit;
-    return `${formatQuantity(quantity)} ${displayUnit}`;
+    const metric = typeof unit === 'string' && Number.isFinite(quantity) && unit.trim().toLowerCase();
+    if (metric === 'g' || metric === 'ml') return `${(quantity < 10 ? metricTenths : metricWhole).format(quantity)} ${unit}`;
+    if (metric === 'kg' || metric === 'l') return `${metricHundredths.format(quantity)} ${unit}`;
+
+    const amount = formatQuantity(quantity);
+    return `${amount} ${formatKitchenUnit(scalar(amount) ?? quantity, unit)}`;
 }

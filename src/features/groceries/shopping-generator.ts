@@ -1,6 +1,7 @@
 import { type MealPlan } from '../meal-planning/planService';
 import { type Recipe, getRecipe } from '../recipes/recipeService';
 import { replaceGeneratedGroceryItems } from './shoppingService';
+import type { CardGroceryEntry } from './card-groceries';
 
 import { aggregateIngredients, recipeServings, type IngredientInput } from '../../shared/ingredients';
 
@@ -51,6 +52,8 @@ export async function generateGroceryList(userId: string, weekPlan: MealPlan):
 
         // Keep legacy contributions in meal order, and buy each card's batch once.
         const entries: { ingredient: IngredientInput; factor: number }[] = [];
+        const cardEntries: CardGroceryEntry[] = [];
+        const cardGroceries = plannedRecipes.some(recipe => recipe?.card) ? await import('./card-groceries') : undefined;
         // N6: a planned meal whose recipe was deleted adds nothing. Count those
         // meals so the Planner can say so. An id that can never be a recipe
         // (see isRecipeDocumentId) is skipped without a word, as before.
@@ -62,12 +65,14 @@ export async function generateGroceryList(userId: string, weekPlan: MealPlan):
                 if (isRecipeDocumentId(id)) missingRecipeMeals++;
                 continue;
             }
-            if (recipe.card) {
+            if (recipe.card && cardGroceries) {
                 const meals = recipeMealCounts.get(id);
                 if (meals === undefined) continue;
-                const { cardGroceryEntries } = await import('./card-groceries');
-                const { entries: cardEntries, skippedCount } = cardGroceryEntries(recipe, meals);
-                for (const entry of cardEntries) entries.push(entry);
+                const { entries: additions, skippedCount } = cardGroceries.cardGroceryEntries(recipe, meals);
+                for (const entry of additions) {
+                    entries.push(entry);
+                    cardEntries.push(entry);
+                }
                 skippedCardIngredients += skippedCount;
                 recipeMealCounts.delete(id);
                 continue;
@@ -75,6 +80,7 @@ export async function generateGroceryList(userId: string, weekPlan: MealPlan):
             const factor = 1 / recipeServings(recipe.servings);
             for (const ingredient of recipe.ingredients || []) entries.push({ ingredient, factor });
         }
+        cardGroceries?.useCommonCardMetric(cardEntries);
         const { items: totals, skippedCount: skippedByAggregate } = aggregateIngredients(entries);
         const skippedCount = skippedCardIngredients + skippedByAggregate;
         // The count is in the result only when there is something to say.

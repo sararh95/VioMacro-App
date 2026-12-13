@@ -1,4 +1,4 @@
-import { formatQuantity, parseIngredientAmount, recipeServings } from '../../../shared/ingredients';
+import { formatKitchenUnit, formatQuantity, formatSizedIngredientName, isSizeOnlyUnit, parseIngredientAmount, recipeServings } from '../../../shared/ingredients';
 import type { Ingredient, Recipe, RecipeCard } from '../recipeService';
 
 export function batchBehavior(value: Recipe | RecipeCard): 'base' | 'fixed' | 'scales' {
@@ -37,8 +37,8 @@ const exactTolerance = 1e-9;
 const alternateFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const smallAlternateFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
-function scalePlainAmount(ingredient: Ingredient, factor: number): string | undefined {
-    if (compoundUnit.test(ingredient.unit)) return;
+function scalePlainAmount(ingredient: Ingredient, factor: number) {
+    if (compoundUnit.test(ingredient.unit) && !isSizeOnlyUnit(ingredient.unit)) return;
     const quantity = ingredient.quantity.trim();
     const qualifier = quantity.match(amountQualifier);
     const parsed = parseIngredientAmount({ ...ingredient, quantity: quantity.slice(qualifier?.[0].length ?? 0) });
@@ -56,7 +56,7 @@ function scalePlainAmount(ingredient: Ingredient, factor: number): string | unde
     if (rounded === 0 || difference > actual * 0.10 + exactTolerance) return;
 
     const word = difference <= exactTolerance ? qualifier?.[1] : 'about';
-    return [word, formatQuantity(rounded), ingredient.unit].filter(Boolean).join(' ');
+    return { text: [word, formatQuantity(rounded), formatKitchenUnit(rounded, ingredient.unit)].filter(Boolean).join(' '), quantity: rounded };
 }
 
 export function formatCardIngredientLine(
@@ -92,7 +92,8 @@ export function formatCardIngredientLine(
     }
     const plain = scalePlainAmount(ingredient, factor);
     if (plain) {
-        return [plain, scaledAlternate && '(' + scaledAlternate + ')', ingredient.item].filter(Boolean).join(' ');
+        const item = formatSizedIngredientName(plain.quantity, ingredient.unit, ingredient.item);
+        return [plain.text, scaledAlternate && '(' + scaledAlternate + ')', item].filter(Boolean).join(' ');
     }
     const source = saved && savedServings === cardServings ? 'card' : 'saved';
     const wording = primary + ' for ' + savedServings;
