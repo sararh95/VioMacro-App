@@ -205,7 +205,7 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
 
                         {card && !!card.notes?.storage?.length && currentStep === steps.length - 1 && (
                             <div className="mb-8">
-                                <RecipeCardStorage card={card} />
+                                <RecipeCardStorage card={card} originalSize={portions !== card.servings ? originalSize : undefined} />
                             </div>
                         )}
 

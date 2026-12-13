@@ -20,7 +20,7 @@ export function CardBatchNotice({ plannedMeals, plannedWeekStart, savedServings,
     const batches = Math.ceil(plannedMeals / savedServings);
     return (
         <p className={`${cardText} text-sm ${className}`}>
-            {plannedMeals} meals of this recipe are planned {plannedWeekLabel(plannedWeekStart)}. It makes {savedServings} servings: make it {batches} times.
+            {plannedMeals} meals of this recipe are planned {plannedWeekLabel(plannedWeekStart)}. It makes {savedServings} {savedServings === 1 ? 'serving' : 'servings'}: make it {batches} times.
         </p>
     );
 }
@@ -67,7 +67,7 @@ export function RecipeCardSummary({ card, description, servings, savedServings, 
                     {onPortionsChange && (
                         <button type="button" className={portionButton} aria-label="Decrease servings" disabled={servings <= 1} onClick={() => onPortionsChange(servings - 1)}>-</button>
                     )}
-                    <span className="font-bold text-black dark:text-white">{servings} servings</span>
+                    <span className="font-bold text-black dark:text-white">{servings} {servings === 1 ? 'serving' : 'servings'}</span>
                     {onPortionsChange && (
                         <button type="button" className={portionButton} aria-label="Increase servings" disabled={servings >= 7} onClick={() => onPortionsChange(servings + 1)}>+</button>
                     )}
@@ -150,10 +150,13 @@ export function RecipeCardTimes({ times, cookTime }: { times: RecipeCard['times'
     );
 }
 
-function CardNoteSection({ heading, lines }: { heading: string; lines?: readonly string[] }) {
+function CardNoteSection({ heading, lines, originalSize }: { heading: string; lines?: readonly string[]; originalSize?: number }) {
     return lines?.length ? (
         <section className="space-y-4">
             <h3 className={sectionHeading}>{heading}</h3>
+            {originalSize !== undefined && lines.some(hasCardSizeNumber) && (
+                <p className={`${cardText} text-sm`}>These notes are written for {originalSize} portions.</p>
+            )}
             <ul className={`list-disc space-y-2 pl-5 ${cardText}`}>
                 {lines.map((line, index) => <li key={index}>{line}</li>)}
             </ul>
@@ -161,8 +164,8 @@ function CardNoteSection({ heading, lines }: { heading: string; lines?: readonly
     ) : null;
 }
 
-export function RecipeCardStorage({ card }: { card: RecipeCard }) {
-    return <CardNoteSection heading="Storing and reheating" lines={card.notes?.storage} />;
+export function RecipeCardStorage({ card, originalSize }: { card: RecipeCard; originalSize?: number }) {
+    return <CardNoteSection heading="Storing and reheating" lines={card.notes?.storage} originalSize={originalSize} />;
 }
 
 export function RecipeCardNotes({ card }: { card: RecipeCard }) {

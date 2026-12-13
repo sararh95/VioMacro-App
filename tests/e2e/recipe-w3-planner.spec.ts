@@ -189,7 +189,7 @@ async function expectFreezeNotes(page: Page, week: Date, counts: number[], messa
 }
 
 const closeDetail = (page: Page) => page.getByRole('button', { name: 'Close recipe details', exact: true });
-const servings = (detail: Locator) => detail.getByText(/^\d+ servings$/);
+const servings = (detail: Locator) => detail.getByText(/^\d+ servings?$/);
 
 async function openBatchDetail(page: Page, week: Date) {
     await mealHeading(dayColumn(page, week, 0), batch.card.title).click();
@@ -475,7 +475,7 @@ test.describe('recipe-w3-planner fix round', () => {
 
         await first.click();
         await releaseRecipeRead(page, batchRecipeId);
-        await expect(servings(detail)).toHaveText('1 servings');
+        await expect(servings(detail)).toHaveText('1 serving');
         await close.click();
         await expect(close).toBeHidden();
         await second.click();
