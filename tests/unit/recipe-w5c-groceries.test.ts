@@ -175,3 +175,37 @@ test('W5c-B U8 fixed groceries fall back to the card servings', () => {
     Reflect.deleteProperty(recipe, 'servings');
     assert.equal(cardGroceryEntries(recipe, 6).entries[0]?.factor, 2);
 });
+
+test('W5c-B U9 grocery kitchen amounts round up to fractions', () => {
+    assert.deepEqual([
+        formatGroceryAmount(0.16, 'tsp'), formatGroceryAmount(0.07, 'cup'), formatGroceryAmount(0.29, 'tsp'),
+        formatGroceryAmount(1.14, 'tsp'), formatGroceryAmount(2.48, 'cups'), formatGroceryAmount(2.5, 'cups'),
+        formatGroceryAmount(0.5, 'cups'), formatGroceryAmount(0.99, 'cups'),
+        formatGroceryAmount(10 / 3, 'tsp'), formatGroceryAmount(Number.MIN_VALUE, 'tsp'),
+    ], ['1/4 tsp', '1/8 cup', '1/3 tsp', '1 1/4 tsp', '2 1/2 cups', '2 1/2 cups', '1/2 cup', '1 cup', '3 1/3 tsp', '1/8 tsp']);
+});
+
+test('W5c-B U10 grocery aisles distinguish fresh herbs, pantry goods, produce and dairy', () => {
+    assert.equal(guessAisle('fresh thyme sauce'), 'Produce', 'Fresh herbs take precedence over sauce');
+    const aisles = {
+        Produce: [
+            'fresh thyme', 'fresh oregano', 'fresh rosemary', 'fresh basil', 'fresh parsley', 'fresh cilantro',
+            'fresh mint', 'fresh dill', 'fresh sage', 'fresh chives', 'fresh ginger', 'garlic', 'celery', 'mushrooms',
+            'romaine', 'kiwi', 'scallions', 'raw pineapple chunks', 'cucumbers', 'zucchini', 'cabbage', 'broccoli',
+            'cauliflower', 'kale', 'mango', 'peaches', 'pears', 'grapes', 'ginger',
+        ],
+        Pantry: [
+            'garlic powder', 'avocado oil', 'apple cider vinegar', 'tomato paste', 'monk fruit sweetener',
+            'unsalted chicken broth', 'vegetable stock', 'vanilla extract', 'soy sauce', 'fine salt', 'potato starch',
+            'cornstarch', 'unflavored powdered gelatin', 'mild Dijon mustard', 'Maria cookies', 'crackers', 'pure allulose',
+            'food-grade sodium citrate', 'ground cumin', 'coriander', 'turmeric', 'sweet paprika', 'achiote', 'cinnamon',
+            'nutmeg', 'cardamom', 'cayenne', 'allspice', 'dried thyme leaves', 'dried bay, whole', 'dried oregano leaves',
+            'ground ginger',
+        ],
+        Proteins: ['ground beef', 'ground turkey', 'chicken thighs'],
+        Dairy: ['salted butter', 'whole milk', 'Parmesan', 'cotija', 'low-moisture mozzarella', 'ghee',
+            'feta', 'ricotta', 'cheddar', 'kefir'],
+    };
+    const expected = Object.entries(aisles).flatMap(([aisle, names]) => names.map(name => [name, aisle]));
+    assert.deepEqual(expected.map(([name]) => [name, guessAisle(name)]), expected);
+});
