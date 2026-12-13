@@ -207,19 +207,22 @@ export function aggregateIngredients(entries: { ingredient: IngredientInput; fac
 
 export function guessAisle(name: string): string {
     const words = name.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-    if (/\bfresh\b/.test(words) && /\b(?:(?:thyme|oregano|basil|parsley|cilantro|mint|dill|sage|chive|ginger)s?|rosemary|rosemaries)\b/.test(words)) return 'Produce';
-    if (/\b(?:black pepper|white pepper|peppercorns?|peanut butter|almond butter|canned|spices?|oils?|vinegars?|powders?|pastes?|broths?|stocks?|sweeteners?|extracts?|sauces?)\b/.test(words)) return 'Pantry';
-    if (/\b(?:salts?|(?:corn)?starch(?:es)?|gelatins?|mustards?|cookies?|crackers?|alluloses?|citrates?|cumins?|corianders?|turmerics?|paprikas?|achiotes?|cinnamons?|nutmegs?|cardamoms?|cayennes?|allspices?|dried|ground gingers?)\b/.test(words)) return 'Pantry';
+    if (/\bfresh\b/.test(words) && /\b(?:(?:thyme|oregano|basil|parsley|cilantro|coriander|mint|dill|sage|chive|ginger)s?|rosemary|rosemaries)\b/.test(words)) return 'Produce';
+    if (/\b(?:yogurts?|kefirs?)\b/.test(words)) return 'Dairy';
+    if (/\b(?:black pepper|white pepper|peppercorns?|peanut butter|almond butter|canned|spices?|oils?|vinegars?|powders?|pastes?|broths?|stocks?|sweeteners?|extracts?|sauces?|soups?|seeds?|crushed tomatoes|coconut milk|ground cloves?|honey|baking soda|bay leaves)\b/.test(words)) return 'Pantry';
+    if (/\b(?:cumins?|corianders?|turmerics?|paprikas?|achiotes?|cinnamons?|nutmegs?|cardamoms?|cayennes?|allspices?|dried|ground (?:ginger|thyme|basil|parsley|rosemary|oregano)s?)\b/.test(words)) return 'Pantry';
     // These are food families (blueberry/berries, whitefish, walnuts), rather
     // than arbitrary substring matches such as "egg" inside "eggplant".
     if (/\b[a-z]*(?:berry|berries)\b/.test(words)) return 'Produce';
     if (/\b(?:apples?|bananas?|spinach|avocados?|fruits?|vegetables?|lemons?|limes?|onions?|garlic|tomatoes|tomato|potatoes|potato|carrots?|peppers?|cilantro|herbs?|lettuce|salad|berries|blueberries|strawberries|raspberries|eggplants?)\b/.test(words)) return 'Produce';
     if (/\b(?:celery|celeries|mushrooms?|romaines?|kiwis?|scallions?|pineapples?|cucumbers?|zucchinis?|cabbages?|broccolis?|cauliflowers?|kales?|mango(?:e?s)?|peach(?:es)?|pears?|grapes?|gingers?)\b/.test(words)) return 'Produce';
+    if (/\b(?:greens|shallots?|oranges?|thymes?|basils?|parsleys?|rosemary|rosemaries|oreganos?)\b/.test(words)) return 'Produce';
     if (/\b[a-z]*fish\b/.test(words)) return 'Proteins';
-    if (/\b(?:chicken|beef|pork|tofu|eggs?|fish|salmon|tuna|steak|turkey|meat|sausages?|bacon)\b/.test(words)) return 'Proteins';
-    if (/\b(?:oatmeal|[a-z]*nuts?|[a-z]*beans?|[a-z]*seeds?)\b/.test(words)) return 'Pantry';
+    if (/\b(?:chicken|beef|pork|tofu|eggs?|fish|salmon|tuna|steak|turkey|meat|sausages?|bacon|shrimps?)\b/.test(words)) return 'Proteins';
+    if (/\b(?:salts?|(?:corn)?starch(?:es)?|gelatins?|mustards?|cookies?|crackers?|alluloses?|citrates?)\b/.test(words)) return 'Pantry';
+    if (/\b(?:oatmeal|almonds?|[a-z]*nuts?|[a-z]*beans?|[a-z]*seeds?)\b/.test(words)) return 'Pantry';
     if (/\b(?:rice|pasta|bread|cereal|oats?|quinoa|flour|sugar|oils?|sauces?|cans?|beans?|lentils?|nuts?|seeds?)\b/.test(words)) return 'Pantry';
-    if (/\b(?:milk|cheese|yogurt|butter|cream|mozzarellas?|parmesans?|cotijas?|ghees?|fetas?|ricottas?|cheddars?|kefirs?)\b/.test(words)) return 'Dairy';
+    if (/\b(?:milk|cheese|butter|cream|mozzarellas?|parmesans?|cotijas?|ghees?|fetas?|ricottas?|cheddars?)\b/.test(words)) return 'Dairy';
     return 'Other';
 }
 
@@ -251,7 +254,7 @@ const sizeNouns: Record<string, string> = {
     eggs: 'egg', 'egg yolks': 'egg yolk', 'egg whites': 'egg white', onions: 'onion', lemons: 'lemon', limes: 'lime',
     oranges: 'orange', avocados: 'avocado', potatoes: 'potato', 'sweet potatoes': 'sweet potato', tomatoes: 'tomato',
     cucumbers: 'cucumber', carrots: 'carrot', shallots: 'shallot', apples: 'apple', bananas: 'banana', pears: 'pear',
-    peaches: 'peach', 'bell peppers': 'bell pepper',
+    peaches: 'peach', 'bell peppers': 'bell pepper', tortillas: 'tortilla', 'flour tortillas': 'flour tortilla',
 };
 
 function numberForms(singularWords: Record<string, string>) {
@@ -291,7 +294,8 @@ export function formatKitchenUnit(quantity: number, unit: string): string {
 }
 
 export function isSizeOnlyUnit(unit: string): boolean {
-    return typeof unit === 'string' && /^(?:large|medium|small|extra-large|jumbo)(?:\s*(?:\([^()]*\)|\[[^\]]*\]))?$/i.test(unit.trim());
+    return typeof unit === 'string' && !/\p{N}/u.test(unit)
+        && /^(?:large|medium|small|extra-large|jumbo)(?:\s*(?:\([^()]*\)|\[[^\]]*\]))?$/i.test(unit.trim());
 }
 
 export function formatSizedIngredientName(quantity: number, unit: string, item: string): string {
@@ -299,24 +303,39 @@ export function formatSizedIngredientName(quantity: number, unit: string, item: 
     const boundary = item.search(/[,([]/);
     const name = boundary === -1 ? item : item.slice(0, boundary);
     const noun = name.trim();
-    const shownQuantity = scalar(formatQuantity(quantity)) ?? quantity;
+    const shownQuantity = roundGroceryKitchenQuantity(quantity);
     const display = numberWord(noun, shownQuantity, sizeNounNumberForms);
     return display === noun ? item : name.replace(noun, display) + item.slice(name.length);
 }
 
 const metricWhole = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 0 });
 const metricTenths = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 1 });
-const metricHundredths = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 2 });
+const metricThousandths = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 3 });
+const metricSmall = new Intl.NumberFormat('en-US', { useGrouping: false, maximumSignificantDigits: 2 });
+
+function roundGroceryKitchenQuantity(quantity: number): number {
+    // The allowed kitchen fractions are the union of steps of 1/8 and 1/3.
+    const nearestEighth = Math.round(quantity * 8) / 8;
+    const nearestThird = Math.round(quantity * 3) / 3;
+    if (nearestEighth !== 0 && Math.abs(quantity - nearestEighth) <= 1e-9) return nearestEighth;
+    if (nearestThird !== 0 && Math.abs(quantity - nearestThird) <= 1e-9) return nearestThird;
+    const lowerThird = Math.floor(quantity * 3);
+    const nextThird = lowerThird / 3 >= quantity ? lowerThird / 3 : (lowerThird + 1) / 3;
+    return Math.min(Math.ceil(quantity * 8) / 8, nextThird);
+}
 
 export function formatGroceryAmount(quantity: number, unit: string): string {
     if (quantity === 1 && qualitativeUnit.test(unit)) return unit;
     const metric = typeof unit === 'string' && Number.isFinite(quantity) && unit.trim().toLowerCase();
-    if (metric === 'g' || metric === 'ml') return `${(quantity < 10 ? metricTenths : metricWhole).format(quantity)} ${unit}`;
-    if (metric === 'kg' || metric === 'l') return `${metricHundredths.format(quantity)} ${unit}`;
+    if (metric === 'g' || metric === 'ml') {
+        if (quantity > 0 && quantity < 0.1) return `${metricSmall.format(quantity)} ${unit}`;
+        return `${(quantity < 10 ? metricTenths : metricWhole).format(quantity)} ${unit}`;
+    }
+    if (metric === 'kg' || metric === 'l') {
+        const amount = metricThousandths.format(quantity);
+        return `${quantity > 0 && amount === '0' ? 'less than 0.001' : amount} ${unit}`;
+    }
 
-    // The allowed kitchen fractions are the union of steps of 1/8 and 1/3.
-    const lowerThird = Math.floor(quantity * 3);
-    const nextThird = lowerThird / 3 >= quantity ? lowerThird / 3 : (lowerThird + 1) / 3;
-    const shownQuantity = Math.min(Math.ceil(quantity * 8) / 8, nextThird);
+    const shownQuantity = roundGroceryKitchenQuantity(quantity);
     return `${formatQuantity(shownQuantity)} ${formatKitchenUnit(shownQuantity, unit)}`;
 }

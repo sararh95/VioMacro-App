@@ -21,7 +21,8 @@ export async function generateGroceryList(userId: string, weekPlan: MealPlan):
     console.log("Generating grocery list for user:", userId);
 
     // Count card meals before deciding how many batches to buy.
-    const plannedIds = weekPlan.days.flatMap(day => day.meals.flatMap(meal => meal.recipeId ? [meal.recipeId] : []));
+    const plannedIds = weekPlan.days.flatMap(day => Array.isArray(day?.meals)
+        ? day.meals.flatMap(meal => meal.recipeId ? [meal.recipeId] : []) : []);
     const recipeMealCounts = new Map<string, number>();
     for (const id of plannedIds) recipeMealCounts.set(id, (recipeMealCounts.get(id) ?? 0) + 1);
     const recipeIds = [...recipeMealCounts.keys()];

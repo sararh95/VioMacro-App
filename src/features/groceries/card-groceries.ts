@@ -1,9 +1,10 @@
 import { aggregateIngredients, groceryIngredientKey, normalizeIngredientUnit, parseIngredientAmount, type IngredientInput } from '../../shared/ingredients';
-import { batchBehavior, cardBaseServings, compoundUnit, hasCardSizeNumber, parseGrams } from '../recipes/card-view/portions';
+import { batchBehavior, cardBaseServings, compoundUnit, parseGrams } from '../recipes/card-view/portions';
 import type { Ingredient, Recipe } from '../recipes/recipeService';
 
 const matchingFields = ['group', 'item', 'quantity', 'unit', 'altQuantity', 'altUnit'] as const;
 const plainWaterNames = new Set(['water', 'cold water', 'warm water', 'hot water', 'fresh hot water', 'boiling water', 'ice water']);
+const pieceCount = /^(?:about\s+)?\d+(?:\.\d+)?(?:\s*(?:to|[-–])\s*\d+(?:\.\d+)?)?\s+pieces?$/i;
 
 export function takeUnusedCardLine(ingredient: Ingredient, unused: Ingredient[]): Ingredient | undefined {
     let firstMatch = -1;
@@ -20,6 +21,7 @@ export interface CardGroceryEntry {
     ingredient: IngredientInput;
     factor: number;
     alternate?: { quantity: number; unit: string };
+    canMergeMetric?: boolean;
 }
 
 function cardAlternate(line?: Ingredient): CardGroceryEntry['alternate'] {
@@ -73,15 +75,16 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
         const scale = ingredient.scale ?? cardLine?.scale;
         if (scale === 'none') continue;
         const factor = scale === 'portion' ? meals : batchFactor;
-        const item = factor === 1 || typeof ingredient.item !== 'string' ? ingredient.item
+        const item = typeof ingredient.item !== 'string' ? ingredient.item
             : ingredient.item.replace(/\([^()]*\)|\[[^\]]*\]/g, bracket => (
-                /\bpieces?\b/i.test(bracket) && hasCardSizeNumber(bracket) ? ' ' : bracket
+                pieceCount.test(bracket.slice(1, -1).trim()) ? ' ' : bracket
             ));
+        const plainMetricAlternate = typeof cardLine?.altUnit === 'string' && /^(?:g|ml)\.?$/i.test(cardLine.altUnit.trim());
 
         if (useEveryday) {
-            entries.push({ ingredient: { ...ingredient, item }, factor, alternate });
+            entries.push({ ingredient: { ...ingredient, item }, factor, alternate: plainMetricAlternate ? alternate : undefined });
         } else if (alternate) {
-            entries.push({ ingredient: { item, ...alternate }, factor });
+            entries.push({ ingredient: { item, ...alternate }, factor, canMergeMetric: plainMetricAlternate });
         } else {
             skippedCount++;
         }
@@ -107,7 +110,7 @@ export function useCommonCardMetric(entries: CardGroceryEntry[]): void {
         for (const unit of ['g', 'ml']) {
             const converted = group.flatMap(amount => {
                 const { entry } = amount;
-                const quantity = amount.unit === unit ? amount.quantity
+                const quantity = amount.unit === unit && entry.canMergeMetric !== false ? amount.quantity
                     : entry.alternate?.unit === unit ? entry.alternate.quantity : undefined;
                 return quantity ? [{ ingredient: { item: entry.ingredient.item, quantity, unit }, factor: entry.factor }] : [];
             });
