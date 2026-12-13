@@ -237,7 +237,7 @@ test('VM047: unchanged measures, qualitative words and unknown units are retaine
         assert.equal(formatGroceryAmount(1, unit), `1 ${unit}`, unit);
     }
     for (const unit of ['pinch', 'a dash', 'to taste', 'as needed']) assert.equal(formatGroceryAmount(1, unit), unit);
-    for (const quantity of [0, 0.5, 1.25, 2, 2.75]) assert.equal(formatGroceryAmount(quantity, 'cups'), `${formatQuantity(quantity)} cups`);
+    for (const quantity of [0, 0.5, 1.25, 2, 2.75]) assert.equal(formatGroceryAmount(quantity, 'cups'), quantity === 0.5 ? '1/2 cup' : `${formatQuantity(quantity)} cups`);
 });
 
 test('VM047: singular display does not mutate totals, identity or original recipe wording', () => {

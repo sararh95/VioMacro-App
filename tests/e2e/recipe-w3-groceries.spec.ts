@@ -371,3 +371,31 @@ test.describe('recipe-w3-groceries', () => {
         await expect(results.getByText(savedNote, { exact: true }), 'A successful card keeps its fixed-size note in mixed results').toHaveCount(1);
     });
 });
+
+test.describe('recipe-w3-groceries W5c-B', () => {
+    test.afterEach(async ({ page }) => { assertNoUnexpectedAiCalls(page); });
+
+    test('B1 scaled grocery amounts and piece wording at 390px', async ({ page, account }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const recipe = { id: 'card-w5c-b-groceries', title: 'Fixture drumstick supper', mealType: 'dinner' as const };
+        const ingredients = [
+            { item: 'chicken drumsticks (about 15 to 17 pieces)', quantity: 'about 4 lb. 3', unit: 'oz.', altQuantity: '1,905', altUnit: 'g' },
+            { item: 'fixture golden rice', quantity: '700', unit: 'g' },
+        ];
+        await account.db.doc(`users/${account.uid}/recipes/${recipe.id}`).set({
+            ...recipe, servings: 7, cookTime: 25, calories: 200, protein: 10, carbs: 20, fat: 5,
+            tags: [], folders: [], imageUrl: '', createdAt: Timestamp.now(), ingredients,
+            card: { id: 'w5c-b-groceries', title: recipe.title, servings: 7, ingredients },
+        });
+        await seedPlan(account, recipe, 1);
+        await page.goto('/plan');
+        await generateList(page);
+        await page.goto('/grocery');
+
+        const chicken = page.getByRole('heading', { name: /^chicken drumsticks/ });
+        await expect(chicken.locator('..').locator('h4, p'), 'The scaled row shows its name and whole grams').toHaveText([
+            'chicken drumsticks', '272 g',
+        ]);
+        await expect(page.getByRole('heading', { name: 'fixture golden rice' }).locator('..').locator('p')).toHaveText('100 g');
+    });
+});
