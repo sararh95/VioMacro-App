@@ -31,6 +31,6 @@ export function shiftCookDate(cookDate: string, days: number): string {
 
 export function plannedMealCount(plan: MealPlan | null, recipeId: string): number {
     return plan?.days.reduce((total, day) => (
-        total + day.meals.filter(meal => meal.recipeId === recipeId).length
+        total + (Array.isArray(day.meals) ? day.meals.filter(meal => meal.recipeId === recipeId).length : 0)
     ), 0) ?? 0;
 }

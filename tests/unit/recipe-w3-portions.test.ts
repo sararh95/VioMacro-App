@@ -191,7 +191,7 @@ test('W3 U4 bounds scalable cards and keeps fixed, base and inferred-fixed card 
     const recipe = savedCard('MOCK-A');
     for (const [size, disabled, enabled] of [[7, 'Increase', 'Decrease'], [1, 'Decrease', 'Increase']] as const) {
         const html = renderDetail(recipe, size);
-        assert.match(html, new RegExp('>' + size + ' servings</span>'));
+        assert.match(html, new RegExp(size === 1 ? '>1 serving</span>' : '>' + size + ' servings</span>'));
         const boundary = servingButton(html, disabled);
         assert.equal(boundary.length, 1, 'Scalable card must show one ' + disabled + ' servings button');
         assert.match(boundary[0], /\bdisabled(?:=""|(?=[ >]))/);

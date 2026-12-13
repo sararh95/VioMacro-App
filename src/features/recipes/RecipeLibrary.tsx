@@ -66,7 +66,7 @@ const categoryTabs = [
 
 export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const { user } = useAuth();
-    const { activePlan } = useAppStore();
+    const { activePlan, refreshPlan } = useAppStore();
     const [recipes, setRecipes] = useState<Recipe[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
@@ -91,6 +91,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
     const [showGuidedCooking, setShowGuidedCooking] = useState(false);
     const [cookingServings, setCookingServings] = useState<number | undefined>();
+    const openRecipe = (recipe: Recipe) => {
+        setSelectedRecipe(recipe);
+        if (recipe.card && batchBehavior(recipe) !== 'scales') void refreshPlan();
+    };
 
     // Vision Import State
     const [isDragging, setIsDragging] = useState(false);
@@ -875,15 +879,17 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                                 {filteredRecipes.map((recipe) => (
-                                    <div key={recipe.id} onClick={() => setSelectedRecipe(recipe)} className="group flex flex-col rounded-xl bg-surface-dark border border-surface-border overflow-hidden hover:border-primary/50 hover:shadow-[0_0_20px_rgba(167,139,250,0.1)] transition-all duration-300 cursor-pointer">
+                                    <div key={recipe.id} onClick={() => openRecipe(recipe)} className="group flex flex-col rounded-xl bg-surface-dark border border-surface-border overflow-hidden hover:border-primary/50 hover:shadow-[0_0_20px_rgba(167,139,250,0.1)] transition-all duration-300 cursor-pointer">
                                         {/* Image */}
                                         <div className="relative aspect-[4/3] w-full overflow-hidden bg-gray-800">
-                                            <div className="absolute right-3 top-3 z-10 flex gap-2">
-                                                <div className="rounded-md bg-black/60 px-2 py-1 text-xs font-bold text-white backdrop-blur-md flex items-center gap-1">
-                                                    <span className="material-symbols-outlined text-primary" style={{ fontSize: '14px' }}>timer</span>
-                                                    {recipe.cookTime}m
+                                            {Number.isFinite(recipe.cookTime) && recipe.cookTime >= 0 && (
+                                                <div className="absolute right-3 top-3 z-10 flex gap-2">
+                                                    <div className="rounded-md bg-black/60 px-2 py-1 text-xs font-bold text-white backdrop-blur-md flex items-center gap-1">
+                                                        <span className="material-symbols-outlined text-primary" style={{ fontSize: '14px' }}>timer</span>
+                                                        {recipe.cookTime === 0 ? 'No cook' : `${recipe.cookTime}m`}
+                                                    </div>
                                                 </div>
-                                            </div>
+                                            )}
                                             <button
                                                 onClick={(e) => { e.stopPropagation(); if (recipe.id) void toggleFavorite(recipe.id); }}
                                                 aria-label={`${recipe.isFavorite ? 'Remove from favorites' : 'Add to favorites'}: ${recipe.title}`}
