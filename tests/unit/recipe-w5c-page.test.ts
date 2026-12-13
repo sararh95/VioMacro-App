@@ -62,7 +62,7 @@ function guided(recipe: Recipe, plannedMeals?: number, plannedWeekStart?: string
     return renderToStaticMarkup(createElement(Guided, { recipe, plannedMeals, plannedWeekStart, onExit() {} }));
 }
 
-test('W5c-A U1 keeps consecutive ingredient groups and ungrouped lines in saved order in both views', () => {
+test('W5c-A U1 places ingredient blocks by first appearance in both views', () => {
     const line = (item: string, group?: string): Ingredient => ({ item, group, quantity: '1', unit: 'tsp.' });
     const cases = [
         {
@@ -71,15 +71,19 @@ test('W5c-A U1 keeps consecutive ingredient groups and ungrouped lines in saved 
         },
         {
             ingredients: [line('base oats', 'Base'), line('top crumbs', 'Top'), line('base flakes', 'Base')],
-            expected: ['Base', 'base oats', 'Top', 'top crumbs', 'Base', 'base flakes'],
+            expected: ['Base', 'base oats', 'base flakes', 'Top', 'top crumbs'],
+        },
+        {
+            ingredients: [line('base oats', 'Base'), line('finishing spice'), line('top crumbs', 'Top'), line('finishing herbs')],
+            expected: ['Base', 'base oats', 'finishing spice', 'finishing herbs', 'Top', 'top crumbs'],
         },
     ];
-    const tokens = /(?<=>)(Base|Top)(?=<\/h4>)|base oats|base flakes|top crumbs|finishing spice/g;
+    const tokens = /(?<=>)(Base|Top)(?=<\/h4>)|base oats|base flakes|top crumbs|finishing spice|finishing herbs/g;
     const results = cases.map(({ ingredients }) => {
         const recipe = recipeFromCard({ ...scalable, ingredients });
         return { detail: detail(recipe).match(tokens), guided: guided(recipe).match(tokens) };
     });
-    assert.deepEqual(results, cases.map(({ expected }) => ({ detail: expected, guided: expected })), 'Both views keep every ingredient block in saved order');
+    assert.deepEqual(results, cases.map(({ expected }) => ({ detail: expected, guided: expected })), 'Both views place each group at its first appearance');
 });
 
 test('W5c-A U2 counts only days with meal arrays and renders a recipe detail', () => {

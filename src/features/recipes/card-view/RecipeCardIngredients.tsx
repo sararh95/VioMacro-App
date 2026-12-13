@@ -41,16 +41,16 @@ export function RecipeCardIngredients({ ingredients, originalSize, guided = fals
 }) {
     if (!ingredients.length) return null;
 
-    const groups: { group: string; lines: typeof ingredients }[] = [];
+    const groups = new Map<string, typeof ingredients>();
     for (const ingredient of ingredients) {
         const group = ingredient.group ?? '';
-        const previous = groups.at(-1);
-        if (previous?.group === group) previous.lines.push(ingredient);
-        else groups.push({ group, lines: [ingredient] });
+        const lines = groups.get(group) ?? [];
+        lines.push(ingredient);
+        groups.set(group, lines);
     }
 
-    const ingredientGroups = groups.map(({ group, lines }, index) => (
-        <div key={index}>
+    const ingredientGroups = [...groups].map(([group, lines]) => (
+        <div key={group}>
             {group && <h4 className="px-2 pt-2 text-lg font-bold [overflow-wrap:anywhere]">{group}</h4>}
             {originalSize !== undefined && needsCardSize(group) && (
                 <p className="px-2 text-sm text-gray-600 dark:text-gray-400">This heading is written for {originalSize} portions</p>
