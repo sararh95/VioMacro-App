@@ -209,7 +209,7 @@ export function guessAisle(name: string): string {
     const words = name.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
     if (/\bfresh\b/.test(words) && /\b(?:(?:thyme|oregano|basil|parsley|cilantro|coriander|mint|dill|sage|chive|ginger)s?|rosemary|rosemaries)\b/.test(words)) return 'Produce';
     if (/\b(?:yogurts?|kefirs?)\b/.test(words)) return 'Dairy';
-    if (/\b(?:black pepper|white pepper|peppercorns?|peanut butter|almond butter|canned|spices?|oils?|vinegars?|powders?|pastes?|broths?|stocks?|sweeteners?|extracts?|sauces?|soups?|seeds?|crushed tomatoes|coconut milk|ground cloves?|honey|baking soda|bay leaves)\b/.test(words)) return 'Pantry';
+    if (/\b(?:black pepper|white pepper|peppercorns?|peanut butter|almond butter|canned|spices?|oils?|vinegars?|powders?|pastes?|broths?|stocks?|sweeteners?|extracts?|sauces?|soups?|seeds?|crushed tomatoes|coconut milk|ground cloves?|honey|baking soda|bay leaves|potato starch(?:es)?)\b/.test(words)) return 'Pantry';
     if (/\b(?:cumins?|corianders?|turmerics?|paprikas?|achiotes?|cinnamons?|nutmegs?|cardamoms?|cayennes?|allspices?|dried|ground (?:ginger|thyme|basil|parsley|rosemary|oregano)s?)\b/.test(words)) return 'Pantry';
     // These are food families (blueberry/berries, whitefish, walnuts), rather
     // than arbitrary substring matches such as "egg" inside "eggplant".
