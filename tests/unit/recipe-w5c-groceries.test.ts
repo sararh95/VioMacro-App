@@ -7,7 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import ts from 'typescript';
-import { aggregateIngredients, formatGroceryAmount, guessAisle } from '../../src/shared/ingredients.ts';
+import { aggregateIngredients, formatGroceryAmount, formatSizedIngredientName, guessAisle } from '../../src/shared/ingredients.ts';
 import type { GroceryItem } from '../../src/features/groceries/shoppingService.ts';
 import type { MealPlan } from '../../src/features/meal-planning/planService.ts';
 import type { Ingredient, Recipe } from '../../src/features/recipes/recipeService.ts';
@@ -100,7 +100,7 @@ test('W5c-B U2 scaled groceries remove the original piece-count bracket', () => 
         lines: ['272 g chicken drumsticks', '10 g whipping cream (35% milkfat)', '10 g fixture pastry (20 cm)'],
         skippedCount: 0,
     });
-    assert.match(groceryText(recipe, 7).lines[0], /chicken drumsticks \(about 15 to 17 pieces\)$/);
+    assert.equal(groceryText(recipe, 7).lines[0], '1905 g chicken drumsticks');
     assert.match(groceryText(recipe, 7).lines[1], /whipping cream \(35% milkfat\)$/);
 });
 
@@ -208,4 +208,100 @@ test('W5c-B U10 grocery aisles distinguish fresh herbs, pantry goods, produce an
     };
     const expected = Object.entries(aisles).flatMap(([aisle, names]) => names.map(name => [name, aisle]));
     assert.deepEqual(expected.map(([name]) => [name, guessAisle(name)]), expected);
+});
+
+function plannedRecipes(...recipes: Recipe[]): MealPlan {
+    const date = '2026-12-07';
+    return {
+        weekStart: date, weekEnd: '2026-12-13', goal: 'Grocery fixture',
+        days: [{ date, dayName: 'Monday', totalCalories: 0, meals: recipes.map(recipe => ({
+            id: recipe.id!, recipeId: recipe.id, name: recipe.title, type: recipe.mealType,
+            calories: 0, protein: 0, carbs: 0, fat: 0,
+        })) }],
+    };
+}
+
+test('W5c-B U11 card grocery piece counts leave stable names at every size', () => {
+    const recipe = cardRecipe('piece-count', 7, [
+        line('chicken drumsticks (about 15 to 17 pieces)', '70', 'g'),
+        line('chocolate (4 pieces, dark)', '35', 'g'),
+        line('chocolate (4 pieces, white)', '35', 'g'),
+        line('pastry (2–3 pieces) (20 cm)', '70', 'g'),
+        line('fruit (2-3 pieces)', '70', 'g'),
+    ]);
+    const expected = ['chicken drumsticks', 'chocolate (4 pieces, dark)', 'chocolate (4 pieces, white)',
+        'pastry (20 cm)', 'fruit'];
+    assert.deepEqual([6, 7].map(meals => (
+        aggregateIngredients(cardGroceryEntries(recipe, meals).entries).items.map(item => item.name)
+    )), [expected, expected]);
+});
+
+test('W5c-B U12 only plain metric alternates combine across grocery units', async () => {
+    const gramEggs = cardRecipe('weight-eggs', 1, [line('eggs', '100', 'g')]);
+    for (const unit of ['g each', 'g without shells', 'g flesh', 'g.']) {
+        const countedEggs = cardRecipe('counted-eggs', 1, [line('eggs', '2', 'large', '50', unit)]);
+        state.recipes = [countedEggs, gramEggs];
+        await generateGroceryList('synthetic-user', plannedRecipes(countedEggs, gramEggs));
+        assert.deepEqual(state.items.map(({ name, quantity, unit }) => [name, quantity, unit]), unit === 'g.'
+            ? [['eggs', 150, 'g']]
+            : [['eggs', 2, 'large'], ['eggs', 100, 'g']], unit);
+    }
+
+    const compound = cardRecipe('compound-eggs', 1, [line('eggs', '1 plus 1', 'large', '50', 'g without shells')]);
+    assert.deepEqual(groceryText(compound, 1), { lines: ['50 g eggs'], skippedCount: 0 });
+});
+
+test('W5c-B U13 small positive metric amounts remain visible', () => {
+    assert.deepEqual([
+        formatGroceryAmount(0.03, 'g'), formatGroceryAmount(0.04213, 'ml'), formatGroceryAmount(0.004, 'kg'),
+        formatGroceryAmount(0.004, 'l'), formatGroceryAmount(8.5, 'g'),
+    ], ['0.03 g', '0.042 ml', '0.004 kg', '0.004 l', '8.5 g']);
+    assert.doesNotMatch(formatGroceryAmount(0.0001, 'l'), /^0 l$/);
+});
+
+test('W5c-B U14 kitchen rounding ignores floating-point noise near fractions', () => {
+    assert.deepEqual([
+        formatGroceryAmount(0.7500000000000001, 'cup'), formatGroceryAmount(3.0000000000000004, 'cups'),
+        formatGroceryAmount(0.6666666666666667, 'cup'), formatGroceryAmount(1.5000000000000002, 'tsp'),
+    ], ['3/4 cup', '3 cups', '2/3 cup', '1 1/2 tsp']);
+});
+
+test('W5c-B U15 numbered size units retain the card wording when scaled', () => {
+    const numbered = line('eggs', '2', 'large (100 g total without shells)', '100');
+    assert.equal(formatCardIngredientLine(numbered, numbered, 0.5, 2, 2),
+        '50 g (card: 2 large (100 g total without shells) for 2) eggs');
+
+    const plain = line('eggs', '2', 'large (shelled)', '100');
+    assert.equal(formatCardIngredientLine(plain, plain, 0.5, 2, 2), '1 large (shelled) (50 g) egg');
+});
+
+test('W5c-B U16 sized food nouns agree with the displayed grocery amount', () => {
+    assert.deepEqual([
+        formatGroceryAmount(1.004, 'jumbo'), formatSizedIngredientName(1.004, 'jumbo', 'egg'),
+        formatSizedIngredientName(1, 'large', 'flour tortillas'), formatSizedIngredientName(2, 'large', 'tortilla'),
+    ], ['1 1/8 jumbo', 'eggs', 'flour tortilla', 'tortillas']);
+});
+
+test('W5c-B U17 aisle priority respects food names before staple words', () => {
+    assert.equal(guessAisle('salt pork'), 'Proteins', 'Proteins take precedence over staple words');
+    const examples = [
+        ['mustard greens', 'Produce'], ['fresh coriander leaves', 'Produce'], ['peach yogurt', 'Dairy'],
+        ['mango kefir', 'Dairy'], ['cream of mushroom soup', 'Pantry'], ['celery seed', 'Pantry'],
+        ['crushed tomatoes', 'Pantry'], ['coconut milk', 'Pantry'], ['ground cloves', 'Pantry'], ['honey', 'Pantry'],
+        ['baking soda', 'Pantry'], ['bay leaves', 'Pantry'], ['shrimp', 'Proteins'], ['shallots', 'Produce'],
+        ['orange', 'Produce'], ['oranges', 'Produce'], ['thyme', 'Produce'], ['basil', 'Produce'], ['parsley', 'Produce'],
+        ['rosemary', 'Produce'], ['oregano', 'Produce'], ['dried thyme leaves', 'Pantry'], ['almonds', 'Pantry'],
+    ];
+    assert.deepEqual(examples.map(([name]) => [name, guessAisle(name)]), examples);
+});
+
+test('W5c-B U18 grocery generation skips days without meal arrays', async () => {
+    const recipe = cardRecipe('valid-meal-day', 1, [line('fixture rice', '100', 'g')]);
+    state.recipes = [recipe];
+    const plan = plannedRecipes(recipe);
+    const malformedDays = [{}, { meals: null }, { meals: 'not an array' }] as unknown as MealPlan['days'];
+    const generation = generateGroceryList('synthetic-user', { ...plan, days: [...malformedDays, ...plan.days] });
+    await assert.doesNotReject(generation);
+    assert.deepEqual(await generation, { success: true, count: 1, skippedCount: 0 });
+    assert.deepEqual(state.items.map(({ name, quantity, unit }) => [name, quantity, unit]), [['fixture rice', 100, 'g']]);
 });
