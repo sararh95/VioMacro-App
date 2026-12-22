@@ -11409,21 +11409,28 @@ test.describe('1.0 G35 two devices', () => {
     else expect((await read()).mealStatus).toEqual({ [breakfast.id]: true, [other.id]: true });
   });
 
-  test('G35 a lunch from another device that arrives while the recipe list is open is kept', async ({ page }) => {
-    const { planRef, start, read } = await openWeek(page, 'g35-open-list', { next: true });
-    const hold = await g9R2Hold(page, 'save');
-    await tickButton(page, breakfast).click();
-    await expect.poll(hold.count).toBeGreaterThan(0);
-    await setDoc(planRef, planOf(start, [breakfast, dinner, { day: 2, id: 'g35-their-lunch', name: 'G35 Their Lunch', type: 'lunch' }]));
-    await g4Day(page, 'Wednesday').getByText('Add Lunch', { exact: true }).click();
-    const choice = page.getByRole('heading', { name: 'G35 Lunch', exact: true }).last();
-    await expect(choice).toBeVisible();
-    await hold.release();
-    await expect(page.getByRole('heading', { name: 'G35 Their Lunch', exact: true, includeHidden: true })).toBeAttached();
-    await choice.click();
-    await expect(page.getByText('Another device added a lunch here. Nothing was replaced.', { exact: true })).toBeVisible();
-    await expect(g4Day(page, 'Wednesday').getByRole('heading', { name: 'G35 Their Lunch', exact: true })).toBeVisible();
-    await expect(g9R2Bar(page)).toHaveCount(0);
-    expect((await read()).days[2].meals.map((meal: { name: string }) => meal.name)).toEqual(['G35 Their Lunch']);
-  });
+  for (const list of ['Add', 'Swap'] as const) {
+    test(`G35 a lunch from another device that arrives while the ${list} list is open is kept`, async ({ page }) => {
+      const mine: G35Meal = { day: 2, id: 'g35-my-lunch', name: 'G35 My Lunch', type: 'lunch' };
+      const theirs: G35Meal = { day: 2, id: 'g35-their-lunch', name: 'G35 Their Lunch', type: 'lunch' };
+      const { planRef, start, read } = await openWeek(page, 'g35-open-list', {
+        next: true, meals: list === 'Swap' ? [breakfast, dinner, mine] : [breakfast, dinner],
+      });
+      const hold = await g9R2Hold(page, 'save');
+      await tickButton(page, breakfast).click();
+      await expect.poll(hold.count).toBeGreaterThan(0);
+      await setDoc(planRef, planOf(start, [breakfast, dinner, theirs]));
+      if (list === 'Add') await g4Day(page, 'Wednesday').getByText('Add Lunch', { exact: true }).click();
+      else await page.getByRole('button', { name: `Swap meal: ${mine.name}`, exact: true }).click();
+      const choice = page.getByRole('heading', { name: 'G35 Lunch', exact: true }).last();
+      await expect(choice).toBeVisible();
+      await hold.release();
+      await expect(page.getByRole('heading', { name: theirs.name, exact: true, includeHidden: true })).toBeAttached();
+      await choice.click();
+      await expect(page.getByText('This lunch was changed on another device. Nothing was replaced.', { exact: true })).toBeVisible();
+      await expect(g4Day(page, 'Wednesday').getByRole('heading', { name: theirs.name, exact: true })).toBeVisible();
+      await expect(g9R2Bar(page)).toHaveCount(0);
+      expect((await read()).days[2].meals.map((meal: { name: string }) => meal.name)).toEqual([theirs.name]);
+    });
+  }
 });

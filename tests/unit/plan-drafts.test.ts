@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Timestamp } from 'firebase/firestore';
-import { matchesOwnSavedTicks, planOnScreen, readPlanDrafts, writePlanDrafts } from '../../src/features/meal-planning/plan-drafts.ts';
+import { draftBaseVersion, matchesOwnSavedTicks, planOnScreen, readPlanDrafts, writePlanDrafts } from '../../src/features/meal-planning/plan-drafts.ts';
 
 function storage() {
     const values = new Map<string, string>();
@@ -81,4 +81,24 @@ test('G35 the copy a tick made is shown only until the week was read with anothe
     assert.equal(planOnScreen(null, read), read);
     assert.equal(planOnScreen(saved(null), read), read, 'an old plan without a time was saved again');
     assert.equal(planOnScreen(null, null), null);
+});
+
+test('G35 a draft never gets the saved version of other content', () => {
+    const week = (seconds: number | null, eaten = false, name = 'Draft Dinner') => {
+        const plan = draft('2026-12-21');
+        Object.assign(plan.days[0].meals[0], { name, isEaten: eaten });
+        return { ...plan, id: 'week', ...(seconds !== null && { updatedAt: { seconds, nanoseconds: 0 } as Timestamp }) };
+    };
+    const at = (seconds: number) => ({ id: 'week', seconds, nanoseconds: 0 });
+    const verified = { version: at(20), ancestors: [at(10)], plan: week(20, true) };
+    for (const [plan, base, own, expected, why] of [
+        [week(10, true), undefined, verified, 20, 'the same content, one own tick later'],
+        [week(10, false), undefined, verified, 10, 'the tick differs: an old copy, or another device ticked it'],
+        [week(10, true, 'Other'), undefined, verified, 10, 'the meal differs'],
+        [week(5, true), undefined, verified, 5, 'not a version this device started from'],
+        [week(null, true), undefined, verified, 20, 'a read during the tick with the checked content'],
+        [week(null, true), week(10), undefined, 10, 'a read during the tick counts from before the tick'],
+        [week(5, true, 'Other'), week(10), undefined, 5, 'an older copy on screen keeps its own version'],
+    ] as const) assert.equal(draftBaseVersion(plan, base, own)?.seconds, expected, why);
+    assert.equal(draftBaseVersion(null), null);
 });
