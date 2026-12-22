@@ -285,7 +285,7 @@ test.describe('recipe-w3-groceries', () => {
         await expect(page.getByRole('alert')).toContainText('Skipped 3 ingredients that could not be added.');
     });
 
-    test('B8 the saved edits win and changed barley cannot use its old grams', async ({ page, account }) => {
+    test('B8 the saved edits win and changed barley is bought as written, not in its old grams', async ({ page, account }) => {
         await importCards(page, mockA.path);
         await page.getByRole('button', { name: `Edit recipe: ${mockA.card.title}`, exact: true }).click();
         await page.getByRole('button', { name: 'Ingredients 5', exact: true }).click();
@@ -301,9 +301,11 @@ test.describe('recipe-w3-groceries', () => {
             'Edited starbeans must stay at two pounds and deleted parsley must stay absent',
         ).toEqual([{ name: starbeans, quantity: 2, unit: 'lbs' }]);
         await expect.poll(async () => ({
-            barley: (await groceryAmounts(account)).filter(row => row.name === barley),
+            barley: (await groceryAmounts(account, 6)).filter(row => row.name === barley),
             skipped: (await page.getByRole('alert').innerText()).match(/Skipped (\d+) ingredients?/)?.[1],
-        }), 'Changed barley must be absent and count once alongside the blank salt').toEqual({ barley: [], skipped: '2' });
+        }), 'Changed barley must be bought in cups and only the blank salt is skipped').toEqual({
+            barley: [{ name: barley, quantity: 0.333333, unit: 'cups' }], skipped: '1',
+        });
     });
 
     test('B9 cancelling another week’s replacement preserves the generated list and the manual item', async ({ page, account }) => {
@@ -397,5 +399,33 @@ test.describe('recipe-w3-groceries W5c-B', () => {
             'chicken drumsticks', '272 g',
         ]);
         await expect(page.getByRole('heading', { name: 'fixture golden rice' }).locator('..').locator('p')).toHaveText('100 g');
+    });
+});
+
+test.describe('recipe-w3-groceries G37', () => {
+    test.afterEach(async ({ page }) => { assertNoUnexpectedAiCalls(page); });
+
+    test('G1 worded amounts changed in the form reach the shopping list at 390px', async ({ page, account }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await importCards(page, mockA.path);
+        await page.getByRole('button', { name: `Edit recipe: ${mockA.card.title}`, exact: true }).click();
+        await page.getByRole('button', { name: 'Ingredients 5', exact: true }).click();
+        await page.getByLabel('Ingredient 2 quantity', { exact: true }).fill('scant 3/4');
+        await page.getByLabel('Ingredient 4 quantity', { exact: true }).fill('about 1/2 cup plus 2');
+        await page.getByRole('button', { name: /Save Changes$/ }).click();
+        await expect(page.getByRole('heading', { name: 'Edit Recipe', exact: true })).toBeHidden();
+        await seedCardPlan(account, mockA.card, 7);
+        await page.goto('/plan');
+        await generateList(page);
+        await expectAmounts(account, {
+            [parsley]: { quantity: 1, unit: 'cups' }, [starbeans]: { quantity: 4, unit: 'lbs' },
+            [barley]: { quantity: 0.75, unit: 'cups' }, [walnutOil]: { quantity: 0.625, unit: 'cups' },
+        }, 'Both changed amounts must be on the list as written');
+        await expect(page.getByRole('alert')).toContainText('Skipped 1 ingredient that could not be added.');
+
+        await page.goto('/grocery');
+        for (const [name, amount] of [[barley, '3/4 cup'], [walnutOil, '5/8 cup']]) {
+            await expect(page.getByRole('heading', { name, exact: true }).locator('..').locator('p')).toHaveText(amount);
+        }
     });
 });

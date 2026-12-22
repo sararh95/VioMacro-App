@@ -56,14 +56,13 @@ test('U1 card groceries use saved yield, whole batches, line marks and paired gr
         ],
     };
     const snapshot = structuredClone(scales);
-    assert.deepEqual(groceries(scales, 3), {
-        amounts: {
-            [beans.item]: { quantity: 907, unit: 'g' },
-            [barley.item]: { quantity: 47.5, unit: 'g' },
-            'fixture added oats': { quantity: 2.5, unit: 'cups' },
-        },
-        skippedCount: 3,
-    });
+    // One card line backs one saved line. The second barley and the changed oil are bought as written.
+    const { entries, skippedCount } = cardGroceryEntries(scales, 3);
+    assert.deepEqual(aggregateIngredients(entries).items.map(({ name, quantity, unit }) => [name, quantity, unit]), [
+        [beans.item, 907, 'g'], [barley.item, 47.5, 'g'], [barley.item, 0.25, 'cups'],
+        [oil.item, 0.125, 'tbsp'], ['fixture added oats', 2.5, 'cups'],
+    ]);
+    assert.equal(skippedCount, 1, 'only the salt with no amount is skipped');
     assert.deepEqual(scales, snapshot);
 
     const fixed = readRecipe('MOCK-E');
@@ -82,8 +81,8 @@ test('U1 card groceries use saved yield, whole batches, line marks and paired gr
         const line = { ...beansWithGrams, altQuantity: '8', altUnit };
         const recipe = { ...original, card: { ...original.card, ingredients: [line] }, ingredients: [line] };
         assert.deepEqual(groceries(recipe, 7), {
-            amounts: unit === undefined ? {} : { [line.item]: { quantity: 8, unit } },
-            skippedCount: unit === undefined ? 1 : 0,
+            amounts: { [line.item]: unit === undefined ? { quantity: 4, unit: 'lbs' } : { quantity: 8, unit } },
+            skippedCount: 0,
         }, altUnit);
     }
 });

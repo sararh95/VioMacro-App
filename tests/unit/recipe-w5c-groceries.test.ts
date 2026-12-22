@@ -75,10 +75,10 @@ test('W5c-B U1 renamed card ingredients keep their grams', () => {
         lines: ['18 g coarse kosher salt'], skippedCount: 0,
     });
     assert.deepEqual(groceryText({ ...recipe, ingredients: [{ ...renamed, quantity: '2 Tbsp. plus 1 tsp.' }] }, 4), {
-        lines: [], skippedCount: 1,
+        lines: ['2 1/3 tbsp coarse kosher salt'], skippedCount: 0,
     });
     assert.deepEqual(groceryText({ ...recipe, ingredients: [renamed, salt] }, 4), {
-        lines: ['18 g kosher salt'], skippedCount: 1,
+        lines: ['1 1/3 tbsp coarse kosher salt', '18 g kosher salt'], skippedCount: 0,
     });
 
     const readable = line('kosher salt', '1', 'tbsp', '18');
@@ -304,4 +304,90 @@ test('W5c-B U18 grocery generation skips days without meal arrays', async () => 
     await assert.doesNotReject(generation);
     assert.deepEqual(await generation, { success: true, count: 1, skippedCount: 0 });
     assert.deepEqual(state.items.map(({ name, quantity, unit }) => [name, quantity, unit]), [['fixture rice', 100, 'g']]);
+});
+
+test('G37 U1 a changed worded amount stays on the grocery list', () => {
+    const buy = (saved: [string, string], changed: [string, string], meals = 7) => {
+        const recipe = cardRecipe('worded', 7, [line('fixture food', ...saved, '1,400')]);
+        const edited = { ...recipe.ingredients[0], quantity: changed[0], unit: changed[1] };
+        return groceryText({ ...recipe, ingredients: [edited] }, meals);
+    };
+    const bought = (text: string) => ({ lines: [text + ' fixture food'], skippedCount: 0 });
+
+    assert.deepEqual(buy(['about 3', 'lb.'], ['about 3', 'lb.']), bought('1400 g'), 'an unchanged amount keeps the card grams');
+    const examples: [[string, string], [string, string], string][] = [
+        [['about 3', 'lb.'], ['about 4', 'lb.'], '4 lbs'],
+        [['About 2', 'lb.'], ['About 2 1/2', 'lb.'], '2 1/2 lbs'],
+        [['about 3', 'lb.'], ['about 3 to 4', 'lb.'], '4 lbs'],
+        [['scant 1/2', 'cup'], ['scant 3/4', 'cup'], '3/4 cup'],
+        [['a generous 1/4', 'tsp.'], ['a generous 1/2', 'tsp.'], '1/2 tsp'],
+        [['heaping 3/4', 'cup'], ['heaping 1', 'cup'], '1 cup'],
+        [['up to 1 1/4', 'cups'], ['up to 1 1/2', 'cups'], '1 1/2 cups'],
+        [['about 8', ''], ['about 10', ''], '10 pcs'],
+        [['about 2', 'loosely filled cups'], ['about 3', 'loosely filled cups'], '3 loosely filled cups'],
+        [['about 4 lb. 3', 'oz.'], ['about 5 lb. 4', 'oz.'], '5 1/4 lbs'],
+        [['about 1/3 cup plus 1', 'Tbsp.'], ['about 1/2 cup plus 2', 'Tbsp.'], '5/8 cup'],
+        [['about 1 Tbsp. plus 2 1/4', 'tsp.'], ['about 2 Tbsp. plus 1 1/2', 'tsp.'], '2 1/2 tbsp'],
+        [['about 1/2 cup plus 1 Tbsp. plus 1', 'tsp.'], ['about 1 cup plus 1 Tbsp. plus 3', 'tsp.'], '1 1/8 cups'],
+        [['about ¼ cup plus ½', 'Tbsp.'], ['about ½ cup plus 2', 'Tbsp.'], '5/8 cup'],
+        [['1 Tbsp. plus 1', 'tsp. lightly packed'], ['2 Tbsp. plus 1 1/2', 'tsp. lightly packed'], '2 1/2 tbsp'],
+        [['1/4 tsp. plus 1', 'small pinch'], ['1/2 tsp. plus 1', 'small pinch'], '5/8 tsp'],
+        [['2', 'large (100 g total)'], ['3', 'large (100 g total)'], '3 large (100 g total)'],
+    ];
+    for (const [saved, changed, expected] of examples) {
+        assert.deepEqual(buy(saved, changed), bought(expected), changed.join(' '));
+    }
+    assert.deepEqual(buy(['about 3', 'lb.'], ['about 7', 'lb.'], 2), bought('2 lbs'), 'a changed amount follows the planned meals');
+});
+
+test('G37 U2 an amount that cannot be read is skipped and counted, never guessed', () => {
+    const recipe = cardRecipe('unread', 4, [line('fixture food', 'about 3', 'lb.', '1,400')]);
+    for (const [quantity, unit] of [['a handful', ''], ['about', 'lb.'], ['1 cup minus 1', 'Tbsp.'], ['1 cup plus 2', 'oz.'],
+        ['1 cup or 2', 'Tbsp.'], ['1 lb. to 2', 'lb.'], ['1 lb. (about 16', 'oz.)'], ['2 lb., about 32', 'oz.'],
+        ['about 2', '1/2 lb packages'], ['about 3', '¼ lb packages'], ['about 2 tbsp', 'cup'], ['1 cup per 2', 'tbsp'],
+        ['about 1 lb. 8', 'oz. per person'], ['about 2', 'tbsp per person'], ['about 3', 'oz. each'],
+        ['about 2', 'per person'], ['about 2', 'tbsp (per person)'],
+        ['about 1/2', 'cup (plus 2 tbsp)'], ['about 1/2', 'cup ( plus 2 tbsp)'],
+        ['about 0', 'lb.'], ['', '']]) {
+        const edited = { ...recipe.ingredients[0], quantity, unit };
+        assert.deepEqual(groceryText({ ...recipe, ingredients: [edited] }, 4), { lines: [], skippedCount: 1 }, `${quantity} ${unit}`);
+    }
+});
+
+test('G37 U3 a changed amount never takes the grams of another ingredient', () => {
+    const salt = line('fine salt', 'about 1 1/4', 'tsp.', '7');
+    const garlic = line('garlic powder', 'about 2 1/4', 'tsp.', '7');
+    const recipe = cardRecipe('spices', 4, [salt, garlic]);
+    assert.deepEqual(groceryText({ ...recipe, ingredients: [
+        { ...salt, quantity: 'about 2 1/4' }, { ...garlic, quantity: 'about 3' },
+    ] }, 4), { lines: ['2 1/4 tsp fine salt', '3 tsp garlic powder'], skippedCount: 0 });
+    assert.deepEqual(groceryText({ ...recipe, ingredients: [{ ...salt, quantity: 'about 2 1/4' }] }, 4),
+        { lines: ['2 1/4 tsp fine salt'], skippedCount: 0 }, 'also when the other ingredient was deleted');
+    const heaping = { ...garlic, quantity: 'a heaping' };
+    assert.deepEqual(groceryText({ ...cardRecipe('unread-spice', 4, [salt, heaping]), ingredients: [{ ...salt, quantity: 'a heaping' }] }, 4),
+        { lines: [], skippedCount: 1 }, 'also when the new amount cannot be read');
+});
+
+test('G37 U4 a renamed line keeps its grams when another line has the old or the new name', () => {
+    const dough = { ...line('salt', 'about 1', 'tsp.', '6'), group: 'Dough' };
+    const topping = { ...line('salt', 'a little', '', '3'), group: 'Topping' };
+    const recipe = cardRecipe('two-salts', 4, [dough, topping]);
+    assert.deepEqual(groceryText({ ...recipe, ingredients: [dough, { ...topping, item: 'flaky salt' }] }, 4),
+        { lines: ['6 g salt', '3 g flaky salt'], skippedCount: 0 });
+    const flaky = { ...line('flaky salt', 'about 1/2', 'tsp.', '2'), group: 'Topping' };
+    assert.deepEqual(groceryText({ ...cardRecipe('to-salt', 4, [dough, flaky]), ingredients: [dough, { ...flaky, item: 'salt' }] }, 4),
+        { lines: ['8 g salt'], skippedCount: 0 });
+    const dried = { ...line('basil', '1', 'tsp.', '1'), group: 'Sauce' };
+    const fresh = { ...line('fresh basil', 'a handful', '', '15'), group: 'Finish' };
+    assert.deepEqual(groceryText({ ...cardRecipe('basil', 4, [dried, fresh]), ingredients: [{ ...fresh, item: 'basil' }] }, 4),
+        { lines: ['15 g basil'], skippedCount: 0 }, 'also when the line that had the new name was deleted');
+});
+
+test('G37 U5 a card line without grams is bought as written', () => {
+    const beans = line('fixture beans', 'about 4', 'lb.');
+    for (const card of [beans, { ...beans, altQuantity: '0', altUnit: 'g' }]) {
+        assert.deepEqual(groceryText(cardRecipe('no-grams', 4, [card]), 2), { lines: ['2 lbs fixture beans'], skippedCount: 0 });
+    }
+    const each = { ...line('fixture lemons', 'about 2', 'each') };
+    assert.deepEqual(groceryText(cardRecipe('each', 4, [each]), 4).skippedCount, 0, '"each" alone is a unit');
 });

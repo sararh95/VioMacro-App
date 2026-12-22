@@ -1,5 +1,16 @@
 # VioMacro QA Ledger
 
+## 2026-12-21 VioMacro 1.0 G37 A changed recipe amount stays on the grocery list
+
+CK21-1 (P2). After an amount of an imported recipe was changed in the form, the ingredient was missing from the grocery list. [PR #35](https://github.com/sararh95/VioMacro-App/pull/35)
+
+- Red on BASE `35f5994`. `node --test tests/unit/recipe-w5c-groceries.test.ts` failed U1 with `actual: { lines: [], skippedCount: 1 }`, `expected: { lines: [ '4 lbs fixture food' ], skippedCount: 0 }`, and U3 with `7 g fine salt`, the grams of the garlic powder.
+- Every line of ten real cards, one changed amount at a time: 63 of 134 lines disappeared on BASE, 0 with the change. Fifteen water lines are not bought, as before. The lists of the ten unchanged cards are identical on both versions.
+- Changed older tests. B8 in `recipe-w3-groceries.spec.ts` and two unit tests expected the changed line to be missing. They now expect the new amount, and still no old grams.
+- Three reviews found wrong readings of the first versions, each now a failing-first test: "2" of "1/2 lb packages" was 2 1/2 lb, "1 lb. (about 16 oz.)" was 2 lb, "2 tbsp per person" was 2 tbsp for everybody, a renamed line lost its grams when another line has the old or the new name, a changed amount took the grams of a deleted ingredient, and a card line with 0 g was skipped.
+- Every combination of keep, delete, rename and change on 147 small recipes (79,947 lists, the right list is known): BASE lost a line in 57,537, the change in 0. In 1,485 lists a renamed line is bought in teaspoons instead of grams, because two lines have the same name, group and grams. Amounts like these, "1 cup minus 1 Tbsp." and "a handful" are skipped and counted, never guessed.
+- Hand test: the ten real cards with their photos, imported and edited in the form at 390 px on local emulators, old and new version, saved list read back.
+
 ## 2026-12-21 VioMacro 1.0 G35 The Planner never saves an old week over a newer one
 
 PL-1 (P1). With one account on two devices, a meal tick on the first device, a save on the second and then an edit with Confirm Plan on the first replaced the second device's meals and ticks with no question. [PR #34](https://github.com/sararh95/VioMacro-App/pull/34)
