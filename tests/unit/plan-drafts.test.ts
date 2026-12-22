@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matchesOwnSavedTicks, readPlanDrafts, writePlanDrafts } from '../../src/features/meal-planning/plan-drafts.ts';
+import type { Timestamp } from 'firebase/firestore';
+import { matchesOwnSavedTicks, planOnScreen, readPlanDrafts, writePlanDrafts } from '../../src/features/meal-planning/plan-drafts.ts';
 
 function storage() {
     const values = new Map<string, string>();
@@ -62,4 +63,22 @@ test('G35 a tick taken off by this device matches the saved plan, where "not eat
     const renamed = week(undefined, { 'draft-dinner': false });
     renamed.days[0].meals[0].name = 'Changed on another device';
     assert.equal(matchesOwnSavedTicks(before, renamed, ticks), false, 'a changed meal is a difference');
+});
+
+test('G35 the copy a tick made is shown only until the week was read with another saved version', () => {
+    const saved = (seconds: number | null, id = 'week') => ({ ...draft('2026-12-21'), id,
+        ...(seconds !== null && { updatedAt: { seconds, nanoseconds: 0 } as Timestamp }) });
+    const copy = saved(20);
+    for (const [read, shown, why] of [
+        [null, 'copy', 'nothing was read yet'],
+        [saved(20), 'copy', 'the read is the version the tick started from'],
+        [saved(30), 'read', 'another version was saved'],
+        [saved(10), 'read', 'the clock of the other device is behind'],
+        [saved(null), 'copy', 'a read made while a tick waits has no saved version'],
+        [saved(20, 'other'), 'read', 'the week was saved again under another id'],
+    ] as const) assert.equal(planOnScreen(copy, read), shown === 'copy' ? copy : read, why);
+    const read = saved(30);
+    assert.equal(planOnScreen(null, read), read);
+    assert.equal(planOnScreen(saved(null), read), read, 'an old plan without a time was saved again');
+    assert.equal(planOnScreen(null, null), null);
 });

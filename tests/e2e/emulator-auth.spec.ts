@@ -11248,7 +11248,7 @@ test.describe('1.0 G35 two devices', () => {
     };
   }
 
-  async function openWeek(page: Page, label: string, { next = false, meals = [breakfast, dinner], old = false, fullMap = false } = {}) {
+  async function openWeek(page: Page, label: string, { next = false, meals = [breakfast, dinner], old = false, status = {} as Record<string, boolean> } = {}) {
     const { client, uid } = await g4Account(page, 390, label);
     await seedRecipe(client.db, uid, 'G35 Lunch', { mealType: 'lunch', folders: ['lunch'] });
     const start = plusDays(getMondayWeekStart(), next ? 7 : 0);
@@ -11256,8 +11256,7 @@ test.describe('1.0 G35 two devices', () => {
     // This week has a plan too, so the empty-week question never covers the page.
     if (next) await setDoc(doc(plans, toDateKey(getMondayWeekStart())), planOf(getMondayWeekStart(), []));
     const planRef = doc(plans, toDateKey(start));
-    const full = Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`g35-old-${index}`, false]));
-    await setDoc(planRef, { ...planOf(start, meals, old), ...(fullMap && { mealStatus: full }) });
+    await setDoc(planRef, { ...planOf(start, meals, old), ...(Object.keys(status).length > 0 && { mealStatus: status }) });
     await page.goto('/plan');
     if (next) {
       await expect(g4Day(page, 'Monday')).toBeVisible();
@@ -11267,6 +11266,9 @@ test.describe('1.0 G35 two devices', () => {
     const read = async () => (await getDoc(planRef)).data()!;
     return { planRef, start, read };
   }
+
+  /** The rules allow 200 ticks in a plan: with this many old ones the server refuses a new one. */
+  const oldTicks = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`g35-old-${index}`, false]));
 
   const tickButton = (page: Page, meal: G35Meal) =>
     page.getByRole('button', { name: new RegExp(`^Mark as (?:not )?eaten: ${meal.name}$`) });
@@ -11281,6 +11283,17 @@ test.describe('1.0 G35 two devices', () => {
     await g9R2Navigate(page, '/recipes');
     await g9R2Navigate(page, '/plan');
     await expect(page.getByRole('button', { name: 'Next week' })).toBeVisible();
+  }
+
+  /** Ticks a meal, keeps that save waiting, and lets a new visit read the week meanwhile. */
+  async function tickAndReadWhileItWaits(page: Page, meal: G35Meal) {
+    const hold = await g9R2Hold(page, 'save');
+    await tickButton(page, meal).click();
+    await expect.poll(hold.count).toBeGreaterThan(0);
+    await leaveAndReturn(page);
+    // Let the week read of the new visit finish. A slow read only makes these tests easier.
+    await page.waitForTimeout(1_500);
+    return hold;
   }
 
   /** Adds a lunch, presses Confirm, and says if the app asked before it replaced anything. */
@@ -11301,22 +11314,19 @@ test.describe('1.0 G35 two devices', () => {
       remote: [{ ...breakfast, eaten: true }, { ...dinner, eaten: true }] },
     { name: 'stays on the page and ticks again, this week', next: false, how: 'stay', remote: [{ ...breakfast, eaten: true }, dinner, other] },
     { name: 'stays on the page and ticks again, next week', next: true, how: 'stay', remote: [{ ...breakfast, eaten: true }, dinner, other] },
-    { name: 'ticks without internet, this week', next: false, how: 'offline', remote: [breakfast, dinner, other] },
+    { name: 'reads the week while its own tick waits, this week', next: false, how: 'waiting', remote: [breakfast, dinner, other] },
+    { name: 'reads the week while its own tick waits, next week', next: true, how: 'waiting', remote: [breakfast, dinner, other] },
   ] as const;
 
   for (const { name, next, how, remote } of cases) {
-    test(`G35 a week saved on another device is never replaced without the question: phone ${name}`, async ({ page, context }) => {
+    test(`G35 a week saved on another device is never replaced without the question: phone ${name}`, async ({ page }) => {
       const { planRef, start, read } = await openWeek(page, 'g35-remote', { next });
       const saveOnOtherDevice = () => setDoc(planRef, planOf(start, [...remote]));
-      if (how === 'offline') {
-        await context.setOffline(true);
+      if (how === 'waiting') {
+        const hold = await tickAndReadWhileItWaits(page, breakfast);
         await saveOnOtherDevice();
-        // The SDK says so when it answers from its own copy: from here the phone has read the old week again.
-        const offline = page.waitForEvent('console', { predicate: message => /Could not reach Cloud Firestore backend/.test(message.text()) });
-        await tickButton(page, breakfast).click();
-        await offline;
-        await context.setOffline(false);
-        await expect.poll(async () => (await read()).mealStatus['g35-breakfast'], { message: 'the waiting tick is saved', timeout: 30_000 }).toBe(true);
+        await hold.release();
+        await expect.poll(async () => (await read()).mealStatus['g35-breakfast'], { message: 'the waiting tick is saved' }).toBe(true);
       } else {
         await tick(page, read, breakfast);
         await saveOnOtherDevice();
@@ -11345,6 +11355,15 @@ test.describe('1.0 G35 two devices', () => {
   test('G35 taking off your own tick on next week, then Confirm, asks no question', async ({ page }) => {
     const { read } = await openWeek(page, 'g35-own-untick', { next: true, meals: [{ ...breakfast, eaten: true }, dinner] });
     await tick(page, read, breakfast, false);
+    await page.waitForTimeout(1_000);
+    await g4Day(page, 'Tuesday').getByText('Add Lunch', { exact: true }).click();
+    await page.getByRole('heading', { name: 'G35 Lunch', exact: true }).last().click();
+    // Discard reads the week again. Until that read lands, the tick must not come back.
+    const hold = await g9R2Hold(page, 'query');
+    await g9R2Bar(page).getByRole('button', { name: 'Discard changes' }).click();
+    await expect(page.getByRole('heading', { name: 'G35 Lunch', exact: true })).toHaveCount(0);
+    await expect(tickButton(page, breakfast), 'Discard keeps the saved untick').toHaveAttribute('aria-pressed', 'false');
+    await hold.release();
     expect(await addAndConfirm(page, 'Wednesday'), 'only this phone changed the week').toBe('saved');
     expect((await read()).mealStatus).toEqual({});
   });
@@ -11362,19 +11381,49 @@ test.describe('1.0 G35 two devices', () => {
   });
 
   test('G35 a tick the server refuses after leaving and returning is undone on next week', async ({ page }) => {
-    const { read } = await openWeek(page, 'g35-refused', { next: true, fullMap: true });
+    const { read } = await openWeek(page, 'g35-refused', { next: true, status: oldTicks(200) });
     const before = await read();
+    const save = await tickAndReadWhileItWaits(page, breakfast);
+    await expect(tickButton(page, breakfast)).toHaveAttribute('aria-pressed', 'true');
+    // No new read can help here: the tick is undone from the answer itself.
+    const query = await g9R2Hold(page, 'query');
+    await save.release();
+    await expect(tickButton(page, breakfast), 'the refused tick is undone').toHaveAttribute('aria-pressed', 'false');
+    await query.release();
+    expect(await read()).toEqual(before);
+  });
+
+  test('G35 a refused second tick never hides a tick from another device', async ({ page }) => {
+    const { planRef, read } = await openWeek(page, 'g35-second-refused', {
+      meals: [breakfast, dinner, { ...other, eaten: false }], status: { ...oldTicks(198), [other.id]: false },
+    });
+    const hold = await tickAndReadWhileItWaits(page, breakfast);
+    await tickButton(page, dinner).click();
+    await setDoc(planRef, { mealStatus: { [other.id]: true }, updatedAt: Timestamp.now() }, { merge: true });
+    await hold.release();
+    await expect(page.getByRole('alert')).toContainText(`Could not save your change to ${dinner.name}`);
+    await expect.soft(tickButton(page, other), 'the tick of the other device is shown').toHaveAttribute('aria-pressed', 'true');
+    await expect(tickButton(page, dinner)).toHaveAttribute('aria-pressed', 'false');
+    const before = await read();
+    if (await addAndConfirm(page, 'Wednesday') === 'asked') expect(await read()).toEqual(before);
+    else expect((await read()).mealStatus).toEqual({ [breakfast.id]: true, [other.id]: true });
+  });
+
+  test('G35 a lunch from another device that arrives while the recipe list is open is kept', async ({ page }) => {
+    const { planRef, start, read } = await openWeek(page, 'g35-open-list', { next: true });
     const hold = await g9R2Hold(page, 'save');
-    try {
-      await tickButton(page, breakfast).click();
-      await expect.poll(hold.count).toBeGreaterThan(0);
-      await leaveAndReturn(page);
-      await expect(tickButton(page, breakfast)).toHaveAttribute('aria-pressed', 'true');
-      // Let the week read of the new visit finish while the tick still waits. A slow read only makes this test easier.
-      await page.waitForTimeout(1_500);
-      await hold.release();
-      await expect(tickButton(page, breakfast), 'the refused tick is undone').toHaveAttribute('aria-pressed', 'false');
-      expect(await read()).toEqual(before);
-    } finally { await hold.release(); }
+    await tickButton(page, breakfast).click();
+    await expect.poll(hold.count).toBeGreaterThan(0);
+    await setDoc(planRef, planOf(start, [breakfast, dinner, { day: 2, id: 'g35-their-lunch', name: 'G35 Their Lunch', type: 'lunch' }]));
+    await g4Day(page, 'Wednesday').getByText('Add Lunch', { exact: true }).click();
+    const choice = page.getByRole('heading', { name: 'G35 Lunch', exact: true }).last();
+    await expect(choice).toBeVisible();
+    await hold.release();
+    await expect(page.getByRole('heading', { name: 'G35 Their Lunch', exact: true, includeHidden: true })).toBeAttached();
+    await choice.click();
+    await expect(page.getByText('Another device added a lunch here. Nothing was replaced.', { exact: true })).toBeVisible();
+    await expect(g4Day(page, 'Wednesday').getByRole('heading', { name: 'G35 Their Lunch', exact: true })).toBeVisible();
+    await expect(g9R2Bar(page)).toHaveCount(0);
+    expect((await read()).days[2].meals.map((meal: { name: string }) => meal.name)).toEqual(['G35 Their Lunch']);
   });
 });
