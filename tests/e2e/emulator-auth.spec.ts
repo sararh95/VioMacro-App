@@ -11296,10 +11296,18 @@ test.describe('1.0 G35 two devices', () => {
     return hold;
   }
 
+  /** Adds G35 Lunch. The plan can show that name already, so wait until the list shows it too. */
+  async function addLunch(page: Page, day: string) {
+    const names = page.getByRole('heading', { name: 'G35 Lunch', exact: true });
+    const planned = await names.count();
+    await g4Day(page, day).getByText('Add Lunch', { exact: true }).click();
+    await expect(names).toHaveCount(planned + 1);
+    await names.last().click();
+  }
+
   /** Adds a lunch, presses Confirm, and says if the app asked before it replaced anything. */
   async function addAndConfirm(page: Page, day: string) {
-    await g4Day(page, day).getByText('Add Lunch', { exact: true }).click();
-    await page.getByRole('heading', { name: 'G35 Lunch', exact: true }).last().click();
+    await addLunch(page, day);
     const bar = g9R2Bar(page);
     await bar.getByRole('button', { name: /Confirm Plan/ }).click();
     const asked = page.getByText(question, { exact: true });
@@ -11356,8 +11364,7 @@ test.describe('1.0 G35 two devices', () => {
     const { read } = await openWeek(page, 'g35-own-untick', { next: true, meals: [{ ...breakfast, eaten: true }, dinner] });
     await tick(page, read, breakfast, false);
     await page.waitForTimeout(1_000);
-    await g4Day(page, 'Tuesday').getByText('Add Lunch', { exact: true }).click();
-    await page.getByRole('heading', { name: 'G35 Lunch', exact: true }).last().click();
+    await addLunch(page, 'Tuesday');
     // Discard reads the week again. Until that read lands, the tick must not come back.
     const hold = await g9R2Hold(page, 'query');
     await g9R2Bar(page).getByRole('button', { name: 'Discard changes' }).click();
@@ -11421,7 +11428,7 @@ test.describe('1.0 G35 two devices', () => {
       await expect.poll(hold.count).toBeGreaterThan(0);
       await setDoc(planRef, planOf(start, [breakfast, dinner, theirs]));
       if (list === 'Add') await g4Day(page, 'Wednesday').getByText('Add Lunch', { exact: true }).click();
-      else await page.getByRole('button', { name: `Swap meal: ${mine.name}`, exact: true }).click();
+      else await page.getByRole('button', { name: `Swap ${mine.name}`, exact: true }).click();
       const choice = page.getByRole('heading', { name: 'G35 Lunch', exact: true }).last();
       await expect(choice).toBeVisible();
       await hold.release();
