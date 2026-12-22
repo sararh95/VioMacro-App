@@ -52,6 +52,21 @@ Required fields:
 
 ## Open Items
 
+### PL-1 (1.0 G35) An old week on one device replaces a newer one from another device
+
+- ID: PL-1
+- Date opened: 2026-12-21
+- Status: Fix in PR [#34](https://github.com/sararh95/VioMacro-App/pull/34)
+- Severity: P1
+- Workflow/page: Planner, one account on two devices.
+- Expected: Confirm Plan builds on the newest saved week or asks before it replaces a week that changed on another device.
+- Actual: After a meal tick the Planner kept showing its own old copy, and Confirm Plan saved it over the newer week with no question.
+- User impact: Meals and ticks saved on the other device are lost.
+- Evidence: Ten browser cases with a database read-back fail on BASE `7631fbf`. [QA proof](qa/qa-ledger.md#2026-12-21-viomacro-10-g35-the-planner-never-saves-an-old-week-over-a-newer-one)
+- Cause and fix: Content and saved version came from two different copies. A read that still holds a waiting tick now has no saved version, the tick copy is shown only while its version matches the week last read, a draft takes its version from the plan on screen, and the open Planner reads the week again when its ticks are answered.
+- Revisit trigger: A confirmed plan drops a meal or tick that another device saved.
+- Date closed: Pending.
+
 ### W7-NEW-NAN (1.0 G34) Legacy macro settings show invalid targets
 
 - ID: W7-NEW-NAN (cause W7-NEW-NAN-CAUSE)

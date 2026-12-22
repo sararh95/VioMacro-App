@@ -1,5 +1,21 @@
 # VioMacro QA Ledger
 
+## 2026-12-21 VioMacro 1.0 G35 The Planner never saves an old week over a newer one
+
+PL-1 (P1). With one account on two devices, a meal tick on the first device, a save on the second and then an edit with Confirm Plan on the first replaced the second device's meals and ticks with no question. [PR #34](https://github.com/sararh95/VioMacro-App/pull/34)
+
+- Cause. A tick leaves a copy of the whole week in the store, and the Planner showed that copy before the week it had just read, while a new draft took its saved version from the week it had read. Second cause: a week read while a tick waited for the server already carried the tick's new `updatedAt`, without what the other device had saved.
+- Red on BASE `7631fbf`. `-g 1.0.G35.two.devices` reported `10 failed`, `2 passed`. The failures name the lost data, for example `-   "G35 Other Dinner"` and `-   "g35-dinner": true`. The two that pass guard behavior that must stay (own ticks ask no question, a refused tick is undone). `node --test tests/unit/plan-drafts.test.ts` failed with `actual: false`, `expected: true` for an own untick.
+- Third part, from review: a draft could still get the saved version of other content. `draftBaseVersion` now gives a checked version only to the same meals with the same ticks. The version from before a waiting tick follows the same rule. Confirm repeats only the ticks that still wait, never an earlier tick of the session. The check of own ticks compares them on the meals, so two ticks right after each other ask nothing. Swap got the same guard as Add. The Swap case and the earlier-tick case failed before these lines.
+- Green. The same browser filter passed 14 cases, twice in a row. `npm.cmd run test:unit` passed 465, failed 0, skipped 0. Lint and types are clean.
+- Every browser case compares the database with what both devices saved. Synthetic accounts on the local emulators only. Real devices and live accounts were outside this verification.
+
+## 2026-12-21 VioMacro 1.0 G36 Batch Cook keeps meals already eaten
+
+PL-2 (P2). Batch Cook replaced every meal of the chosen type in the week, also meals already ticked as eaten, and dropped the tick. A day that has an eaten meal of that type now stays as it is. [PR #33](https://github.com/sararh95/VioMacro-App/pull/33)
+
+- Red on BASE `cfb596b`: both `-g G36` browser tests failed on the missing tick and the replaced meal. Green on `f826757`: both pass, and CI passed 380 browser tests with 0 failed.
+
 ## 2026-12-01 Recipe Import W1 T4 review round 1
 
 A failed commit reply now triggers a server read before the importer removes an uploaded photo. The transaction compares all previewed record values. Read-back reports extra record keys, and preview enforces numeric, timer, and mapped UTF-8 size limits. [PR #20](https://github.com/sararh95/VioMacro-App/pull/20)

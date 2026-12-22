@@ -11217,3 +11217,246 @@ test.describe('recipe-import W1 T4', () => {
     expect(await savedIds(client.db, uid)).toEqual([]);
   });
 });
+
+// 1.0 G35: the same account on two devices. The page is the phone; the test client is the other device.
+test.describe('1.0 G35 two devices', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  type G35Meal = { day: number; id: string; name: string; type: string; eaten?: boolean };
+  const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const plusDays = (date: Date, days: number) => { const day = new Date(date); day.setDate(day.getDate() + days); return day; };
+  const breakfast: G35Meal = { day: 0, id: 'g35-breakfast', name: 'G35 Breakfast', type: 'breakfast' };
+  const dinner: G35Meal = { day: 0, id: 'g35-dinner', name: 'G35 Dinner', type: 'dinner' };
+  const other: G35Meal = { day: 1, id: 'g35-other', name: 'G35 Other Dinner', type: 'dinner', eaten: true };
+  const question = 'This week was changed on another device since this draft.';
+
+  /** `old`: the shape before mealStatus, with isEaten inside the day and no updatedAt. */
+  function planOf(start: Date, meals: G35Meal[], old = false) {
+    return {
+      weekStart: toDateKey(start), weekEnd: toDateKey(plusDays(start, 6)), goal: 'QA two devices', isAiGenerated: false,
+      dailyTargets: { calories: 1850, protein: 140, carbs: 185, fat: 60 }, createdAt: Timestamp.now(),
+      days: DAYS.map((dayName, index) => {
+        const list = meals.filter(meal => meal.day === index);
+        return { date: toDateKey(plusDays(start, index)), dayName, totalCalories: list.length * 520, meals: list.map(meal => ({
+          id: meal.id, name: meal.name, type: meal.type, calories: 520, protein: 42, carbs: 55, fat: 14,
+          ...(old && { isEaten: !!meal.eaten }),
+        })) };
+      }),
+      ...(!old && {
+        mealStatus: Object.fromEntries(meals.filter(meal => meal.eaten).map(meal => [meal.id, true])), updatedAt: Timestamp.now(),
+      }),
+    };
+  }
+
+  async function openWeek(page: Page, label: string, { next = false, meals = [breakfast, dinner], old = false, status = {} as Record<string, boolean> } = {}) {
+    const { client, uid } = await g4Account(page, 390, label);
+    await seedRecipe(client.db, uid, 'G35 Lunch', { mealType: 'lunch', folders: ['lunch'] });
+    const start = plusDays(getMondayWeekStart(), next ? 7 : 0);
+    const plans = collection(client.db, 'users', uid, 'mealPlans');
+    // This week has a plan too, so the empty-week question never covers the page.
+    if (next) await setDoc(doc(plans, toDateKey(getMondayWeekStart())), planOf(getMondayWeekStart(), []));
+    const planRef = doc(plans, toDateKey(start));
+    await setDoc(planRef, { ...planOf(start, meals, old), ...(Object.keys(status).length > 0 && { mealStatus: status }) });
+    await page.goto('/plan');
+    if (next) {
+      await expect(g4Day(page, 'Monday')).toBeVisible();
+      await page.getByRole('button', { name: 'Next week' }).click();
+    }
+    await expect(page.getByRole('heading', { name: breakfast.name, exact: true })).toBeVisible();
+    const read = async () => (await getDoc(planRef)).data()!;
+    return { planRef, start, read };
+  }
+
+  /** The rules allow 200 ticks in a plan: with this many old ones the server refuses a new one. */
+  const oldTicks = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`g35-old-${index}`, false]));
+
+  const tickButton = (page: Page, meal: G35Meal) =>
+    page.getByRole('button', { name: new RegExp(`^Mark as (?:not )?eaten: ${meal.name}$`) });
+
+  async function tick(page: Page, read: () => Promise<Record<string, unknown>>, meal: G35Meal, eaten = true) {
+    await tickButton(page, meal).click();
+    await expect.poll(async () => (await read() as { mealStatus?: Record<string, boolean> }).mealStatus?.[meal.id],
+      { message: `the tick on ${meal.name} is saved` }).toBe(eaten);
+  }
+
+  async function leaveAndReturn(page: Page) {
+    await g9R2Navigate(page, '/recipes');
+    await g9R2Navigate(page, '/plan');
+    await expect(page.getByRole('button', { name: 'Next week' })).toBeVisible();
+  }
+
+  /** Ticks a meal, keeps that save waiting, and lets a new visit read the week meanwhile. */
+  async function tickAndReadWhileItWaits(page: Page, meal: G35Meal) {
+    const hold = await g9R2Hold(page, 'save');
+    await tickButton(page, meal).click();
+    await expect.poll(hold.count).toBeGreaterThan(0);
+    await leaveAndReturn(page);
+    // Let the week read of the new visit finish. A slow read only makes these tests easier.
+    await page.waitForTimeout(1_500);
+    return hold;
+  }
+
+  /** Adds G35 Lunch. The plan can show that name already, so wait until the list shows it too. */
+  async function addLunch(page: Page, day: string) {
+    const names = page.getByRole('heading', { name: 'G35 Lunch', exact: true });
+    const planned = await names.count();
+    await g4Day(page, day).getByText('Add Lunch', { exact: true }).click();
+    await expect(names).toHaveCount(planned + 1);
+    await names.last().click();
+  }
+
+  /** Adds a lunch, presses Confirm, and says if the app asked before it replaced anything. */
+  async function addAndConfirm(page: Page, day: string) {
+    await addLunch(page, day);
+    const bar = g9R2Bar(page);
+    await bar.getByRole('button', { name: /Confirm Plan/ }).click();
+    const asked = page.getByText(question, { exact: true });
+    await expect.poll(async () => await asked.count() > 0 || await bar.count() === 0, { message: 'Confirm asks or saves' }).toBe(true);
+    return await asked.count() > 0 ? 'asked' : 'saved';
+  }
+
+  const cases = [
+    { name: 'leaves and returns, this week', next: false, how: 'return', remote: [{ ...breakfast, eaten: true }, dinner, other] },
+    { name: 'leaves and returns, next week', next: true, how: 'return', remote: [{ ...breakfast, eaten: true }, dinner, other] },
+    { name: 'leaves and returns, the other device only ticked', next: false, how: 'return',
+      remote: [{ ...breakfast, eaten: true }, { ...dinner, eaten: true }] },
+    { name: 'stays on the page and ticks again, this week', next: false, how: 'stay', remote: [{ ...breakfast, eaten: true }, dinner, other] },
+    { name: 'stays on the page and ticks again, next week', next: true, how: 'stay', remote: [{ ...breakfast, eaten: true }, dinner, other] },
+    { name: 'reads the week while its own tick waits, this week', next: false, how: 'waiting', remote: [breakfast, dinner, other] },
+    { name: 'reads the week while its own tick waits, next week', next: true, how: 'waiting', remote: [breakfast, dinner, other] },
+  ] as const;
+
+  for (const { name, next, how, remote } of cases) {
+    test(`G35 a week saved on another device is never replaced without the question: phone ${name}`, async ({ page }) => {
+      const { planRef, start, read } = await openWeek(page, 'g35-remote', { next });
+      const saveOnOtherDevice = () => setDoc(planRef, planOf(start, [...remote]));
+      if (how === 'waiting') {
+        const hold = await tickAndReadWhileItWaits(page, breakfast);
+        await saveOnOtherDevice();
+        await hold.release();
+        await expect.poll(async () => (await read()).mealStatus['g35-breakfast'], { message: 'the waiting tick is saved' }).toBe(true);
+      } else {
+        await tick(page, read, breakfast);
+        await saveOnOtherDevice();
+        if (how === 'stay') await tick(page, read, dinner);
+        else await leaveAndReturn(page);
+      }
+
+      const kept = remote.find(meal => meal.id !== breakfast.id && 'eaten' in meal && meal.eaten)!;
+      await expect.soft(page.getByRole('button', { name: `Mark as not eaten: ${kept.name}`, exact: true }),
+        'the phone shows the newer week').toBeVisible({ timeout: 6_000 });
+      const before = await read();
+      const outcome = await addAndConfirm(page, 'Wednesday');
+      const after = await read();
+      if (outcome === 'asked') {
+        expect(after, 'nothing is replaced while the question is open').toEqual(before);
+        return;
+      }
+      expect(after.days.flatMap((day: { meals: { name: string }[] }) => day.meals.map(meal => meal.name)),
+        'the meals of the other device are still saved').toEqual([...remote.map(meal => meal.name), 'G35 Lunch']);
+      expect(after.mealStatus, 'every tick is still saved').toEqual(Object.fromEntries(
+        remote.filter(meal => ('eaten' in meal && meal.eaten) || meal.id === breakfast.id || (how === 'stay' && meal.id === dinner.id))
+          .map(meal => [meal.id, true])));
+    });
+  }
+
+  test('G35 taking off your own tick on next week, then Confirm, asks no question', async ({ page }) => {
+    const { read } = await openWeek(page, 'g35-own-untick', { next: true, meals: [{ ...breakfast, eaten: true }, dinner] });
+    await tick(page, read, breakfast, false);
+    await page.waitForTimeout(1_000);
+    await addLunch(page, 'Tuesday');
+    // Discard reads the week again. Until that read lands, the tick must not come back.
+    const hold = await g9R2Hold(page, 'query');
+    await g9R2Bar(page).getByRole('button', { name: 'Discard changes' }).click();
+    await expect(page.getByRole('heading', { name: 'G35 Lunch', exact: true })).toHaveCount(0);
+    await expect(tickButton(page, breakfast), 'Discard keeps the saved untick').toHaveAttribute('aria-pressed', 'false');
+    await hold.release();
+    expect(await addAndConfirm(page, 'Wednesday'), 'only this phone changed the week').toBe('saved');
+    expect((await read()).mealStatus).toEqual({});
+  });
+
+  test('G35 own ticks on a week in the old saved shape ask no question and are all kept', async ({ page }) => {
+    const { read } = await openWeek(page, 'g35-own-old', { old: true });
+    await tick(page, read, breakfast);
+    expect(await addAndConfirm(page, 'Tuesday')).toBe('saved');
+    await tick(page, read, dinner);
+    await leaveAndReturn(page);
+    expect(await addAndConfirm(page, 'Wednesday')).toBe('saved');
+    const saved = await read();
+    expect(saved.mealStatus).toEqual({ 'g35-breakfast': true, 'g35-dinner': true });
+    expect(saved.days.map((day: { meals: unknown[] }) => day.meals.length)).toEqual([2, 1, 1, 0, 0, 0, 0]);
+  });
+
+  test('G35 a tick the server refuses after leaving and returning is undone on next week', async ({ page }) => {
+    const { read } = await openWeek(page, 'g35-refused', { next: true, status: oldTicks(200) });
+    const before = await read();
+    const save = await tickAndReadWhileItWaits(page, breakfast);
+    await expect(tickButton(page, breakfast)).toHaveAttribute('aria-pressed', 'true');
+    // No new read can help here: the tick is undone from the answer itself.
+    const query = await g9R2Hold(page, 'query');
+    await save.release();
+    await expect(tickButton(page, breakfast), 'the refused tick is undone').toHaveAttribute('aria-pressed', 'false');
+    await query.release();
+    expect(await read()).toEqual(before);
+  });
+
+  test('G35 a refused second tick never hides a tick from another device', async ({ page }) => {
+    const { planRef, read } = await openWeek(page, 'g35-second-refused', {
+      meals: [breakfast, dinner, { ...other, eaten: false }], status: { ...oldTicks(198), [other.id]: false },
+    });
+    const hold = await tickAndReadWhileItWaits(page, breakfast);
+    await tickButton(page, dinner).click();
+    await setDoc(planRef, { mealStatus: { [other.id]: true }, updatedAt: Timestamp.now() }, { merge: true });
+    await hold.release();
+    await expect(page.getByRole('alert')).toContainText(`Could not save your change to ${dinner.name}`);
+    await expect.soft(tickButton(page, other), 'the tick of the other device is shown').toHaveAttribute('aria-pressed', 'true');
+    await expect(tickButton(page, dinner)).toHaveAttribute('aria-pressed', 'false');
+    const before = await read();
+    if (await addAndConfirm(page, 'Wednesday') === 'asked') expect(await read()).toEqual(before);
+    else expect((await read()).mealStatus).toEqual({ [breakfast.id]: true, [other.id]: true });
+  });
+
+  test('G35 Confirm never repeats an earlier tick over a newer one from another device', async ({ page }) => {
+    const { planRef, read } = await openWeek(page, 'g35-earlier-tick', {
+      meals: [{ ...breakfast, eaten: true }, dinner], status: { ...oldTicks(199), [breakfast.id]: true },
+    });
+    await tick(page, read, breakfast, false);
+    await setDoc(planRef, { mealStatus: { [breakfast.id]: true }, updatedAt: Timestamp.now() }, { merge: true });
+    await leaveAndReturn(page);
+    await expect(tickButton(page, breakfast)).toHaveAttribute('aria-pressed', 'true');
+    // The server refuses this tick, but its answer comes only after Confirm is pressed.
+    const hold = await g9R2Hold(page, 'save');
+    await tickButton(page, dinner).click();
+    await expect.poll(hold.count).toBeGreaterThan(0);
+    await addLunch(page, 'Wednesday');
+    await g9R2Bar(page).getByRole('button', { name: /Confirm Plan/ }).click();
+    await hold.release();
+    await expect(g9R2Bar(page)).toHaveCount(0);
+    expect((await read()).mealStatus).toEqual({ [breakfast.id]: true });
+  });
+
+  for (const list of ['Add', 'Swap'] as const) {
+    test(`G35 a lunch from another device that arrives while the ${list} list is open is kept`, async ({ page }) => {
+      const mine: G35Meal = { day: 2, id: 'g35-my-lunch', name: 'G35 My Lunch', type: 'lunch' };
+      const theirs: G35Meal = { day: 2, id: 'g35-their-lunch', name: 'G35 Their Lunch', type: 'lunch' };
+      const { planRef, start, read } = await openWeek(page, 'g35-open-list', {
+        next: true, meals: list === 'Swap' ? [breakfast, dinner, mine] : [breakfast, dinner],
+      });
+      const hold = await g9R2Hold(page, 'save');
+      await tickButton(page, breakfast).click();
+      await expect.poll(hold.count).toBeGreaterThan(0);
+      await setDoc(planRef, planOf(start, [breakfast, dinner, theirs]));
+      if (list === 'Add') await g4Day(page, 'Wednesday').getByText('Add Lunch', { exact: true }).click();
+      else await page.getByRole('button', { name: `Swap ${mine.name}`, exact: true }).click();
+      const choice = page.getByRole('heading', { name: 'G35 Lunch', exact: true }).last();
+      await expect(choice).toBeVisible();
+      await hold.release();
+      await expect(page.getByRole('heading', { name: theirs.name, exact: true, includeHidden: true })).toBeAttached();
+      await choice.click();
+      await expect(page.getByText('This lunch was changed on another device. Nothing was replaced.', { exact: true })).toBeVisible();
+      await expect(g4Day(page, 'Wednesday').getByRole('heading', { name: theirs.name, exact: true })).toBeVisible();
+      await expect(g9R2Bar(page)).toHaveCount(0);
+      expect((await read()).days[2].meals.map((meal: { name: string }) => meal.name)).toEqual([theirs.name]);
+    });
+  }
+});
