@@ -19,8 +19,10 @@ function writtenAmount({ item, quantity: saved, unit = '' }: Ingredient): { quan
     if (typeof saved !== 'string' || typeof unit !== 'string') return;
     const quantity = saved.trim().replace(amountWords, '');
     // A size in brackets belongs to the unit: "(14 oz) cans". An added amount does not: "cup (plus 2 tbsp)".
-    const isMixedUnit = compoundUnit.test(unit.replace(/\((?!\+|plus\b|minus\b|less\b)[^()]*\)/gi, ''));
-    if (!isMixedUnit && parseIngredientAmount({ item, quantity, unit })) return { quantity, unit };
+    const plainUnit = unit.replace(/\((?!\s*(?:\+|plus\b|minus\b|less\b))[^()]*\)/gi, '');
+    // "2 tbsp per person" and "3 oz. each" are not the whole amount.
+    const isWholeUnit = !compoundUnit.test(plainUnit) && !/\S\s+(?:per|each)\b/i.test(plainUnit);
+    if (isWholeUnit && parseIngredientAmount({ item, quantity, unit })) return { quantity, unit };
     // "about 2" of "1/2 lb packages" is not 2 1/2 lb.
     if (/^\s*[\d\u00bc-\u00be\u2150-\u215e]/.test(unit)) return;
 
@@ -65,7 +67,7 @@ function cardAlternate(line?: Ingredient): CardGroceryEntry['alternate'] {
     const unit = typeof line?.altUnit === 'string'
         ? line.altUnit.trim().match(/^(g|kg|ml|l|oz|lb)\.?(?:\s|$)/i)?.[1].toLowerCase()
         : undefined;
-    return quantity !== null && unit ? { quantity, unit } : undefined;
+    return quantity && unit ? { quantity, unit } : undefined;
 }
 
 export function cardGroceryEntries(recipe: Recipe, meals: number) {
@@ -76,8 +78,6 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
     const unused = [...(recipe.card.ingredients ?? [])];
     const ratio = meals / cardBaseServings(recipe);
     const batchFactor = batchBehavior(recipe) === 'scales' ? ratio : Math.ceil(ratio);
-
-    const cardNames = new Set(unused.map(line => line?.item));
 
     // Reserve exact matches before a renamed line can borrow an unused amount.
     const matched: { ingredient: Ingredient; cardLine?: Ingredient }[] = [];
@@ -99,14 +99,14 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
             && normalizeIngredientUnit(everyday.unit).length <= 50;
         let { cardLine } = match;
         let alternate = cardAlternate(cardLine);
-        // A line that still has a card name was changed, not renamed: read it before looking for unused grams.
-        let written = !cardLine && !useEveryday && cardNames.has(ingredient.item) ? writtenAmount(ingredient) : undefined;
-        if (!cardLine && !useEveryday && !written && ingredient.scale !== 'none') {
+        // When the card line with this name is unused, this line was changed, not renamed: it takes no other grams.
+        const isChanged = unused.some(line => line?.item === ingredient.item);
+        if (!cardLine && !useEveryday && !isChanged && ingredient.scale !== 'none') {
             const index = unused.findIndex(line => line && matchingFields.every(field => (
                 field === 'item' || (line[field] ?? '') === (ingredient[field] ?? '')
             )));
             const renamedAlternate = cardAlternate(unused[index]);
-            if (renamedAlternate && renamedAlternate.quantity > 0 && /^(?:g|kg|ml|l)$/.test(renamedAlternate.unit)) {
+            if (renamedAlternate && /^(?:g|kg|ml|l)$/.test(renamedAlternate.unit)) {
                 cardLine = unused.splice(index, 1)[0];
                 alternate = renamedAlternate;
             }
@@ -126,7 +126,7 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
         } else if (alternate) {
             entries.push({ ingredient: { item, ...alternate }, factor, canMergeMetric: plainMetricAlternate });
         } else {
-            written ??= writtenAmount(ingredient);
+            const written = writtenAmount(ingredient);
             if (written) entries.push({ ingredient: { item, ...written }, factor });
             else skippedCount++;
         }
