@@ -63,6 +63,9 @@ test('G35 a tick taken off by this device matches the saved plan, where "not eat
     const renamed = week(undefined, { 'draft-dinner': false });
     renamed.days[0].meals[0].name = 'Changed on another device';
     assert.equal(matchesOwnSavedTicks(before, renamed, ticks), false, 'a changed meal is a difference');
+    // An earlier tick on screen is on the meal only until the week is read again.
+    assert.equal(matchesOwnSavedTicks(week(true, {}), week(true, { 'draft-dinner': true }), new Map()), true, 'an answered tick asks nothing');
+    assert.equal(matchesOwnSavedTicks(week(true, {}), week(true, { gone: true }), new Map()), false, 'a tick on another meal is a difference');
 });
 
 test('G35 the copy a tick made is shown only until the week was read with another saved version', () => {
