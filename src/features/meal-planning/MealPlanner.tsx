@@ -374,6 +374,9 @@ function MealPlannerScreen() {
 
         // Update ALL slots for the valid type
         newPlan.days.forEach((day) => {
+            // G36: a meal already eaten is a record, not a plan: that day stays as it is.
+            if (day.meals.some(m => m.type === targetType && m.isEaten)) return;
+
             // Remove existing meals of this type to replace them
             const meals = day.meals.filter(m => m.type !== targetType);
 

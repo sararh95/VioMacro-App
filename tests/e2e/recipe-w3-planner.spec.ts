@@ -497,3 +497,64 @@ test.describe('recipe-w3-planner fix round', () => {
         await expectFreezeNotes(page, week, [0, 0, 0, 1, 1, 1, 1], 'scalable snack notes start on Thursday');
     });
 });
+
+test.describe('1.0 G36 Batch Cook keeps eaten meals', () => {
+    async function readWeek(uid: string, week: Date) {
+        let plan: { days: { meals: MealPlanMeal[] }[]; mealStatus?: Record<string, boolean> } | undefined;
+        await withFixtures(async context => {
+            const saved = await context.firestore().doc('users/' + uid + '/mealPlans/' + toLocalDateKey(week)).get();
+            plan = saved.data() as typeof plan;
+        });
+        return {
+            meals: plan!.days.map(day => day.meals.map(meal => meal.type + ': ' + meal.name)),
+            eaten: Object.entries(plan!.mealStatus ?? {}).filter(([, eaten]) => eaten).map(([id]) => id).sort(),
+        };
+    }
+
+    test('G36 a dinner ticked as eaten stays with its tick and the other six days are filled', async ({ page }) => {
+        await installAiCallableGuard(page);
+        const uid = await login(page, 390);
+        const week = getStartOfWeek(new Date());
+        await seedPlan(uid, week);
+        await page.goto('/plan');
+        await page.getByRole('button', { name: 'Mark as eaten: ' + batch.card.title, exact: true }).first().click();
+        await expect.poll(async () => (await readWeek(uid, week)).eaten, { message: 'the tick is saved first' }).toEqual(['dinner-0']);
+
+        await mealHeading(await openBatchPicker(page, 'Dinner'), legacyTitle).click();
+        await confirmPlan(page);
+
+        const saved = await readWeek(uid, week);
+        expect.soft(saved.eaten, 'the eaten dinner keeps its tick').toEqual(['dinner-0']);
+        expect.soft(saved.meals, 'only the days not eaten yet get the batch dinner').toEqual(
+            dayNames.map((_, day) => ['dinner: ' + (day === 0 ? batch.card.title : legacyTitle)]));
+        assertNoUnexpectedAiCalls(page);
+    });
+
+    test('G36 a day with an eaten snack in the old saved shape stays exactly as it is', async ({ page }) => {
+        await installAiCallableGuard(page);
+        const uid = await login(page);
+        const week = getStartOfWeek(new Date());
+        await seedPlan(uid, week);
+        await withFixtures(async context => {
+            const ref = context.firestore().doc('users/' + uid + '/mealPlans/' + toLocalDateKey(week));
+            const days = (await ref.get()).data()!.days as { meals: MealPlanMeal[] }[];
+            days[0].meals.push(
+                { id: 'snack-eaten', name: 'Eaten snack', type: 'snack', ...macros, isEaten: true },
+                { id: 'snack-open', name: 'Open snack', type: 'snack', ...macros, isEaten: false },
+            );
+            days[1].meals.push({ id: 'snack-tuesday', name: 'Tuesday snack', type: 'snack', ...macros, isEaten: false });
+            await ref.update({ days });
+        });
+        await page.goto('/plan');
+        await mealHeading(await openBatchPicker(page, 'Snack'), bites.card.title).click();
+        await confirmPlan(page);
+
+        const saved = await readWeek(uid, week);
+        const dinner = 'dinner: ' + batch.card.title;
+        expect.soft(saved.eaten, 'the eaten snack keeps its tick').toEqual(['snack-eaten']);
+        expect.soft(saved.meals, 'Monday keeps both snacks and the other days get the batch snack').toEqual(
+            dayNames.map((_, day) => day === 0
+                ? [dinner, 'snack: Eaten snack', 'snack: Open snack'] : [dinner, 'snack: ' + bites.card.title]));
+        assertNoUnexpectedAiCalls(page);
+    });
+});
