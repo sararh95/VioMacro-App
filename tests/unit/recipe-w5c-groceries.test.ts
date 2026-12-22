@@ -343,7 +343,9 @@ test('G37 U1 a changed worded amount stays on the grocery list', () => {
 test('G37 U2 an amount that cannot be read is skipped and counted, never guessed', () => {
     const recipe = cardRecipe('unread', 4, [line('fixture food', 'about 3', 'lb.', '1,400')]);
     for (const [quantity, unit] of [['a handful', ''], ['about', 'lb.'], ['1 cup minus 1', 'Tbsp.'], ['1 cup plus 2', 'oz.'],
-        ['1 cup or 2', 'Tbsp.'], ['1 lb. to 2', 'lb.'],
+        ['1 cup or 2', 'Tbsp.'], ['1 lb. to 2', 'lb.'], ['1 lb. (about 16', 'oz.)'], ['2 lb., about 32', 'oz.'],
+        ['about 2', '1/2 lb packages'], ['about 3', '¼ lb packages'], ['about 2 tbsp', 'cup'], ['1 cup per 2', 'tbsp'],
+        ['about 1 lb. 8', 'oz. per person'], ['about 1/2', 'cup (plus 2 tbsp)'],
         ['about 0', 'lb.'], ['', '']]) {
         const edited = { ...recipe.ingredients[0], quantity, unit };
         assert.deepEqual(groceryText({ ...recipe, ingredients: [edited] }, 4), { lines: [], skippedCount: 1 }, `${quantity} ${unit}`);
@@ -357,4 +359,19 @@ test('G37 U3 a changed amount never takes the grams of another ingredient', () =
     assert.deepEqual(groceryText({ ...recipe, ingredients: [
         { ...salt, quantity: 'about 2 1/4' }, { ...garlic, quantity: 'about 3' },
     ] }, 4), { lines: ['2 1/4 tsp fine salt', '3 tsp garlic powder'], skippedCount: 0 });
+    assert.deepEqual(groceryText({ ...recipe, ingredients: [{ ...salt, quantity: 'about 2 1/4' }] }, 4),
+        { lines: ['2 1/4 tsp fine salt'], skippedCount: 0 }, 'also when the other ingredient was deleted');
+});
+
+test('G37 U4 one of two lines with the same food keeps its grams when it is renamed', () => {
+    const dough = { ...line('salt', 'about 1', 'tsp.', '6'), group: 'Dough' };
+    const topping = { ...line('salt', 'a little', '', '3'), group: 'Topping' };
+    const recipe = cardRecipe('two-salts', 4, [dough, topping]);
+    assert.deepEqual(groceryText({ ...recipe, ingredients: [dough, { ...topping, item: 'flaky salt' }] }, 4),
+        { lines: ['6 g salt', '3 g flaky salt'], skippedCount: 0 });
+});
+
+test('G37 U5 a card line without grams is bought as written', () => {
+    const beans = line('fixture beans', 'about 4', 'lb.');
+    assert.deepEqual(groceryText(cardRecipe('no-grams', 4, [beans]), 2), { lines: ['2 lbs fixture beans'], skippedCount: 0 });
 });

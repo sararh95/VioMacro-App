@@ -52,11 +52,26 @@ Required fields:
 
 ## Open Items
 
+### CK21-1 (1.0 G37) A changed recipe amount drops the ingredient from the grocery list
+
+- ID: CK21-1
+- Date opened: 2026-12-21
+- Status: Fix in PR [#35](https://github.com/sararh95/VioMacro-App/pull/35)
+- Severity: P2
+- Workflow/page: Recipes, edit an imported recipe; Planner, Add to List.
+- Expected: A changed amount is bought as written.
+- Actual: After "about 3" lb. was changed to "about 4" lb., the ingredient was missing from the list. The message said only "Skipped 1 ingredient".
+- User impact: Something needed for the recipe is not bought.
+- Evidence: Unit tests G37 U1 and U3 fail on BASE `35f5994`. In ten real cards, 63 of 134 lines disappeared when their amount was changed. [QA proof](qa/qa-ledger.md#2026-12-21-viomacro-10-g37-a-changed-recipe-amount-stays-on-the-grocery-list)
+- Cause and fix: The grocery reader accepts only a leading number, and a changed line no longer matches the card line that holds the grams. Such a line is now read as written, without the amount word, and mixed spoon and cup or pound and ounce amounts are added up. A changed line never takes the grams of another ingredient.
+- Revisit trigger: A recipe line is missing from the list although its amount has a number, or a list amount differs from the recipe.
+- Date closed: Pending.
+
 ### PL-1 (1.0 G35) An old week on one device replaces a newer one from another device
 
 - ID: PL-1
 - Date opened: 2026-12-21
-- Status: Fix in PR [#34](https://github.com/sararh95/VioMacro-App/pull/34)
+- Status: Fixed in PR [#34](https://github.com/sararh95/VioMacro-App/pull/34), live since 2026-12-21 (`35f5994`), checked on the live site with a test account.
 - Severity: P1
 - Workflow/page: Planner, one account on two devices.
 - Expected: Confirm Plan builds on the newest saved week or asks before it replaces a week that changed on another device.
@@ -65,7 +80,7 @@ Required fields:
 - Evidence: Ten browser cases with a database read-back fail on BASE `7631fbf`. [QA proof](qa/qa-ledger.md#2026-12-21-viomacro-10-g35-the-planner-never-saves-an-old-week-over-a-newer-one)
 - Cause and fix: Content and saved version came from two different copies. A read that still holds a waiting tick now has no saved version, the tick copy is shown only while its version matches the week last read, a draft takes its version from the plan on screen, and the open Planner reads the week again when its ticks are answered.
 - Revisit trigger: A confirmed plan drops a meal or tick that another device saved.
-- Date closed: Pending.
+- Date closed: 2026-12-21
 
 ### W7-NEW-NAN (1.0 G34) Legacy macro settings show invalid targets
 
