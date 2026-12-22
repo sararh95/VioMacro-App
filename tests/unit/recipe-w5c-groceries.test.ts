@@ -346,6 +346,7 @@ test('G37 U2 an amount that cannot be read is skipped and counted, never guessed
         ['1 cup or 2', 'Tbsp.'], ['1 lb. to 2', 'lb.'], ['1 lb. (about 16', 'oz.)'], ['2 lb., about 32', 'oz.'],
         ['about 2', '1/2 lb packages'], ['about 3', '¼ lb packages'], ['about 2 tbsp', 'cup'], ['1 cup per 2', 'tbsp'],
         ['about 1 lb. 8', 'oz. per person'], ['about 2', 'tbsp per person'], ['about 3', 'oz. each'],
+        ['about 2', 'per person'], ['about 2', 'tbsp (per person)'],
         ['about 1/2', 'cup (plus 2 tbsp)'], ['about 1/2', 'cup ( plus 2 tbsp)'],
         ['about 0', 'lb.'], ['', '']]) {
         const edited = { ...recipe.ingredients[0], quantity, unit };
@@ -376,6 +377,10 @@ test('G37 U4 a renamed line keeps its grams when another line has the old or the
     const flaky = { ...line('flaky salt', 'about 1/2', 'tsp.', '2'), group: 'Topping' };
     assert.deepEqual(groceryText({ ...cardRecipe('to-salt', 4, [dough, flaky]), ingredients: [dough, { ...flaky, item: 'salt' }] }, 4),
         { lines: ['8 g salt'], skippedCount: 0 });
+    const dried = { ...line('basil', '1', 'tsp.', '1'), group: 'Sauce' };
+    const fresh = { ...line('fresh basil', 'a handful', '', '15'), group: 'Finish' };
+    assert.deepEqual(groceryText({ ...cardRecipe('basil', 4, [dried, fresh]), ingredients: [{ ...fresh, item: 'basil' }] }, 4),
+        { lines: ['15 g basil'], skippedCount: 0 }, 'also when the line that had the new name was deleted');
 });
 
 test('G37 U5 a card line without grams is bought as written', () => {

@@ -21,7 +21,7 @@ function writtenAmount({ item, quantity: saved, unit = '' }: Ingredient): { quan
     // A size in brackets belongs to the unit: "(14 oz) cans". An added amount does not: "cup (plus 2 tbsp)".
     const plainUnit = unit.replace(/\((?!\s*(?:\+|plus\b|minus\b|less\b))[^()]*\)/gi, '');
     // "2 tbsp per person" and "3 oz. each" are not the whole amount.
-    const isWholeUnit = !compoundUnit.test(plainUnit) && !/\S\s+(?:per|each)\b/i.test(plainUnit);
+    const isWholeUnit = !compoundUnit.test(plainUnit) && !/\bper\b/i.test(unit) && !/\S\s+each\b/i.test(plainUnit);
     if (isWholeUnit && parseIngredientAmount({ item, quantity, unit })) return { quantity, unit };
     // "about 2" of "1/2 lb packages" is not 2 1/2 lb.
     if (/^\s*[\d\u00bc-\u00be\u2150-\u215e]/.test(unit)) return;
@@ -53,6 +53,13 @@ export function takeUnusedCardLine(ingredient: Ingredient, unused: Ingredient[])
         if (firstMatch === -1) firstMatch = index;
     }
     return firstMatch === -1 ? undefined : unused.splice(firstMatch, 1)[0];
+}
+
+/** Find the card line that is the same in every field but the edited ones. */
+function editedCardLine(ingredient: Ingredient, unused: Ingredient[], edited: string[]) {
+    return unused.findIndex(line => line && matchingFields.every(field => (
+        edited.includes(field) || (line[field] ?? '') === (ingredient[field] ?? '')
+    )));
 }
 
 export interface CardGroceryEntry {
@@ -99,12 +106,10 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
             && normalizeIngredientUnit(everyday.unit).length <= 50;
         let { cardLine } = match;
         let alternate = cardAlternate(cardLine);
-        // When the card line with this name is unused, this line was changed, not renamed: it takes no other grams.
-        const isChanged = unused.some(line => line?.item === ingredient.item);
+        // A line with a changed amount has its own unused card line. It must not take the grams of another one.
+        const isChanged = editedCardLine(ingredient, unused, ['quantity', 'unit']) !== -1;
         if (!cardLine && !useEveryday && !isChanged && ingredient.scale !== 'none') {
-            const index = unused.findIndex(line => line && matchingFields.every(field => (
-                field === 'item' || (line[field] ?? '') === (ingredient[field] ?? '')
-            )));
+            const index = editedCardLine(ingredient, unused, ['item']);
             const renamedAlternate = cardAlternate(unused[index]);
             if (renamedAlternate && /^(?:g|kg|ml|l)$/.test(renamedAlternate.unit)) {
                 cardLine = unused.splice(index, 1)[0];
