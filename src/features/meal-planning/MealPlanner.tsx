@@ -19,7 +19,7 @@ import { PlanSettingsModal } from './components/PlanSettingsModal';
 import { PlanPromptModal } from './components/PlanPromptModal';
 import { GapSolverModal } from './components/GapSolverModal';
 import { getMealPlanByDate, type MealPlan, type MealPlanMeal } from './planService';
-import { PlanDraftConflictError, type PlanDraftOptions, type SavedPlanVersion } from './plan-drafts';
+import { PlanDraftConflictError, planOnScreen, type PlanDraftOptions, type SavedPlanVersion } from './plan-drafts';
 import { addDays, formatDateKey, getStartOfWeek, getWeekStartKey, toLocalDateKey } from '../../shared/date-utils';
 import { recipeInitial, recipeTint } from '../../shared/visuals';
 import RecipeImage from '../../shared/recipe-image';
@@ -198,10 +198,11 @@ function MealPlannerScreen() {
 
         // 1. Check Draft
         if (planDrafts[targetWeekStart]) return planDrafts[targetWeekStart];
-        if (draftPlan && draftPlan.weekStart === targetWeekStart) return draftPlan;
 
-        // 2. Check Fetched
-        if (fetchedPlan && fetchedPlan.weekStart === targetWeekStart) return fetchedPlan;
+        // 2. Check the copy a tick made, and Fetched
+        const saved = planOnScreen(draftPlan?.weekStart === targetWeekStart ? draftPlan : null,
+            fetchedPlan?.weekStart === targetWeekStart ? fetchedPlan : null);
+        if (saved) return saved;
 
         // 3. Check Context Active
         if (contextActivePlan && contextActivePlan.weekStart === targetWeekStart) return contextActivePlan;
@@ -211,10 +212,13 @@ function MealPlannerScreen() {
 
     const setDraftPlan = useCallback((plan: MealPlan | null, options: PlanDraftOptions = {}) => {
         const week = options.weekStart ?? plan?.weekStart;
-        const basePlan = fetchedPlan?.weekStart === week ? fetchedPlan
-            : contextActivePlan?.weekStart === week ? contextActivePlan : null;
+        // G35: a draft carries the saved version of the plan it was made from, the one on
+        // screen. Taking it from another copy let an old week pass the check in saveMealPlan.
+        const basePlan = displayPlan?.weekStart === week ? displayPlan
+            : fetchedPlan?.weekStart === week ? fetchedPlan
+                : contextActivePlan?.weekStart === week ? contextActivePlan : null;
         setStoredDraftPlan(plan, { ...options, basePlan, sourceMetadata: week ? draftMetadata[week] : undefined });
-    }, [setStoredDraftPlan, fetchedPlan, contextActivePlan, draftMetadata]);
+    }, [setStoredDraftPlan, displayPlan, fetchedPlan, contextActivePlan, draftMetadata]);
     const displayPlanRef = useRef(displayPlan);
     const viewWeekRef = useRef(getWeekStartKey(viewDate));
     const cloneRequestRef = useRef(0);
@@ -792,11 +796,13 @@ function MealPlannerScreen() {
         if (mealId) {
             // Replacing a specific meal (Swap)
             meals = meals.filter(m => m.id !== mealId);
-        } else {
-            // Adding new meal. Enforce single slot for non-snack types.
-            if (type !== 'snack') {
-                meals = meals.filter(m => m.type !== type);
-            }
+        } else if (type !== 'snack' && meals.some(m => m.type === type)) {
+            // One meal of each type a day, so Add shows only on an empty slot. G35: a meal
+            // here now came from another device while this list was open. Keep it.
+            setPlannerNotice({ tone: 'info', message: `Another device added a ${type} here. Nothing was replaced.` });
+            setPickerOpen(false);
+            setActiveSlot(null);
+            return;
         }
 
         // Add new meal

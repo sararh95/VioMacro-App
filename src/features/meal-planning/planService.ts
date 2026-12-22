@@ -1,4 +1,4 @@
-import { query, where, getDocs, getDocsFromServer, getDoc, updateDoc, runTransaction, Timestamp, orderBy, limit, FieldPath } from 'firebase/firestore';
+import { query, where, getDocs, getDocsFromServer, getDoc, updateDoc, runTransaction, Timestamp, orderBy, limit, FieldPath, type DocumentSnapshot } from 'firebase/firestore';
 import { db } from '../../services/firebase/firebase';
 import { mealPlanDoc, mealPlansCollection } from '../../services/firebase/paths';
 import { assertPlanWithinLimits } from './lib/plan-limits';
@@ -70,6 +70,19 @@ function consumeDevFailure(key: string): boolean {
     return value === 'once' || value === 'always';
 }
 
+/**
+ * G35: a read can hold our own tick that the server has not confirmed yet. Such a read
+ * already shows the tick's new updatedAt, but not what another device saved meanwhile.
+ * It is not a saved version, so the plan carries none, and Confirm Plan asks.
+ */
+function planFromRead(snapshot: DocumentSnapshot): MealPlan {
+    const plan = { id: snapshot.id, ...snapshot.data() } as MealPlan;
+    if (snapshot.metadata.hasPendingWrites) delete plan.updatedAt;
+    // AUD-022: merge the mealStatus map back into the meals, so callers see one
+    // shape whether the plan was saved before or after the restructure.
+    return hydratePlanStatus(plan);
+}
+
 // Get the active plan for a specific week start date
 export async function getMealPlanByDate(
     userId: string,
@@ -86,10 +99,7 @@ export async function getMealPlanByDate(
     if (snapshot.empty) return null;
 
     // Return the first match (should only be one per week)
-    const doc = snapshot.docs[0];
-    // AUD-022: merge the mealStatus map back into the meals, so callers see one
-    // shape whether the plan was saved before or after the restructure.
-    return hydratePlanStatus({ id: doc.id, ...doc.data() } as MealPlan);
+    return planFromRead(snapshot.docs[0]);
 }
 
 /**
@@ -220,5 +230,5 @@ export async function getMealPlan(userId: string, planId: string): Promise<MealP
     const planRef = mealPlanDoc(db, userId, planId);
     const snapshot = await getDoc(planRef);
     if (!snapshot.exists()) return null;
-    return hydratePlanStatus({ id: snapshot.id, ...snapshot.data() } as MealPlan);
+    return planFromRead(snapshot);
 }

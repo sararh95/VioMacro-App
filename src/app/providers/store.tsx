@@ -104,6 +104,7 @@ type Action =
     | { type: 'SET_PLAN_DRAFTS'; payload: { drafts: PlanDrafts; metadata: Record<string, PlanDraftMetadata>; error: string | null; unkept: boolean } }
     | { type: 'SET_CONFIRMING_PLAN'; payload: { week: string; saving: boolean } }
     | { type: 'SET_PLAN_SAVED'; payload: MealPlan }
+    | { type: 'READ_PLAN_AGAIN' }
     // AUD-015: signing out must empty the store, not merely stop loading.
     | { type: 'RESET_FOR_NEW_USER' };
 
@@ -171,6 +172,8 @@ function appReducer(state: AppState, action: Action): AppState {
         case 'SET_PLAN_SAVED':
             return { ...state, planSaveRevision: state.planSaveRevision + 1,
                 activePlan: action.payload.weekStart === getWeekStartKey() ? action.payload : state.activePlan };
+        case 'READ_PLAN_AGAIN':
+            return { ...state, planSaveRevision: state.planSaveRevision + 1 };
         default:
             return state;
     }
@@ -356,7 +359,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, [user, publishDraftState]);
 
     const resolveSavedVersion = useCallback((plan: MealPlan | null): SavedPlanVersion | null => {
-        // Firestore reads can expose the optimistic updatedAt of our pending tick.
+        // A read made while our tick waits has no saved version (G35, planFromRead).
         // A new draft starts from the saved version before that write, then advances
         // only when acknowledgeOwnTicks verifies what the server actually kept.
         const baseline = plan?.id ? planTickBasesRef.current.get(plan.id) ?? plan : plan;
@@ -377,7 +380,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             const ticks = new Map(ownTicksRef.current.get(planId));
             if (!matchesOwnSavedTicks(before, saved, ticks)) return;
             const version = getSavedPlanVersion(saved);
-            if (!version) return;
+            // G35: no time stamp = another own tick still waits. That tick checks the week.
+            if (!version || version.seconds === null) return;
             const startingVersion = resolveSavedVersion(before);
             const prior = ownVersionsRef.current.get(planId);
             const ancestors = prior?.kind === 'tick' && samePlanStructure(before, prior.plan)
@@ -622,6 +626,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (tasks.size === 0 && planTickTasksRef.current.get(planId) === tasks) {
                 planTickTasksRef.current.delete(planId);
                 planTickBasesRef.current.delete(planId);
+                // G35: the server has answered every tick. The open planner reads the week
+                // once more, so it shows what is really saved, also from another device.
+                dispatch({ type: 'READ_PLAN_AGAIN' });
             }
         };
         void task.then(settled, settled);

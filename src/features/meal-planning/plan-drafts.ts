@@ -56,6 +56,18 @@ export function sameSavedPlanVersion(a: SavedPlanVersion | null, b: SavedPlanVer
         : a.id === b.id && a.seconds === b.seconds && a.nanoseconds === b.nanoseconds;
 }
 
+/**
+ * G35: a tick leaves a copy of the whole week in the store. Once the week was read again
+ * and its saved version differs, that copy is old: show what was read. Same or not, never
+ * newer or older: the times come from different devices. A read without a saved version
+ * (see planFromRead) proves nothing, so it does not hide the copy.
+ */
+export function planOnScreen(tickCopy: MealPlan | null, read: MealPlan | null): MealPlan | null {
+    if (!tickCopy || !read) return tickCopy ?? read;
+    const version = getSavedPlanVersion(read);
+    return version?.seconds === null || sameSavedPlanVersion(getSavedPlanVersion(tickCopy), version) ? tickCopy : read;
+}
+
 function record(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -199,7 +211,10 @@ export function matchesOwnSavedTicks(before: MealPlan, saved: MealPlan, ticks: R
         if (!unchangedFalse) expected.mealStatus[id] = eaten;
     }
     const withoutStamp = (plan: MealPlan) => {
-        const value = { ...plan }; delete value.updatedAt; delete value.createdAt;
+        // G35: "not eaten" is false in one copy and left out in the other. Both mean the same.
+        const value = { ...plan, days: plan.days.map(day => ({ ...day,
+            meals: day.meals.map(meal => ({ ...meal, isEaten: !!meal.isEaten })) })) };
+        delete value.updatedAt; delete value.createdAt;
         return JSON.stringify(stable(value));
     };
     return withoutStamp(expected) === withoutStamp(saved);
