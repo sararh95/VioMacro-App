@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readPlanDrafts, writePlanDrafts } from '../../src/features/meal-planning/plan-drafts.ts';
+import { matchesOwnSavedTicks, readPlanDrafts, writePlanDrafts } from '../../src/features/meal-planning/plan-drafts.ts';
 
 function storage() {
     const values = new Map<string, string>();
@@ -47,4 +47,19 @@ test('B12 invalid storage and failed writes surface errors instead of reporting 
         getItem: () => null,
         setItem: () => { throw new Error('Storage full'); },
     }), /Storage full/);
+});
+
+test('G35 a tick taken off by this device matches the saved plan, where "not eaten" is left out', () => {
+    const week = (eaten: boolean | undefined, status: Record<string, boolean>) => {
+        const plan = draft('2026-12-21');
+        const meal: Partial<typeof plan.days[0]['meals'][0]> = { ...plan.days[0].meals[0] };
+        return { ...plan, id: 'saved', mealStatus: status, days: [{ ...plan.days[0], meals: [{ ...meal, isEaten: eaten } as typeof plan.days[0]['meals'][0]] }] };
+    };
+    const before = week(true, { 'draft-dinner': true });
+    const ticks = new Map([['draft-dinner', false]]);
+    assert.equal(matchesOwnSavedTicks(before, week(undefined, { 'draft-dinner': false }), ticks), true);
+    assert.equal(matchesOwnSavedTicks(before, week(true, { 'draft-dinner': true }), ticks), false, 'a tick that is still saved is a difference');
+    const renamed = week(undefined, { 'draft-dinner': false });
+    renamed.days[0].meals[0].name = 'Changed on another device';
+    assert.equal(matchesOwnSavedTicks(before, renamed, ticks), false, 'a changed meal is a difference');
 });
