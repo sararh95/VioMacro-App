@@ -13,7 +13,7 @@ import { trackSave } from '../../shared/pending-saves';
 import { settleMealTick, startMealTick, withMealEaten, extractMealStatus, type PendingMealTicks } from '../../features/meal-planning/lib/meal-status';
 import {
     readPlanDraftState, patchPlanDraftWeek, planDraftStorageKey, getSavedPlanVersion, sameSavedPlanVersion,
-    samePlanStructure, matchesOwnSavedTicks, applyDraftTicks, planSaveInput,
+    samePlanStructure, matchesOwnSavedTicks, draftBaseVersion, type VerifiedPlan, applyDraftTicks, planSaveInput,
     type PlanDrafts, type PlanDraftOptions, type PlanDraftMetadata, type PlanDraftState,
     type LocalPlanDraft, type SavedPlanVersion, type CommittedPlanVersion,
 } from '../../features/meal-planning/plan-drafts';
@@ -200,10 +200,7 @@ interface AppContextType extends AppState {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-type OwnPlanVersion = {
-    version: SavedPlanVersion;
-    ancestors: (SavedPlanVersion | null)[];
-    plan: MealPlan;
+type OwnPlanVersion = VerifiedPlan & {
     ticks: ReadonlyMap<string, boolean>;
     serial: number;
     kind: 'tick' | 'confirm';
@@ -359,17 +356,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, [user, publishDraftState]);
 
     const resolveSavedVersion = useCallback((plan: MealPlan | null): SavedPlanVersion | null => {
-        // A read made while our tick waits has no saved version (G35, planFromRead).
-        // A new draft starts from the saved version before that write, then advances
+        // A new draft starts from the saved version before our waiting ticks, then advances
         // only when acknowledgeOwnTicks verifies what the server actually kept.
-        const baseline = plan?.id ? planTickBasesRef.current.get(plan.id) ?? plan : plan;
-        const version = getSavedPlanVersion(baseline);
-        const own = baseline?.id ? ownVersionsRef.current.get(baseline.id) : undefined;
-        if (version && own && baseline && samePlanStructure(baseline, own.plan)
-            && (sameSavedPlanVersion(version, own.version) || own.ancestors.some(old => sameSavedPlanVersion(old, version)))) {
-            return own.version;
-        }
-        return version;
+        const id = plan?.id ?? '';
+        return draftBaseVersion(plan, planTickBasesRef.current.get(id), ownVersionsRef.current.get(id), ownTicksRef.current.get(id));
     }, []);
 
     const acknowledgeOwnTicks = useCallback(async (planId: string, before?: MealPlan) => {
@@ -617,7 +607,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const toggleMealCompletion = useCallback((planId: string, mealId: string, isEaten: boolean, before?: MealPlan) => {
         const tasks = planTickTasksRef.current.get(planId) ?? new Set<Promise<boolean>>();
-        if (tasks.size === 0 && before) planTickBasesRef.current.set(planId, before);
+        if (tasks.size === 0) {
+            // G35: earlier ticks are answered. Replaying them could undo a newer tick of another device.
+            ownTicksRef.current.delete(planId);
+            if (before) planTickBasesRef.current.set(planId, before);
+        }
         const task = performMealTick(planId, mealId, isEaten, before);
         tasks.add(task);
         planTickTasksRef.current.set(planId, tasks);
@@ -736,6 +730,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'SET_CONFIRMING_PLAN', payload: { week, saving: true } });
         const planId = metadata.baseVersion?.id ?? snapshot.id ?? '';
         const ticks = [...(planTickTasksRef.current.get(planId) ?? [])];
+        const waiting = ownTicksRef.current.get(planId) ?? new Map<string, boolean>();
         const startingSerial = ownVersionSerialRef.current;
         try {
             await Promise.allSettled(ticks);
@@ -743,7 +738,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             let plan = snapshot;
             let expectedVersion = replacement === undefined ? metadata.baseVersion : replacement;
             if (ticks.length) {
-                plan = applyDraftTicks(plan, ownTicksRef.current.get(planId) ?? new Map(), metadata.tickIntents);
+                plan = applyDraftTicks(plan, waiting, metadata.tickIntents);
                 const own = ownVersionsRef.current.get(planId);
                 if (own?.kind === 'tick' && own.serial > startingSerial
                     && own.ancestors.some(old => sameSavedPlanVersion(old, expectedVersion))) expectedVersion = own.version;

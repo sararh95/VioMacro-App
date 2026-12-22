@@ -191,6 +191,32 @@ export function samePlanStructure(a: MealPlan, b: MealPlan): boolean {
     return shape(a) === shape(b);
 }
 
+/** What this device last checked on the server: the version, its content, and the versions it came from. */
+export type VerifiedPlan = { version: SavedPlanVersion; ancestors: (SavedPlanVersion | null)[]; plan: MealPlan };
+
+/** The same meals with the same ticks. The ticks of this device that still wait do not count. */
+function samePlanContent(a: MealPlan, b: MealPlan, waiting: ReadonlyMap<string, boolean> = new Map()): boolean {
+    const eaten = (plan: MealPlan) => JSON.stringify(applyDraftTicks(plan, waiting).days.map(day => day.meals.map(meal => !!meal.isEaten)));
+    return samePlanStructure(a, b) && eaten(a) === eaten(b);
+}
+
+/**
+ * The saved version a new draft starts from. G35: a version may never belong to other content.
+ * `tickBase` is the plan before the ticks that still wait. It only stands in for a read made
+ * meanwhile, which has no version of its own (see planFromRead). Both the tick base and the
+ * verified version count only for the same content. In every other case Confirm Plan asks.
+ */
+export function draftBaseVersion(
+    plan: MealPlan | null, tickBase?: MealPlan, verified?: VerifiedPlan, waiting?: ReadonlyMap<string, boolean>,
+): SavedPlanVersion | null {
+    const own = getSavedPlanVersion(plan);
+    const base = plan && tickBase && own?.seconds === null && samePlanContent(plan, tickBase, waiting) ? tickBase : plan;
+    const version = getSavedPlanVersion(base);
+    if (!base || !version || !verified || !samePlanContent(base, verified.plan)) return version;
+    return version.seconds === null || [verified.version, ...verified.ancestors].some(old => sameSavedPlanVersion(old, version))
+        ? verified.version : version;
+}
+
 export function applyDraftTicks(plan: MealPlan, ticks: ReadonlyMap<string, boolean>, intents: Record<string, string> = {}): MealPlan {
     let result = plan;
     const ids = new Set(plan.days.flatMap(day => day.meals.map(meal => meal.id)));
@@ -201,23 +227,17 @@ export function applyDraftTicks(plan: MealPlan, ticks: ReadonlyMap<string, boole
 }
 
 export function matchesOwnSavedTicks(before: MealPlan, saved: MealPlan, ticks: ReadonlyMap<string, boolean>): boolean {
-    const expected = { ...applyDraftTicks(before, ticks), mealStatus: { ...before.mealStatus } };
-    const ids = new Set([...before.days.flatMap(day => day.meals.map(meal => meal.id)), ...Object.keys(before.mealStatus ?? {})]);
-    for (const [id, eaten] of ticks) {
-        if (!ids.has(id)) continue;
-        const unchangedFalse = !eaten && !Object.hasOwn(saved.mealStatus ?? {}, id)
-            && !Object.hasOwn(before.mealStatus ?? {}, id)
-            && !before.days.some(day => day.meals.some(meal => meal.id === id && meal.isEaten));
-        if (!unchangedFalse) expected.mealStatus[id] = eaten;
-    }
-    const withoutStamp = (plan: MealPlan) => {
-        // G35: "not eaten" is false in one copy and left out in the other. Both mean the same.
-        const value = { ...plan, days: plan.days.map(day => ({ ...day,
-            meals: day.meals.map(meal => ({ ...meal, isEaten: !!meal.isEaten })) })) };
+    const content = (plan: MealPlan) => {
+        // G35: every plan on screen carries its ticks on the meals (hydratePlanStatus), so they are
+        // compared there. "Not eaten" is false in one copy and left out in the other.
+        const meals = new Set(plan.days.flatMap(day => day.meals.map(meal => meal.id)));
+        const value = { ...plan,
+            mealStatus: Object.fromEntries(Object.entries(plan.mealStatus ?? {}).filter(([id]) => !meals.has(id))),
+            days: plan.days.map(day => ({ ...day, meals: day.meals.map(meal => ({ ...meal, isEaten: !!meal.isEaten })) })) };
         delete value.updatedAt; delete value.createdAt;
         return JSON.stringify(stable(value));
     };
-    return withoutStamp(expected) === withoutStamp(saved);
+    return content(applyDraftTicks(before, ticks)) === content(saved);
 }
 
 export function planSaveInput(plan: MealPlan): Omit<MealPlan, 'id' | 'createdAt' | 'updatedAt'> {

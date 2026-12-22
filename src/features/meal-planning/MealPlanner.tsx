@@ -790,20 +790,17 @@ function MealPlannerScreen() {
         const newPlan = { ...displayPlan, days: displayPlan.days.map(day => ({ ...day, meals: [...day.meals] })) };
         const day = newPlan.days[dayIndex];
 
-        // Prepare meals array
-        let meals = [...day.meals];
-
-        if (mealId) {
-            // Replacing a specific meal (Swap)
-            meals = meals.filter(m => m.id !== mealId);
-        } else if (type !== 'snack' && meals.some(m => m.type === type)) {
-            // One meal of each type a day, so Add shows only on an empty slot. G35: a meal
-            // here now came from another device while this list was open. Keep it.
-            setPlannerNotice({ tone: 'info', message: `Another device added a ${type} here. Nothing was replaced.` });
+        // G35: the week can change on another device while this list is open. Swap needs the
+        // meal it was opened on. Add shows only on an empty slot (a day can hold more snacks).
+        if (mealId ? !day.meals.some(m => m.id === mealId) : type !== 'snack' && day.meals.some(m => m.type === type)) {
+            setPlannerNotice({ tone: 'info', message: `This ${type} was changed on another device. Nothing was replaced.` });
             setPickerOpen(false);
             setActiveSlot(null);
             return;
         }
+
+        // Prepare meals array; Swap takes the old meal out
+        const meals = day.meals.filter(m => m.id !== mealId);
 
         // Add new meal
         const newMeal: MealPlanMeal = {
