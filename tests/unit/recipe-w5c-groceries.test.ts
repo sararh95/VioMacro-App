@@ -75,10 +75,10 @@ test('W5c-B U1 renamed card ingredients keep their grams', () => {
         lines: ['18 g coarse kosher salt'], skippedCount: 0,
     });
     assert.deepEqual(groceryText({ ...recipe, ingredients: [{ ...renamed, quantity: '2 Tbsp. plus 1 tsp.' }] }, 4), {
-        lines: [], skippedCount: 1,
+        lines: ['2 1/3 tbsp coarse kosher salt'], skippedCount: 0,
     });
     assert.deepEqual(groceryText({ ...recipe, ingredients: [renamed, salt] }, 4), {
-        lines: ['18 g kosher salt'], skippedCount: 1,
+        lines: ['1 1/3 tbsp coarse kosher salt', '18 g kosher salt'], skippedCount: 0,
     });
 
     const readable = line('kosher salt', '1', 'tbsp', '18');
@@ -330,6 +330,8 @@ test('G37 U1 a changed worded amount stays on the grocery list', () => {
         [['about 1 Tbsp. plus 2 1/4', 'tsp.'], ['about 2 Tbsp. plus 1 1/2', 'tsp.'], '2 1/2 tbsp'],
         [['about 1/2 cup plus 1 Tbsp. plus 1', 'tsp.'], ['about 1 cup plus 1 Tbsp. plus 3', 'tsp.'], '1 1/8 cups'],
         [['about ¼ cup plus ½', 'Tbsp.'], ['about ½ cup plus 2', 'Tbsp.'], '5/8 cup'],
+        [['1 Tbsp. plus 1', 'tsp. lightly packed'], ['2 Tbsp. plus 1 1/2', 'tsp. lightly packed'], '2 1/2 tbsp'],
+        [['1/4 tsp. plus 1', 'small pinch'], ['1/2 tsp. plus 1', 'small pinch'], '5/8 tsp'],
         [['2', 'large (100 g total)'], ['3', 'large (100 g total)'], '3 large (100 g total)'],
     ];
     for (const [saved, changed, expected] of examples) {
@@ -341,6 +343,7 @@ test('G37 U1 a changed worded amount stays on the grocery list', () => {
 test('G37 U2 an amount that cannot be read is skipped and counted, never guessed', () => {
     const recipe = cardRecipe('unread', 4, [line('fixture food', 'about 3', 'lb.', '1,400')]);
     for (const [quantity, unit] of [['a handful', ''], ['about', 'lb.'], ['1 cup minus 1', 'Tbsp.'], ['1 cup plus 2', 'oz.'],
+        ['1 cup or 2', 'Tbsp.'], ['1 lb. to 2', 'lb.'],
         ['about 0', 'lb.'], ['', '']]) {
         const edited = { ...recipe.ingredients[0], quantity, unit };
         assert.deepEqual(groceryText({ ...recipe, ingredients: [edited] }, 4), { lines: [], skippedCount: 1 }, `${quantity} ${unit}`);

@@ -6,6 +6,36 @@ const matchingFields = ['group', 'item', 'quantity', 'unit', 'altQuantity', 'alt
 const plainWaterNames = new Set(['water', 'cold water', 'warm water', 'hot water', 'fresh hot water', 'boiling water', 'ice water']);
 const pieceCount = /^(?:about\s+)?\d+(?:\.\d+)?(?:\s*(?:to|[-–])\s*\d+(?:\.\d+)?)?\s+pieces?$/i;
 
+const amountWords = /^(?:up\s+to|(?:an?\s+)?(?:about|scant|heaping|generous|rounded|level|around|roughly))\s+/i;
+const mixedUnits = new Map([
+    ['pinch', { kind: 'spoons', size: 1 / 16 }], ['tsp', { kind: 'spoons', size: 1 }],
+    ['tbsp', { kind: 'spoons', size: 3 }], ['cups', { kind: 'spoons', size: 48 }],
+    ['oz', { kind: 'weight', size: 1 }], ['lbs', { kind: 'weight', size: 16 }],
+]);
+
+/** Read a changed amount as the cook wrote it: "about 4" lb., "4 lb. 3" oz. or "1/3 cup plus 1" Tbsp. */
+function writtenAmount({ item, quantity: saved, unit = '' }: Ingredient): { quantity: string | number; unit: string } | undefined {
+    if (typeof saved !== 'string' || typeof unit !== 'string') return;
+    const quantity = saved.trim().replace(amountWords, '');
+    const isMixedUnit = compoundUnit.test(unit.replace(/\([^()]*\)/g, ''));
+    if (!isMixedUnit && parseIngredientAmount({ item, quantity, unit })) return { quantity, unit };
+
+    let total = 0;
+    let first: { kind: string; size: number; unit: string } | undefined;
+    const parts = (quantity + ' ' + unit).trim()
+        .replace(/([a-z]\.?)\s+(?:(?:plus|and)\s+)?(?=[\d\u00bc-\u00be\u2150-\u215e])/gi, '$1|').split('|');
+    for (const part of parts) {
+        const amount = parseIngredientAmount({ item, amount: part });
+        // Words after the unit ("tsp. lightly packed") are not needed to buy it; "minus" or "or" change the amount.
+        const [, name = '', words = ''] = normalizeIngredientUnit(amount?.unit ?? '').match(/^(?:small )?([a-z]+)\b(.*)$/) ?? [];
+        const measure = mixedUnits.get(name);
+        if (!amount || !measure || compoundUnit.test(words) || (first && first.kind !== measure.kind)) return;
+        first ??= { ...measure, unit: name };
+        total += amount.max * measure.size;
+    }
+    return first && { quantity: total / first.size, unit: first.unit };
+}
+
 export function takeUnusedCardLine(ingredient: Ingredient, unused: Ingredient[]): Ingredient | undefined {
     let firstMatch = -1;
     for (const [index, line] of unused.entries()) {
@@ -41,6 +71,8 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
     const ratio = meals / cardBaseServings(recipe);
     const batchFactor = batchBehavior(recipe) === 'scales' ? ratio : Math.ceil(ratio);
 
+    const savedNames = new Set((recipe.ingredients ?? []).map(ingredient => ingredient?.item));
+
     // Reserve exact matches before a renamed line can borrow an unused amount.
     const matched: { ingredient: Ingredient; cardLine?: Ingredient }[] = [];
     for (const ingredient of recipe.ingredients ?? []) {
@@ -62,7 +94,8 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
         let { cardLine } = match;
         let alternate = cardAlternate(cardLine);
         if (!cardLine && !useEveryday && ingredient.scale !== 'none') {
-            const index = unused.findIndex(line => line && matchingFields.every(field => (
+            // A card line whose food is still in the recipe was changed, not renamed.
+            const index = unused.findIndex(line => line && !savedNames.has(line.item) && matchingFields.every(field => (
                 field === 'item' || (line[field] ?? '') === (ingredient[field] ?? '')
             )));
             const renamedAlternate = cardAlternate(unused[index]);
@@ -86,7 +119,9 @@ export function cardGroceryEntries(recipe: Recipe, meals: number) {
         } else if (alternate) {
             entries.push({ ingredient: { item, ...alternate }, factor, canMergeMetric: plainMetricAlternate });
         } else {
-            skippedCount++;
+            const written = writtenAmount(ingredient);
+            if (written) entries.push({ ingredient: { item, ...written }, factor });
+            else skippedCount++;
         }
     }
     return { entries, skippedCount };
