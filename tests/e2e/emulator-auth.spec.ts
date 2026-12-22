@@ -11416,6 +11416,25 @@ test.describe('1.0 G35 two devices', () => {
     else expect((await read()).mealStatus).toEqual({ [breakfast.id]: true, [other.id]: true });
   });
 
+  test('G35 Confirm never repeats an earlier tick over a newer one from another device', async ({ page }) => {
+    const { planRef, read } = await openWeek(page, 'g35-earlier-tick', {
+      meals: [{ ...breakfast, eaten: true }, dinner], status: { ...oldTicks(199), [breakfast.id]: true },
+    });
+    await tick(page, read, breakfast, false);
+    await setDoc(planRef, { mealStatus: { [breakfast.id]: true }, updatedAt: Timestamp.now() }, { merge: true });
+    await leaveAndReturn(page);
+    await expect(tickButton(page, breakfast)).toHaveAttribute('aria-pressed', 'true');
+    // The server refuses this tick, but its answer comes only after Confirm is pressed.
+    const hold = await g9R2Hold(page, 'save');
+    await tickButton(page, dinner).click();
+    await expect.poll(hold.count).toBeGreaterThan(0);
+    await addLunch(page, 'Wednesday');
+    await g9R2Bar(page).getByRole('button', { name: /Confirm Plan/ }).click();
+    await hold.release();
+    await expect(g9R2Bar(page)).toHaveCount(0);
+    expect((await read()).mealStatus).toEqual({ [breakfast.id]: true });
+  });
+
   for (const list of ['Add', 'Swap'] as const) {
     test(`G35 a lunch from another device that arrives while the ${list} list is open is kept`, async ({ page }) => {
       const mine: G35Meal = { day: 2, id: 'g35-my-lunch', name: 'G35 My Lunch', type: 'lunch' };

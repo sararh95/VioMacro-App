@@ -90,6 +90,7 @@ test('G35 a draft never gets the saved version of other content', () => {
         return { ...plan, id: 'week', ...(seconds !== null && { updatedAt: { seconds, nanoseconds: 0 } as Timestamp }) };
     };
     const at = (seconds: number) => ({ id: 'week', seconds, nanoseconds: 0 });
+    const waiting = new Map([[week(1).days[0].meals[0].id, true]]);
     const verified = { version: at(20), ancestors: [at(10)], plan: week(20, true) };
     for (const [plan, base, own, expected, why] of [
         [week(10, true), undefined, verified, 20, 'the same content, one own tick later'],
@@ -98,7 +99,10 @@ test('G35 a draft never gets the saved version of other content', () => {
         [week(5, true), undefined, verified, 5, 'not a version this device started from'],
         [week(null, true), undefined, verified, 20, 'a read during the tick with the checked content'],
         [week(null, true), week(10), undefined, 10, 'a read during the tick counts from before the tick'],
+        [week(null, true, 'Other'), week(10), undefined, null, 'other meals never get the version from before the tick'],
         [week(5, true, 'Other'), week(10), undefined, 5, 'an older copy on screen keeps its own version'],
-    ] as const) assert.equal(draftBaseVersion(plan, base, own)?.seconds, expected, why);
+    ] as const) assert.equal(draftBaseVersion(plan, base, own, waiting)?.seconds, expected, why);
     assert.equal(draftBaseVersion(null), null);
+    const old = week(null, true); old.days[0].meals[0].id = 'ticked-elsewhere'; const base = week(10); base.days[0].meals[0].id = 'ticked-elsewhere';
+    assert.equal(draftBaseVersion(old, base, undefined, waiting)?.seconds, null, 'a tick that is not a waiting one is other content');
 });
