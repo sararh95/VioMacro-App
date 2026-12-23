@@ -1,5 +1,15 @@
 # VioMacro QA Ledger
 
+## 2026-12-22 VioMacro 1.0 G38 First import link and page cache
+
+IMPORT-L2 (P2) and LIVE-CACHE (P3). In an empty library `Import your first recipe` opened the paused AI import page. After a release a browser could show the old version for one hour. [PR #36](https://github.com/sararh95/VioMacro-App/pull/36)
+
+- Red on BASE `551fb7e`. The browser test `an empty recipe library offers the recipe file import, from both recipe pages` stopped at the click, because no such button existed. It replaces a test that only looked at the link, and only when the empty library showed at once.
+- Fault in the first version of the change: on `/recipes/import` the window was removed when it closed, so a running import lost its result. The browser test `an import started on the Magic Import page keeps its result when the window is closed` failed on `707bca3` and passes on `792991c`.
+- Green. 28 browser tests (AI import page, file import, recipe library, recipe page), 472 unit tests, 4 infrastructure tests, lint and types.
+- Cache rules on a local copy of the built site: pages `no-cache`, `/assets/**` `max-age=3600`, a second visit to an unchanged page answers 304. BASE sent no rule.
+- Hand test: a new account, the link, then ten real cards with their photos, from both pages at 390 and 1440 px on local emulators, with the window closed and opened again during the import. Saved recipes read back: 10 of 10 titles, steps and photos.
+
 ## 2026-12-21 VioMacro 1.0 G37 A changed recipe amount stays on the grocery list
 
 CK21-1 (P2). After an amount of an imported recipe was changed in the form, the ingredient was missing from the grocery list. [PR #35](https://github.com/sararh95/VioMacro-App/pull/35)

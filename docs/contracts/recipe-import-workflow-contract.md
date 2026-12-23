@@ -12,7 +12,7 @@ Status: Locally graduated
 - Entry points:
   - Direct `/recipes/import`.
   - Recipe Library `Magic Import`.
-  - Empty-state `Import your first recipe`.
+  - Empty-state `Import your first recipe` opens the `Import recipe files` window, not Magic Import (since PR [#36](https://github.com/sararh95/VioMacro-App/pull/36)).
   - Drag/drop on Recipe Library.
 
 ## Task Checklist
@@ -28,8 +28,8 @@ Status: Locally graduated
    - Ledger target: QA ledger.
 
 3. [x] Prove Recipe Library empty-state import link reaches the import workflow.
-   - Outcome: `Import your first recipe` does not leave the user on a missing route.
-   - Verification target: Playwright emulator test `recipe empty-state import link does not leave the user on a missing route` passed on 2026-06-25.
+   - Outcome: `Import your first recipe` opens the `Import recipe files` window with an enabled file input. Closing the window during an import keeps the import and its result.
+   - Verification target: Playwright emulator tests `an empty recipe library offers the recipe file import, from both recipe pages` and `an import started on the Magic Import page keeps its result when the window is closed` passed on 2026-12-22.
    - Ledger target: QA ledger and Recipe Library page contract.
 
 4. [x] Prove unsupported file type is rejected visibly.

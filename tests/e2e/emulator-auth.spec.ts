@@ -1390,18 +1390,18 @@ test.describe('emulator authenticated smoke', () => {
     expect(failures).toEqual([]);
   });
 
-  test('recipe empty-state import link does not leave the user on a missing route', async ({ page }) => {
+  test('an empty recipe library offers the recipe file import, from both recipe pages', async ({ page }) => {
     const failures = collectConsoleFailures(page);
+    await createBrowserUser(page, `qa-empty-library-${Date.now()}@example.com`);
 
-    await signIn(page);
-    await page.goto('/recipes');
-
-    const importLink = page.getByRole('link', { name: /Import your first recipe/ });
-    if (await importLink.isVisible()) {
-      await importLink.click();
-      await expect(page).toHaveURL(/\/recipes\/import$/);
-      await expect(page.getByRole('heading', { name: 'Start with Magic Import' })).toBeVisible();
-      await expect(page.getByRole('button', { name: /Choose recipe file/ })).toBeVisible();
+    for (const route of ['/recipes', '/recipes/import']) {
+      await page.goto(route);
+      await page.getByRole('button', { name: /Import your first recipe/ }).click();
+      const panel = page.getByRole('dialog', { name: 'Import recipe files', exact: true });
+      await expect(panel).toBeVisible();
+      await expect(panel.locator('input[type="file"]')).toBeEnabled();
+      await panel.getByRole('button', { name: 'Cancel' }).click();
+      await expect(panel).toBeHidden();
     }
 
     expect(failures).toEqual([]);
@@ -10983,6 +10983,30 @@ test.describe('recipe-import W1 T4', () => {
     await close(panel);
     const titles = ['Amberleaf Hearth Pot with Sevenfold Herb Sauce', 'Goldgrain Seed Bites', 'Cloudberry Oat Whirl'];
     for (const title of titles) await expect(page.getByText(title, { exact: true })).toBeVisible();
+  });
+
+  test('an import started on the Magic Import page keeps its result when the window is closed', async ({ page }) => {
+    const { client, uid } = await g4Account(page, 1280, 'recipe-import-close');
+    await page.goto('/recipes/import');
+    const firstImport = page.getByRole('button', { name: /Import your first recipe/ });
+    await firstImport.click();
+    const panel = importPanel(page);
+    await panel.getByLabel('Choose recipe files', { exact: true }).setInputFiles([fixturePath('MOCK-A')]);
+    await expect(panel.getByText('MOCK-A: new', { exact: true })).toBeVisible();
+
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/documents:commit**', async route => { await held; await route.continue(); });
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('Saving and checking recipes…', { exact: true })).toBeVisible();
+    await close(panel);
+    await firstImport.click();
+    await expect(panel.getByText('Saving and checking recipes…', { exact: true })).toBeVisible();
+
+    release();
+    await expect(panel.getByText('1 of 1 saved', { exact: true })).toBeVisible();
+    await expect(panel.getByText('1 of 1 match their cards', { exact: true })).toBeVisible();
+    expect(await savedIds(client.db, uid)).toEqual(['card-MOCK-A']);
   });
 
   test('B2 re-importing the same cards keeps one recipe per id', async ({ page }) => {

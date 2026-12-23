@@ -52,11 +52,41 @@ Required fields:
 
 ## Open Items
 
+### IMPORT-L2 (1.0 G38) The import link in an empty library opens the paused AI import
+
+- ID: IMPORT-L2
+- Date opened: 2026-12-21
+- Status: Fix in PR [#36](https://github.com/sararh95/VioMacro-App/pull/36)
+- Severity: P2
+- Workflow/page: Recipes with no saved recipe, `/recipes` and `/recipes/import`.
+- Expected: `Import your first recipe` starts an import that works.
+- Actual: It opened `/recipes/import`, where AI import is paused and the file import was not available.
+- User impact: A first import cannot start from the link made for it.
+- Evidence: The new browser test fails on BASE `551fb7e`. [QA proof](qa/qa-ledger.md#2026-12-22-viomacro-10-g38-first-import-link-and-page-cache)
+- Cause and fix: The link pointed to a page that never drew the file import window. The link now opens that window on both pages.
+- Revisit trigger: The link leads to a page without a working import.
+- Date closed: Pending.
+
+### LIVE-CACHE (1.0 G38) A browser shows the old version for up to one hour after a release
+
+- ID: LIVE-CACHE
+- Date opened: 2026-12-22
+- Status: Fix in PR [#36](https://github.com/sararh95/VioMacro-App/pull/36)
+- Severity: P3
+- Workflow/page: Every page, right after a Hosting release.
+- Expected: The next page load brings the new version.
+- Actual: `index.html` was served with `max-age=3600`, so a browser could reuse the old page for one hour.
+- User impact: A fix looks missing until a reload.
+- Evidence: Seen on the live site after the release of `551fb7e`. [QA proof](qa/qa-ledger.md#2026-12-22-viomacro-10-g38-first-import-link-and-page-cache)
+- Cause and fix: No cache rule in `firebase.json`. Pages now get `no-cache`; `/assets/**` keeps one hour, because a missing old asset is answered with `index.html`.
+- Revisit trigger: A normal page load shows an old version after a release.
+- Date closed: Pending.
+
 ### CK21-1 (1.0 G37) A changed recipe amount drops the ingredient from the grocery list
 
 - ID: CK21-1
 - Date opened: 2026-12-21
-- Status: Fix in PR [#35](https://github.com/sararh95/VioMacro-App/pull/35)
+- Status: Fixed in PR [#35](https://github.com/sararh95/VioMacro-App/pull/35), live since 2026-12-22 (`551fb7e`), checked on the live site with a test account.
 - Severity: P2
 - Workflow/page: Recipes, edit an imported recipe; Planner, Add to List.
 - Expected: A changed amount is bought as written.
@@ -65,7 +95,7 @@ Required fields:
 - Evidence: Unit tests G37 U1 and U3 fail on BASE `35f5994`. In ten real cards, 63 of 134 lines disappeared when their amount was changed. [QA proof](qa/qa-ledger.md#2026-12-21-viomacro-10-g37-a-changed-recipe-amount-stays-on-the-grocery-list)
 - Cause and fix: The grocery reader accepts only a leading number, and a changed line no longer matches the card line that holds the grams. Such a line is now read as written, without the amount word, and mixed spoon and cup or pound and ounce amounts are added up. A changed line never takes the grams of another ingredient.
 - Revisit trigger: A recipe line is missing from the list although its amount has a number, or a list amount differs from the recipe.
-- Date closed: Pending.
+- Date closed: 2026-12-22
 
 ### PL-1 (1.0 G35) An old week on one device replaces a newer one from another device
 

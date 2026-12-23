@@ -72,6 +72,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const [loadError, setLoadError] = useState(false);
     const [loadAttempt, setLoadAttempt] = useState(0);
     const [isCardImportOpen, setIsCardImportOpen] = useState(false);
+    const [wasCardImportOpened, setWasCardImportOpened] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [activeFilters, setActiveFilters] = useState<string[]>([]);
     const [activeTab, setActiveTab] = useState('all');
@@ -113,6 +114,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     };
 
     const isImportRoute = initialAction === 'import';
+    const openCardImport = () => {
+        setWasCardImportOpened(true);
+        setIsCardImportOpen(true);
+    };
 
     const failedEditFields = useRef(new WeakMap<Recipe, readonly (keyof Recipe)[]>());
     const [recoveredEdit, setRecoveredEdit] = useState<{ draft: Recipe; fields: readonly (keyof Recipe)[] } | null>(null);
@@ -635,7 +640,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                         {!isImportRoute && user && (
                             <button
                                 type="button"
-                                onClick={() => setIsCardImportOpen(true)}
+                                onClick={openCardImport}
                                 className="flex h-10 items-center gap-2 rounded-lg border border-white/15 px-3 text-sm font-bold text-white transition-colors hover:bg-white/10"
                             >
                                 <span className="material-symbols-outlined text-xl" aria-hidden="true">upload_file</span>
@@ -871,10 +876,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                                 </div>
                                 <h3 className="text-xl font-semibold text-white mb-2">No recipes found</h3>
                                 <p className="text-text-secondary mb-6">Try adjusting your filters or add a new recipe.</p>
-                                <Link to="/recipes/import" className="text-primary hover:text-primary-hover font-medium inline-flex items-center gap-1">
+                                <button type="button" onClick={openCardImport} className="min-h-11 text-primary hover:text-primary-hover font-medium inline-flex items-center gap-1">
                                     Import your first recipe
-                                    <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>arrow_forward</span>
-                                </Link>
+                                    <span className="material-symbols-outlined" style={{ fontSize: '18px' }} aria-hidden="true">arrow_forward</span>
+                                </button>
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
@@ -980,7 +985,8 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                 )}
             </div>
 
-            {!isImportRoute && user && (
+            {/* The Magic Import page has its own file input, so the panel is there only after its first opening. It then stays, so closing it during an import keeps the result. */}
+            {user && (!isImportRoute || wasCardImportOpened) && (
                 <RecipeCardImportPanel
                     key={user.uid}
                     uid={user.uid}
