@@ -76,8 +76,8 @@ Plan on merged mainc3768e0, 2026-10-27. Scope is runtime decode/load failure aft
    - Ledger target: QA ledger.
 
 3. [x] Prove empty-state import route is honest and live.
-   - Outcome: Empty library state does not point to a missing route; `Import your first recipe` reaches `/recipes/import` and shows import controls.
-   - Verification target: Playwright emulator test `recipe empty-state import link does not leave the user on a missing route` passed on 2026-06-25.
+   - Outcome: In an empty library, `Import your first recipe` opens the `Import recipe files` window on the page where it was clicked, `/recipes` or `/recipes/import` (since PR [#36](https://github.com/sararh95/VioMacro-App/pull/36)).
+   - Verification target: Playwright emulator test `an empty recipe library offers the recipe file import, from both recipe pages` passed on 2026-12-22.
    - Ledger target: QA ledger.
 
 4. [x] Prove manual recipe create, search, and delete.
