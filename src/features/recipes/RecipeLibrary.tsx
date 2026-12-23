@@ -871,10 +871,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                                 </div>
                                 <h3 className="text-xl font-semibold text-white mb-2">No recipes found</h3>
                                 <p className="text-text-secondary mb-6">Try adjusting your filters or add a new recipe.</p>
-                                <Link to="/recipes/import" className="text-primary hover:text-primary-hover font-medium inline-flex items-center gap-1">
+                                <button type="button" onClick={() => setIsCardImportOpen(true)} className="min-h-11 text-primary hover:text-primary-hover font-medium inline-flex items-center gap-1">
                                     Import your first recipe
-                                    <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>arrow_forward</span>
-                                </Link>
+                                    <span className="material-symbols-outlined" style={{ fontSize: '18px' }} aria-hidden="true">arrow_forward</span>
+                                </button>
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
@@ -980,7 +980,8 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                 )}
             </div>
 
-            {!isImportRoute && user && (
+            {/* The Magic Import page has its own file input, so the panel is there only while it is open. */}
+            {user && (!isImportRoute || isCardImportOpen) && (
                 <RecipeCardImportPanel
                     key={user.uid}
                     uid={user.uid}

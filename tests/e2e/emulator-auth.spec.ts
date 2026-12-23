@@ -1390,18 +1390,18 @@ test.describe('emulator authenticated smoke', () => {
     expect(failures).toEqual([]);
   });
 
-  test('recipe empty-state import link does not leave the user on a missing route', async ({ page }) => {
+  test('an empty recipe library offers the recipe file import, from both recipe pages', async ({ page }) => {
     const failures = collectConsoleFailures(page);
+    await createBrowserUser(page, `qa-empty-library-${Date.now()}@example.com`);
 
-    await signIn(page);
-    await page.goto('/recipes');
-
-    const importLink = page.getByRole('link', { name: /Import your first recipe/ });
-    if (await importLink.isVisible()) {
-      await importLink.click();
-      await expect(page).toHaveURL(/\/recipes\/import$/);
-      await expect(page.getByRole('heading', { name: 'Start with Magic Import' })).toBeVisible();
-      await expect(page.getByRole('button', { name: /Choose recipe file/ })).toBeVisible();
+    for (const route of ['/recipes', '/recipes/import']) {
+      await page.goto(route);
+      await page.getByRole('button', { name: /Import your first recipe/ }).click();
+      const panel = page.getByRole('dialog', { name: 'Import recipe files', exact: true });
+      await expect(panel).toBeVisible();
+      await expect(panel.locator('input[type="file"]')).toBeEnabled();
+      await panel.getByRole('button', { name: 'Cancel' }).click();
+      await expect(panel).toBeHidden();
     }
 
     expect(failures).toEqual([]);
