@@ -10985,6 +10985,30 @@ test.describe('recipe-import W1 T4', () => {
     for (const title of titles) await expect(page.getByText(title, { exact: true })).toBeVisible();
   });
 
+  test('an import started on the Magic Import page keeps its result when the window is closed', async ({ page }) => {
+    const { client, uid } = await g4Account(page, 1280, 'recipe-import-close');
+    await page.goto('/recipes/import');
+    const firstImport = page.getByRole('button', { name: /Import your first recipe/ });
+    await firstImport.click();
+    const panel = importPanel(page);
+    await panel.getByLabel('Choose recipe files', { exact: true }).setInputFiles([fixturePath('MOCK-A')]);
+    await expect(panel.getByText('MOCK-A: new', { exact: true })).toBeVisible();
+
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/documents:commit**', async route => { await held; await route.continue(); });
+    await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(panel.getByText('Saving and checking recipes…', { exact: true })).toBeVisible();
+    await close(panel);
+    await firstImport.click();
+    await expect(panel.getByText('Saving and checking recipes…', { exact: true })).toBeVisible();
+
+    release();
+    await expect(panel.getByText('1 of 1 saved', { exact: true })).toBeVisible();
+    await expect(panel.getByText('1 of 1 match their cards', { exact: true })).toBeVisible();
+    expect(await savedIds(client.db, uid)).toEqual(['card-MOCK-A']);
+  });
+
   test('B2 re-importing the same cards keeps one recipe per id', async ({ page }) => {
     const { client, uid } = await openLibrary(page, 'repeat');
     const ids = ['MOCK-A', 'MOCK-B', 'MOCK-C'];
