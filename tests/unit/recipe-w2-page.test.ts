@@ -81,7 +81,7 @@ function renderedText(html: string) {
 }
 
 function visibleText(html: string) {
-    return renderedText(html.replace(/<span class="[^"]*group-hover\/tooltip:opacity-100[^"]*">[^<]*<\/span>/g, ''))
+    return renderedText(html.replace(/<span\b[^>]*group-hover\/tooltip:opacity-100[^>]*>[^<]*<\/span>/g, ''))
         .replace(/\s+/g, ' ').trim();
 }
 

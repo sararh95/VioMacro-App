@@ -68,7 +68,7 @@ export function SmartText({ text, ingredients = [], amounts = false, className =
                                 className="font-bold text-primary dark:text-[#13ec5b] border-b border-primary/20 cursor-help relative group/tooltip"
                             >
                                 {content}
-                                <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 px-2 py-1 bg-black/80 text-white text-xs rounded opacity-0 group-hover/tooltip:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-50">
+                                <span aria-hidden="true" className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 px-2 py-1 bg-black/80 text-white text-xs rounded opacity-0 group-hover/tooltip:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-50">
                                     {tooltip}
                                 </span>
                             </span>

@@ -73,7 +73,7 @@ export function RecipeCardIngredients({ ingredients, originalSize, guided = fals
             {guided ? (
                 <ul className="space-y-3">
                     {lines.map((line, index) => (
-                        <li key={index} className="border-b border-slate-200 pb-2 text-sm text-slate-700 last:border-0 last:pb-0 whitespace-pre-wrap [overflow-wrap:anywhere] dark:border-white/5 dark:text-slate-200">
+                        <li key={index} className="relative border-b border-slate-200 pb-2 text-sm text-slate-700 last:border-0 last:pb-0 whitespace-pre-wrap [overflow-wrap:anywhere] dark:border-white/5 dark:text-slate-200">
                             <CardIngredientText line={line} originalSize={originalSize} />
                         </li>
                     ))}

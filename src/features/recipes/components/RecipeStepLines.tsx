@@ -20,7 +20,8 @@ export default function RecipeStepLines({ lines, ingredients, amounts, isTicked,
                     <TickRow checked={isTicked?.(index)} onChange={onTick && (() => onTick(index))}>
                         <SmartText text={text} ingredients={ingredients} amounts={amounts} />
                     </TickRow>
-                    {gap}
+                    {/* Between two rows a browser drops plain white space only: a no-break space would leave an empty strip. */}
+                    {gap.replace(/[^\S \t\r\n]/g, ' ')}
                 </Fragment>
             ))}
         </div>

@@ -60,3 +60,11 @@ test('the pieces of a step join back to exactly the saved text', () => {
     }
     assert.deepEqual(lines(' \n '), []);
 });
+
+test('short forms of hand typed recipes do not start a new line', () => {
+    const texts = (step: string) => stepLines(step).map(({ text }) => text);
+    assert.deepEqual(texts('Preheat to 350 deg. F. Bake.'), ['Preheat to 350 deg. F.', 'Bake.']);
+    assert.deepEqual(texts('Add 1 c. Greek yogurt and 2 T. Butter. Stir.'), ['Add 1 c. Greek yogurt and 2 T. Butter.', 'Stir.']);
+    assert.deepEqual(texts('Heat to 180 C. Add 1 pkt. Ranch and 1 sm. Onion.'), ['Heat to 180 C.', 'Add 1 pkt. Ranch and 1 sm. Onion.']);
+    assert.deepEqual(texts('Step 1. Heat the pan. Stir.'), ['Step 1. Heat the pan.', 'Stir.']);
+});

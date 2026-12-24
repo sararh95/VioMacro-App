@@ -617,3 +617,11 @@ test('an old recipe with an empty or missing step text still opens', () => {
     assert.deepEqual(lineTexts(renderDetail(old)), [[], [], ['Serve.']]);
     assert.deepEqual(lineTexts(renderGuided(old, 2)), []);
 });
+
+test('a no-break space between two sentences leaves no empty row', () => {
+    const recipe = savedCard('MOCK-A');
+    const instructions = [{ step: 'Heat the pan.\u00a0Add the oats.' }];
+    const html = renderDetail({ ...recipe, instructions, card: { ...recipe.card, instructions } });
+    assert.deepEqual(lineTexts(html), [['Heat the pan.', 'Add the oats.']]);
+    assert.doesNotMatch(stepBodies(html)[0], /\u00a0/);
+});
