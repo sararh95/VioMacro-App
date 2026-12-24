@@ -66,5 +66,6 @@ test('short forms of hand typed recipes do not start a new line', () => {
     assert.deepEqual(texts('Preheat to 350 deg. F. Bake.'), ['Preheat to 350 deg. F.', 'Bake.']);
     assert.deepEqual(texts('Add 1 c. Greek yogurt and 2 T. Butter. Stir.'), ['Add 1 c. Greek yogurt and 2 T. Butter.', 'Stir.']);
     assert.deepEqual(texts('Heat to 180 C. Add 1 pkt. Ranch and 1 sm. Onion.'), ['Heat to 180 C.', 'Add 1 pkt. Ranch and 1 sm. Onion.']);
+    assert.deepEqual(texts('Add \u00bd c. Greek yogurt. Slice it \u00bd in. (1 cm) thick.'), ['Add \u00bd c. Greek yogurt.', 'Slice it \u00bd in. (1 cm) thick.']);
     assert.deepEqual(texts('Step 1. Heat the pan. Stir.'), ['Step 1. Heat the pan.', 'Stir.']);
 });

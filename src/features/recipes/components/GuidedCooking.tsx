@@ -185,7 +185,7 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
                                     <RecipeStepLines
                                         lines={lines}
                                         ingredients={allIngredients}
-                                        amounts={card ? originalSize === undefined : ratio === 1}
+                                        amounts={originalSize === undefined && (card ? portions === cardBase : ratio === 1)}
                                         isTicked={line => !!ticks[`${currentStep}.${line}`]}
                                         onTick={line => setTicks(saved => ({ ...saved, [`${currentStep}.${line}`]: !saved[`${currentStep}.${line}`] }))}
                                     />

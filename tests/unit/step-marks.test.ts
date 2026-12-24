@@ -43,6 +43,35 @@ test('a mark never holds only the end of a number', () => {
     assert.deepEqual(marks('Turn the pan 90 degrees.'), []);
 });
 
+test('a number written with a dash, "and" or "&" is marked whole or not at all', () => {
+    assert.deepEqual(marks('Add 1-1/2 to 2 cups flour, 1 to 2-1/2 cups oats and 1-1/2 cups milk.'), [
+        'amount: 1-1/2 to 2 cups', 'amount: 1 to 2-1/2 cups', 'amount: 1-1/2 cups',
+    ]);
+    assert.deepEqual(marks('Add 1 and \u00bd cups oats, 1 & 1/2 cups milk and 2-\u00bd tsp. salt.'), [
+        'amount: 1 and \u00bd cups', 'amount: 1 & 1/2 cups', 'amount: 2-\u00bd tsp.',
+    ]);
+    assert.deepEqual(marks('Simmer 1-1/2 to 2 hours, then cook 5-to-7 minutes.'), ['time: 1-1/2 to 2 hours', 'time: 5-to-7 minutes']);
+    assert.deepEqual(marks('Add 1 - 1/2 to 2 cups flour.'), [], 'it is not sure if 1 1/2 is meant');
+    assert.deepEqual(marks('Use code 7-7-2 cups.'), [], 'only the end of a longer number stays plain');
+});
+
+test('a temperature without a degree sign keeps its range and its minus', () => {
+    assert.deepEqual(marks('Bake at 350-375 F, 350 to 375 F or 180\u2013200 C. Freeze at -18 C.'), [
+        'temp: 350-375 F', 'temp: 350 to 375 F', 'temp: 180\u2013200 C', 'temp: -18 C',
+    ]);
+    assert.deepEqual(marks('Bake at 350\u00b0 to 375\u00b0F or 180\u00b0-200\u00b0C.'), ['temp: 350\u00b0 to 375\u00b0F', 'temp: 180\u00b0-200\u00b0C']);
+    assert.deepEqual(marks('Simmer 12 c. broth and 10 to 12 c. water. Bake at 350 f or 180 c.'), ['temp: 350 f', 'temp: 180 c'], 'a small c after a small number means cups');
+    assert.deepEqual(marks('Cook the chicken to 74 c. Simmer at 85-90 c. Freeze at -18 c or -20 to -18 C.'), [
+        'temp: 74 c', 'temp: 85-90 c', 'temp: -18 c', 'temp: -20 to -18 C',
+    ]);
+    assert.deepEqual(marks('Freeze at -20 to -18\u00b0C. Keep at 4 to 18 C. Add 8 to 12 c. broth.'), ['temp: -20 to -18\u00b0C', 'temp: 4 to 18 C']);
+    assert.deepEqual(marks('Chill to 40 F-45 F or 4\u00b0C-7\u00b0C.'), ['temp: 40 F', 'temp: 45 F', 'temp: 4\u00b0C', 'temp: 7\u00b0C'], 'a dash between two temperatures is not a minus');
+});
+
+test('an ingredient without a name does not stop the marks', () => {
+    assert.deepEqual(marks('Add salt.', { ingredients: [undefined as unknown as string, 'salt'] }), ['ingredient: salt']);
+});
+
 test('amounts are left plain when they do not fit the chosen portions', () => {
     assert.deepEqual(marks('Add 2 cups oats and cook 5 minutes at 180 C.', { amounts: false }), ['time: 5 minutes', 'temp: 180 C']);
 });

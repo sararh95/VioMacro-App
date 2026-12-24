@@ -59,7 +59,7 @@ export function SmartText({ text, ingredients = [], amounts = false, className =
                     case 'metric':
                         return <span key={i} className={markStyles[type]}><Together content={content} /></span>;
                     case 'ingredient': {
-                        const matchedIng = ingredients.find(ing => ing.item.trim().toLowerCase() === content.toLowerCase());
+                        const matchedIng = ingredients.find(ing => ing.item?.trim().toLowerCase() === content.toLowerCase());
                         const tooltip = matchedIng?.display || content;
 
                         return (

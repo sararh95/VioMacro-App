@@ -114,7 +114,7 @@ From the repository root:
 
 1. Record `git status -sb`, branch, `HEAD`, upstream, and the exact commit to publish. Stop if dirty runtime or Firebase configuration changes are ambiguous.
 2. Run `npm.cmd run qa:local` unless the Manager explicitly approves a narrower fresh verification ladder. CMD-039/CMD-040 independently proved that prod-emulator output is isolated and cannot alter `dist/`. After every emulator/browser test, run `npm.cmd run build:hosting` as the final artifact gate and require its verifier to pass before treating `dist/` as deployable. Confirm that final artifact was built from the exact immutable commit in production mode.
-3. Re-read `firebase.json`. Confirm Hosting still serves `dist`, the SPA rewrite still targets `/index.html`, and no Functions/Cloud Run rewrite or `pinTag` has been added. Since PR [#36](https://github.com/sararh95/VioMacro-App/pull/36) Hosting also sends `Cache-Control: no-cache` for pages and `max-age=3600` for `/assets/**`; `tests/unit/hosting-cache.test.ts` guards both.
+3. Re-read `firebase.json`. Confirm Hosting still serves `dist`, the SPA rewrite still targets `/index.html`, and no Functions/Cloud Run rewrite or `pinTag` has been added. Since PR [#36](https://github.com/sararh95/VioMacro-App/pull/36) Hosting also sends `Cache-Control: no-cache` for every address, `/assets/**` included, so that a rollback shows at once; `tests/unit/hosting-cache.test.ts` guards it.
 4. Capture the then-current live rollback target with this read-only command:
 
 ```powershell
