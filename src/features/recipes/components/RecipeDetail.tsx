@@ -40,19 +40,21 @@ export default function RecipeDetail({ recipe, plannedMeals, plannedWeekStart, i
     const steps = recipe.instructions ?? [];
 
     return (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-background-light dark:bg-background-dark animate-in slide-in-from-bottom duration-300">
+        <div className="fixed inset-0 z-50 overflow-y-auto scroll-pt-20 lg:scroll-pt-0 bg-background-light dark:bg-background-dark animate-in slide-in-from-bottom duration-300">
             <div className="flex min-h-screen">
                 <main className="flex-1 flex flex-col min-w-0">
+                    {/* On narrow screens the back button gets its own strip, so it never lies over a line to tick. */}
+                    <div aria-hidden="true" className="sticky top-0 z-40 h-16 shrink-0 bg-background-light dark:bg-background-dark lg:hidden" />
                     {/* Back Button */}
                     <button
                         onClick={onClose}
                         aria-label="Close recipe details"
-                        className="fixed top-6 left-6 z-50 bg-white/90 dark:bg-black/50 backdrop-blur p-2 rounded-full border border-gray-200 dark:border-gray-800 shadow-sm hover:scale-105 transition-transform"
+                        className="fixed top-3 lg:top-6 left-6 z-50 bg-white/90 dark:bg-black/50 backdrop-blur p-2 rounded-full border border-gray-200 dark:border-gray-800 shadow-sm hover:scale-105 transition-transform"
                     >
                         <span className="material-symbols-outlined">arrow_back</span>
                     </button>
 
-                    <div className="max-w-[800px] mx-auto w-full px-6 lg:px-12 py-10 flex flex-col gap-10">
+                    <div className="max-w-[800px] mx-auto w-full px-6 lg:px-12 pt-2 lg:pt-10 pb-10 flex flex-col gap-10">
                         {/* Hero Section */}
                         <div className="relative group">
                             <RecipeThumb
