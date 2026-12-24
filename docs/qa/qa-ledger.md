@@ -1,5 +1,13 @@
 # VioMacro QA Ledger
 
+## 2026-12-24 Release review of the short recipe lines and the page cache
+
+A blind review of the release found marks that showed only a part of a number. The words of a step were always right, only the highlight was wrong.
+
+- Red on BASE `addb31e`: "1-1/2 to 2 cups" marked "1/2 to 2 cups", "1 and ½ cups" marked "½ cups", "350-375 F" marked "375 F", "-18 C" marked "18 C", "12 c. broth" (cups) marked as a temperature, "½ c. Greek yogurt" cut after "c.". Also red: an ingredient without a name, a card step without text at other portions, and a card without its own size that kept its amounts marked.
+- Green: the new cases in `step-marks.test.ts`, `step-lines.test.ts` and `recipe-w3-portions.test.ts`. The ten real cards give the same lines and the same marks as before.
+- Cache: `/assets/**` no longer keeps one hour. See LIVE-CACHE in the bug ledger.
+
 ## 2026-12-22 VioMacro 1.0 G38 First import link and page cache
 
 IMPORT-L2 (P2) and LIVE-CACHE (P3). In an empty library `Import your first recipe` opened the paused AI import page. After a release a browser could show the old version for one hour. [PR #36](https://github.com/sararh95/VioMacro-App/pull/36)

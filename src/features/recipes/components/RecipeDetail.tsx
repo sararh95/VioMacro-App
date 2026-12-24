@@ -190,7 +190,7 @@ export default function RecipeDetail({ recipe, plannedMeals, plannedWeekStart, i
                                             {lines.length > 1 && <span className="ml-auto text-sm text-gray-500 dark:text-[#B5AFC6]">{lines.length} short parts</span>}
                                         </div>
                                         <CardStepSize step={step} originalSize={originalSize} className="px-4 pb-3" />
-                                        <RecipeStepLines lines={lines} ingredients={card ? undefined : ingredients} amounts={card ? originalSize === undefined : ratio === 1} />
+                                        <RecipeStepLines lines={lines} ingredients={card ? undefined : ingredients} amounts={originalSize === undefined && ratio === 1} />
                                     </div>
                                 );
                             })}

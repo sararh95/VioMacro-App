@@ -609,6 +609,12 @@ test('amounts inside a step lose their highlight when the portions change', () =
     assert.equal(amounts(renderDetail(card)), 1);
     assert.equal(amounts(renderGuided(typedByHand, 4)), 1);
     assert.equal(amounts(renderGuided(typedByHand, 2)), 0);
+
+    const noCardSize = { ...card, servings: 4, card: { ...card.card, servings: undefined, batchKind: 'scales' } } as unknown as Recipe;
+    assert.equal(amounts(renderDetail(noCardSize, 4)), 1);
+    assert.equal(amounts(renderDetail(noCardSize, 2)), 0);
+    assert.equal(amounts(renderGuided(noCardSize, 4)), 1);
+    assert.equal(amounts(renderGuided(noCardSize, 2)), 0);
 });
 
 test('an old recipe with an empty or missing step text still opens', () => {
@@ -616,6 +622,15 @@ test('an old recipe with an empty or missing step text still opens', () => {
     const old = { ...recipe, card: undefined, servings: 2, instructions: [{}, { step: '' }, { step: 'Serve.' }] } as unknown as Recipe;
     assert.deepEqual(lineTexts(renderDetail(old)), [[], [], ['Serve.']]);
     assert.deepEqual(lineTexts(renderGuided(old, 2)), []);
+
+    const oldCard = { ...recipe, instructions: [{}], card: { ...recipe.card, instructions: [{}] } } as unknown as Recipe;
+    assert.deepEqual(lineTexts(renderDetail(oldCard, 3)), [[]], 'a card with other portions');
+    assert.deepEqual(lineTexts(renderGuided(oldCard, 3)), []);
+
+    const noName = { ...old, ingredients: [{ quantity: '1', unit: 'cup' }, { item: 'salt', quantity: '1', unit: 'tsp' }], instructions: [{ step: 'Add the salt.' }] } as unknown as Recipe;
+    // The hint of a named ingredient is part of the line, so only its start is read.
+    assert.match(lineTexts(renderDetail(noName))[0][0], /^Add the salt/, 'an ingredient without a name');
+    assert.match(lineTexts(renderGuided(noName, 2))[0][0], /^Add the salt/);
 });
 
 test('a no-break space between two sentences leaves no empty row', () => {

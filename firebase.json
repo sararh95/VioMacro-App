@@ -19,10 +19,6 @@
             {
                 "source": "**",
                 "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
-            },
-            {
-                "source": "/assets/**",
-                "headers": [{ "key": "Cache-Control", "value": "max-age=3600" }]
             }
         ]
     },

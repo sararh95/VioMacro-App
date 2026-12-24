@@ -78,7 +78,7 @@ Required fields:
 - Actual: `index.html` was served with `max-age=3600`, so a browser could reuse the old page for one hour.
 - User impact: A fix looks missing until a reload.
 - Evidence: Seen on the live site after the release of `551fb7e`. [QA proof](qa/qa-ledger.md#2026-12-22-viomacro-10-g38-first-import-link-and-page-cache)
-- Cause and fix: No cache rule in `firebase.json`. Pages now get `no-cache`; `/assets/**` keeps one hour, because a missing old asset is answered with `index.html`.
+- Cause and fix: No cache rule in `firebase.json`. Every address now gets `no-cache`. At first `/assets/**` kept one hour, but Hosting answers a missing old asset with `index.html`, and a browser that keeps that answer shows a blank page after a rollback.
 - Revisit trigger: A normal page load shows an old version after a release.
 - Date closed: Pending.
 

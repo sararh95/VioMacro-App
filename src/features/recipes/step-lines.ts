@@ -8,9 +8,9 @@ const possibleEnd = /([.!?]["”’]*)\s+(?=["“‘(¡¿]*[\p{Lu}\p{N}])|\s*\n\
 // "2 Tbsp. Dijon", "Dr. Oetker", "U.S. Grade A": the next capital letter does not start a sentence.
 const shortForm = /(?:^|[\s(])(?:tsps?|tbsps?|tbs|oz|lbs?|fl|qts?|pts?|gal|pkgs?|pkts?|env|sm|med|lg|deg|mrs?|ms|dr|st|vs|approx|(?:\p{L}\.)+\p{L})\.$|^step \d+\.$/iu;
 // "1 c. Greek yogurt", "2 T. Butter". A large C is a temperature: "Heat to 180 C."
-const oneLetterUnit = /\d\s[ctT]\.$/;
+const oneLetterUnit = /\p{N}\s[ctT]\.$/u;
 // "No. 5", "3/4 in. (2 cm)": only a number right after it continues the sentence.
-const shortFormBeforeNumber = /(?:^|[\s(])(?:no|nos|max|mins?|hrs?|secs?|temp)\.$|\d\s*in\.$/iu;
+const shortFormBeforeNumber = /(?:^|[\s(])(?:no|nos|max|mins?|hrs?|secs?|temp)\.$|\p{N}\s*in\.$/iu;
 
 function isSentenceEnd(line: string, rest: string): boolean {
     const openBrackets = line.split('(').length - line.split(')').length;

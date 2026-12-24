@@ -101,8 +101,8 @@ export function RecipeCardSummary({ card, description, servings, savedServings, 
     );
 }
 
-export function CardStepSize({ step, originalSize, className = '' }: { step: string; originalSize?: number; className?: string }) {
-    if (originalSize === undefined || !needsCardSize(step)) return null;
+export function CardStepSize({ step, originalSize, className = '' }: { step?: string; originalSize?: number; className?: string }) {
+    if (originalSize === undefined || !step || !needsCardSize(step)) return null;
     return <p className={`${cardText} text-sm ${className}`}>This step is written for {originalSize} portions</p>;
 }
 
