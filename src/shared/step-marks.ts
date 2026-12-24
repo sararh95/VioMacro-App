@@ -12,8 +12,8 @@ const range = String.raw`${number}(?:(?:\s?(?:to|or|[-–])\s?|-(?:to|or)-)${num
 const start = String.raw`(?:\b|(?=\.\d|${fraction}))`;
 // A dash after another temperature is not a minus: "40°F-45°F".
 const minus = String.raw`(?:(?<![\w°)])[-−])?`;
-const degrees = String.raw`${minus}\b\d{1,4}(?:\s?°?\s?(?:to|[-–])\s?\d{1,4})?\s?(?:°|degrees?|deg\.?)\s?(?:[CF]|Fahrenheit|Celsius)\b`;
-const temp = String.raw`${degrees}(?:\s?\(${degrees}\)|\s?\/\s?${degrees})?|${minus}\b\d{2,3}(?:\s?(?:to|[-–])\s?\d{2,3})?\s*[CF]\b`;
+const degrees = String.raw`${minus}\b\d{1,4}(?:\s?°?\s?(?:to\s?[-−]?|[-–]\s?)\d{1,4})?\s?(?:°|degrees?|deg\.?)\s?(?:[CF]|Fahrenheit|Celsius)\b`;
+const temp = String.raw`${degrees}(?:\s?\(${degrees}\)|\s?\/\s?${degrees})?|${minus}\b(?:\d{1,3}\s?(?:to\s?[-−]?|[-–]\s?))?\d{2,3}\s*[CF]\b`;
 const time = String.raw`(?:\babout\s)?${start}${range}[\s-]?(?:more\s)?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\b`;
 const unit = String.raw`(?:(?:tsps?|tbsps?|oz|lbs?)\b\.?|(?:teaspoons?|tablespoons?|ounces?|pounds?|cups?|g|grams?|kg|ml|pinch(?:es)?|cloves?|sprigs?|slices?|packets?|envelopes?)\b)`;
 const measure = String.raw`(?:(?:about|scant|heaping|up\sto)\s)?${range}\s?(?:(?:small|medium|large)\s)?${unit}`;
@@ -24,9 +24,9 @@ const metric = String.raw`(?:,\s|\s\()(?:about\s)?${number}\s?(?:g|kg|ml)\b`;
 export const numberWithUnit = new RegExp(String.raw`(${number}(?:\s?°\s?[CF]|[\s-]?\p{L}+\.?)?)`, 'u');
 
 // "1,5 cups" or "1:30 hours": a mark on only the end of a number would show a wrong amount.
-const cutNumber = /\d[.,:–-]$|\d\s?[/⁄]\s?$/;
-// "12 c. broth" is cups. "180 c" is a temperature.
-const cups = /\b\d{2}\s*c$/;
+const cutNumber = /\d[.,:]$|\d\s?[/⁄–-]\s?$/;
+// "12 c. broth" is cups. "74 c" and "-18 c" are temperatures.
+const cups = /^(?:\d{1,2}\s?(?:to|[-–])\s?)?[12]\d\s*c$/;
 
 /** Finds what a cook looks for in a step. The marks join back to exactly the given text. */
 export function markStepText(text: string, { amounts = false, ingredients = [] }: { amounts?: boolean; ingredients?: readonly string[] } = {}): StepMark[] {
