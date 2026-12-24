@@ -7,7 +7,7 @@ This document is the working contract for Firebase data, security, storage, func
 
 The goal is simple: protect private user data, prevent accidental data loss, make every persisted shape explicit, and prove Firebase behavior before Hosting or broader live AI use.
 
-Workflow owner: global `webapp-contract-sprint` skill. Treat this as the Firebase Foundation contract board: complete one checklist item, verify it, then mark it off here.
+Treat this as the Firebase Foundation contract board: complete one checklist item, verify it, then mark it off here.
 
 ## Foundation Task Checklist
 
