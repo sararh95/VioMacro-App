@@ -52,6 +52,8 @@ async function importFixtures(page: Page, width: number) {
 const portions = (detail: Locator, size: number) => detail.getByText(new RegExp('^' + size + ' servings$'));
 const decrease = (detail: Locator) => detail.getByRole('button', { name: 'Decrease servings', exact: true });
 const increase = (detail: Locator) => detail.getByRole('button', { name: 'Increase servings', exact: true });
+const ingredientRows = (detail: Locator) => detail.locator('section')
+    .filter({ has: detail.page().getByRole('heading', { name: 'Ingredients', exact: true }) }).locator('label');
 const close = (scope: Page | Locator) => scope.getByRole('button', { name: 'Close recipe details', exact: true });
 
 async function openDetail(page: Page, id: string) {
@@ -96,17 +98,17 @@ test.describe('recipe-w3-page', () => {
             await increase(detail).click();
             const selectedServings = detail.getByText(/^\d+ servings$/);
             await expect(selectedServings, 'Increase changes the selected size to six').toHaveText('6 servings');
-            const starbeans = detail.locator('label').filter({ hasText: 'fresh green starbeans' });
+            const starbeans = ingredientRows(detail).filter({ hasText: 'fresh green starbeans' });
             await expect(starbeans).toHaveText('about 3 3/8 lb. (1,555 g without shells) fresh green starbeans – shelled and rinsed before cooking');
             await decrease(detail).click();
             await expect(portions(detail, 5)).toHaveText('5 servings');
-            await assertIngredientAmounts(detail.locator('label'));
+            await assertIngredientAmounts(ingredientRows(detail));
 
             const marker = 'This step is written for 7 portions';
-            const firstStep = (scope: Page | Locator) => scope.getByRole('heading', { name: 'Step 1', exact: true }).locator('..');
-            await expect(firstStep(detail).getByText(marker, { exact: true })).toHaveCount(1);
+            const firstStep = page.getByRole('heading', { name: 'Step 1', exact: true });
+            await expect(detail.locator('.tick-box').filter({ has: firstStep }).getByText(marker, { exact: true })).toHaveCount(1);
             await detail.getByRole('button', { name: /Start Guided Cooking/ }).click();
-            await expect(firstStep(page).getByText(marker, { exact: true })).toHaveCount(1);
+            await expect(firstStep.locator('..').getByText(marker, { exact: true })).toHaveCount(1);
             await expect(page.getByText('Recipe Ingredients', { exact: true })).toHaveCount(1);
             await assertIngredientAmounts(page.getByRole('listitem'));
             const returnToRecipe = width === 390 ? 'close Exit' : 'Full Recipe';
@@ -114,7 +116,7 @@ test.describe('recipe-w3-page', () => {
             await expect(close(page)).toHaveCount(1);
             await expect(selectedServings, 'Returning from Guided Cooking keeps five servings').toHaveText('5 servings');
             await expect(detail.getByText(/meals of this recipe are planned/)).toHaveCount(0);
-            await assertIngredientAmounts(detail.locator('label'));
+            await assertIngredientAmounts(ingredientRows(detail));
             await close(page).click();
 
             const reopened = await openDetail(page, 'MOCK-A');
@@ -131,7 +133,7 @@ test.describe('recipe-w3-page', () => {
 
             const notes = await openDetail(page, 'MOCK-G');
             const noteMarker = 'This note is written for 7 portions';
-            const plumLabel = notes.locator('label').filter({ hasText: 'sliced amber plums' });
+            const plumLabel = ingredientRows(notes).filter({ hasText: 'sliced amber plums' });
             await expect(portions(notes, 7)).toHaveText('7 servings');
             await expect(plumLabel.getByText(noteMarker, { exact: true })).toHaveCount(0);
             await decrease(notes).click();

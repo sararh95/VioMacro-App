@@ -42,7 +42,8 @@ const hook = registerHooks({
 const { state }: { state: { recipes: Recipe[]; items: GroceryItem[] } } = await import(fixtureModule);
 const { cardGroceryEntries } = await import('../../src/features/groceries/card-groceries.ts');
 const { generateGroceryList } = await import('../../src/features/groceries/shopping-generator.ts');
-const { formatCardIngredientLine } = await import('../../src/features/recipes/card-view/portions.ts');
+const { formatCardIngredientLine: cardIngredientParts } = await import('../../src/features/recipes/card-view/portions.ts');
+const formatCardIngredientLine = (...line: Parameters<typeof cardIngredientParts>) => cardIngredientParts(...line).filter(Boolean).join(' ');
 const { default: ShoppingList } = await import(shoppingListUrl);
 test.after(() => hook.deregister());
 

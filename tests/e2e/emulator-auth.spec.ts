@@ -8526,7 +8526,7 @@ test.describe('1.0 G15 B20 dark design on every device', () => {
         await page.getByRole('button', { name: /Start Guided Cooking/ }).click();
         const heading = page.getByRole('heading', { name: 'Step 1', exact: true });
         await expectReadable(heading, 'Guided step title');
-        const fragments = heading.locator('..').locator(':scope > div > span > span');
+        const fragments = heading.locator('..').getByTestId('step-lines').locator('label > span > span > span');
         await expect(fragments).toHaveCount(7);
         for (const [index, fragment] of (await fragments.all()).entries()) {
           await expectReadable(fragment, `Guided step text ${index + 1}`);

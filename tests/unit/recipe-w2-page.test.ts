@@ -81,13 +81,18 @@ function renderedText(html: string) {
 }
 
 function visibleText(html: string) {
-    return renderedText(html.replace(/<span class="[^"]*group-hover\/tooltip:opacity-100[^"]*">[^<]*<\/span>/g, ''))
+    return renderedText(html.replace(/<span\b[^>]*group-hover\/tooltip:opacity-100[^>]*>[^<]*<\/span>/g, ''))
         .replace(/\s+/g, ' ').trim();
 }
 
 function numberedSteps(html: string) {
-    return Array.from(html.matchAll(/<h4\b[^<>]*>(Step \d+)<\/h4><div\b[^<>]*>(.*?)<\/div>/gs),
+    return Array.from(html.matchAll(/<h4\b[^<>]*>(Step \d+)<\/h4>(?:(?!<h4\b).)*?<div data-testid="step-lines"[^<>]*>(.*?)<\/div>/gs),
         ([, heading, body]) => ({ heading, body }));
+}
+
+// The lines of a step have a circle to tick as well, so the ingredient rows end where the steps begin.
+function ingredientRowsHtml(html: string) {
+    return Array.from(html.split('>Preparation</h3>')[0].matchAll(/<label\b[^>]*>(.*?)<\/label>/gs), ([, row]) => row);
 }
 
 function mealTypeValues(html: string) {
@@ -139,7 +144,7 @@ test('U3 recipe card page preserves imported amounts, grams and blank units verb
     recipe.ingredients.push(extra);
     const html = render(recipe);
     const pageText = visibleText(html);
-    const rows = [...html.matchAll(/<label\b[^>]*>(.*?)<\/label>/g)].map(([, line]) => renderedText(line));
+    const rows = ingredientRowsHtml(html).map(renderedText);
     const salt = rows.find(line => line.includes('smoked sea salt')) ?? '';
     const wedges = rows.find(line => line.includes('test wedges')) ?? '';
     const missing = ['1,814 g without shells', 'scant 1/2', 'about 1/3 cup plus 1', 'lb.', 'Tbsp.']
@@ -226,7 +231,7 @@ test('U8 recipe card page shows saved grams only beside the original ingredient 
 
     function ingredientRows(ingredients: typeof recipe.ingredients, saved = recipe.card.ingredients) {
         const html = render({ ...recipe, ingredients, card: { ...recipe.card, ingredients: saved } });
-        return Array.from(html.matchAll(/<label\b[^>]*>(.*?)<\/label>/g), ([, row]) => visibleText(row));
+        return ingredientRowsHtml(html).map(visibleText);
     }
 
     const cases = [
@@ -298,8 +303,9 @@ test('U9 card steps show their full text without ingredient tips and legacy step
 
     const [waterStep, heatingStep] = numberedSteps(render(twoWaterLines));
     assert.doesNotMatch(renderedText(waterStep.body), /1\/2 cup|120 g/);
-    assert.match(heatingStep.body, /class="[^"]*\btext-red-500\b[^"]*">180 C<\/span>/);
-    assert.match(heatingStep.body, /class="[^"]*\btext-orange-500\b[^"]*">5 minutes<\/span>/);
+    // Color is never the only sign: a temperature and a time also have an icon.
+    assert.match(heatingStep.body, /\bfont-bold text-orange-700\b[^>]*><span\b[^>]*><svg\b.*?<\/svg>180 C<\/span>/);
+    assert.match(heatingStep.body, /\bfont-bold text-amber-700\b[^>]*><span\b[^>]*><svg\b.*?<\/svg>5 minutes<\/span>/);
 
     const [legacyStep] = numberedSteps(render({ ...oldRecipe, ingredients: ingredients.slice(0, 1), instructions }));
     assert.match(legacyStep.body, /group\/tooltip[^"]*">cold water<span\b[^>]*>1\/2 cup cold water<\/span>/,
@@ -336,7 +342,7 @@ test('U11 recipe card ingredient twins keep their own alternate amounts after de
 
     const remainingLabel = (ingredient: typeof first) => {
         const html = render({ ...recipe, card, ingredients: [ingredient] });
-        return Array.from(html.matchAll(/<label\b[^>]*>(.*?)<\/label>/gs), ([, row]) => visibleText(row));
+        return ingredientRowsHtml(html).map(visibleText);
     };
 
     assert.deepEqual(remainingLabel(second), ['1 cup (75 g) test oats – toast first']);

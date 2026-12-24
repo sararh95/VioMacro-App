@@ -136,7 +136,7 @@ test.describe('recipe-w2-page', () => {
             const mealTypes = await detail.locator('dt:text-is("Meal type") + dd').allTextContents();
             expect.soft(mealTypes, `${card.id} meal type element`).toEqual([card.mealType]);
             const steps = await detail.getByRole('heading', { name: /^Step \d+$/ }).evaluateAll(headings => headings.map(heading => {
-                const body = heading.nextElementSibling;
+                const body = heading.closest('.tick-box')?.querySelector('[data-testid="step-lines"]');
                 return {
                     heading: heading.textContent?.trim(),
                     text: body?.textContent?.replace(/\s+/g, ' ').trim(),
@@ -181,6 +181,13 @@ test.describe('recipe-w2-page', () => {
                 element.scrollWidth <= element.clientWidth
             ));
             expect.soft(fitsWidth, `${card.id} must not scroll horizontally`).toBe(true);
+            const besideBack = await detail.getByTestId('step-lines').first().locator('label').first().evaluate(line => {
+                const back = document.querySelector('[aria-label="Close recipe details"]')!;
+                line.closest('.overflow-y-auto')!.scrollTop += line.getBoundingClientRect().top - 10;
+                const { right, top, height } = back.getBoundingClientRect();
+                return document.elementFromPoint(right + 12, top + height / 2)?.closest('label')?.textContent ?? '';
+            });
+            expect(besideBack, 'a line to tick never lies under the back button').toBe('');
             if (card.doAhead?.length) {
                 const heading = detail.getByRole('heading', { name: 'Do ahead', exact: true });
                 const message = 'Do ahead must be rendered on the long card';

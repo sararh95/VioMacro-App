@@ -3,7 +3,7 @@
 Date created: 2026-06-25
 Status: Active overall task list
 
-Use this as the manager-level task list for page-by-page and workflow-by-workflow stabilization. Each active item should be handled with the `webapp-contract-sprint` skill: create or update the contract, diagnose current state, build a numbered checklist, work one item at a time, verify, then update the QA ledger.
+Use this as the manager-level task list for page-by-page and workflow-by-workflow stabilization. Handle each active item in this order: create or update the contract, diagnose current state, build a numbered checklist, work one item at a time, verify, then update the QA ledger.
 
 This retained roadmap and its linked contracts describe workflow status. Scope current work in its GitHub PR, record verification in docs/qa/qa-ledger.md and confirmed defects in docs/bug-ledger.md.
 

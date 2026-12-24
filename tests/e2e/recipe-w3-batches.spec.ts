@@ -210,7 +210,7 @@ test.describe('recipe-w3-batches recipe-w5c-page', () => {
         const { email, password, uid } = await seedAccount(getStartOfWeek());
         await withFixtures(async fixtureContext => {
             const ingredients = Array.from({ length: 12 }, (_, index) => ({
-                group: 'Test mix', item: `test flake ${index + 1}`, quantity: '1', unit: 'tsp.',
+                group: 'Test mix', item: `test flake ${index + 1}`, quantity: '1', unit: 'tsp.', note: 'crush well',
             }));
             const card = { ...smoothie, ingredients };
             await fixtureContext.firestore().doc(`users/${uid}/recipes/card-${card.id}`).set(mapRecipeCard(card, serverTimestamp()));
@@ -236,6 +236,11 @@ test.describe('recipe-w3-batches recipe-w5c-page', () => {
             tallerThan160: true,
             canScroll: true,
         });
+        const emptySpace = await page.getByRole('button', { name: /Next Step|Finish/ }).evaluate(button => {
+            const panel = button.closest('section')!;
+            return panel.scrollHeight - panel.scrollTop - (button.getBoundingClientRect().bottom - panel.getBoundingClientRect().top);
+        });
+        expect(emptySpace, 'nothing but the panel edge comes after the last button').toBeLessThan(60);
     });
 });
 

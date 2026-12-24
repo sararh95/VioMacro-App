@@ -67,9 +67,14 @@ function text(html: string) {
     ));
 }
 
-function ingredientLines(html: string, guided = false) {
+// The lines of a step have a circle to tick as well, so the ingredient rows end where the steps begin.
+function ingredientRows(html: string, guided = false) {
     const rows = guided ? /<li\b[^>]*>(.*?)<\/li>/gs : /<label\b[^>]*>(.*?)<\/label>/gs;
-    return Array.from(html.matchAll(rows), ([, row]) => text(row));
+    return Array.from(html.split('>Preparation</h3>')[0].matchAll(rows), ([, row]) => row);
+}
+
+function ingredientLines(html: string, guided = false) {
+    return ingredientRows(html, guided).map(text);
 }
 
 type ExpectedLine = readonly [item: string, amount: string, note: string, alternate?: number, altUnit?: string];
@@ -97,11 +102,11 @@ function assertLines(html: string, expected: readonly ExpectedLine[], guided = f
 }
 
 function steps(html: string) {
-    return Array.from(html.matchAll(/<h([14])\b[^>]*>Step (\d+)<\/h\1><div\b[^>]*>(.*?)<\/div>(?:<p\b[^>]*>(This step is written for \d+ portions)<\/p>)?/gs),
-        ([, , number, body, marker]) => ({
+    return Array.from(html.matchAll(/<h([14])\b[^>]*>Step (\d+)<\/h\1>((?:(?!<h[14]\b).)*?)<div data-testid="step-lines"[^>]*>(.*?)<\/div>/gs),
+        ([, , number, beforeLines, body]) => ({
             number: Number(number),
             body: text(body.replace(/<span\b[^>]*group-hover\/tooltip:opacity-100[^>]*>[^<]*<\/span>/g, '')),
-            marker,
+            marker: beforeLines.match(/<p\b[^>]*>(This step is written for \d+ portions)<\/p>/)?.[1],
         }));
 }
 
@@ -309,11 +314,10 @@ test('W3 R1 U1 marks saved names and notes at other sizes in both views', () => 
         item, note, scale, quantity: '1', unit: 'cup',
     })));
     for (const size of [5, 7]) {
-        for (const [view, rowPattern, html] of [
-            ['detail', /<label\b[^>]*>(.*?)<\/label>/gs, renderDetail(recipe, size)],
-            ['guided', /<li\b[^>]*>(.*?)<\/li>/gs, renderGuided(recipe, size)],
+        for (const [view, rows] of [
+            ['detail', ingredientRows(renderDetail(recipe, size))],
+            ['guided', ingredientRows(renderGuided(recipe, size), true)],
         ] as const) {
-            const rows = Array.from(html.matchAll(rowPattern), ([, row]) => row);
             assert.equal(rows.length, cases.length);
             for (const { item, note, name, notes } of cases) {
                 const matches = rows.filter(row => text(row).includes(item));
@@ -558,4 +562,66 @@ test('W3 U2 plain water still scales on the recipe page and in guided cooking', 
     const expected = [...items.map(item => `5 cups ${item}`), '(13 g) kosher salt, for the simmering water'];
     assert.deepEqual(ingredientLines(renderDetail(recipe, 5)), expected);
     assert.deepEqual(ingredientLines(renderGuided(recipe, 5), true), expected);
+});
+
+const stepBodies = (html: string) => Array.from(html.matchAll(/<div data-testid="step-lines"[^>]*>(.*?)<\/div>/gs), ([, body]) => body);
+
+function lineTexts(html: string) {
+    return stepBodies(html).map(body => (
+        Array.from(body.matchAll(/<label\b[^>]*><input type="checkbox"[^>]*>(.*?)<\/label>/gs), ([, line]) => text(line))
+    ));
+}
+
+const highlighted = (html: string) => Array.from(
+    html.matchAll(/<span class="font-bold (text-(?:violet|amber|orange)-700)[^"]*">((?:<span\b[^>]*>(?:<svg\b.*?<\/svg>)?[^<]*<\/span>|[^<])*)<\/span>/gs),
+    ([, color, content]) => [color, text(content)],
+);
+
+test('each sentence of a step is its own line to tick, on the page and in guided cooking', () => {
+    const recipe = savedCard('MOCK-A');
+    const step = 'Heat the pan to 400\u00b0F (204\u00b0C). Add the oats (about 2 Tbsp. plus 1 tsp., 30 g) and stir. Toast 3 to 4 minutes.';
+    const instructions = [{ step }, { step: 'Serve.' }];
+    const long = { ...recipe, instructions, card: { ...recipe.card, instructions } };
+    const expected = ['Heat the pan to 400\u00b0F (204\u00b0C).', 'Add the oats (about 2 Tbsp. plus 1 tsp., 30 g) and stir.', 'Toast 3 to 4 minutes.'];
+
+    const page = renderDetail(long);
+    assert.deepEqual(lineTexts(page), [expected, ['Serve.']]);
+    assert.deepEqual(page.match(/\d+ short parts/g), ['3 short parts'], 'a step with one line needs no count');
+    const cooking = renderGuided(long, long.card.servings);
+    assert.deepEqual(lineTexts(cooking), [expected]);
+    for (const html of [page, cooking]) {
+        assert.deepEqual(highlighted(stepBodies(html)[0]), [
+            ['text-orange-700', '400\u00b0F (204\u00b0C)'], ['text-violet-700', 'about 2 Tbsp. plus 1 tsp.'], ['text-amber-700', '3 to 4 minutes'],
+        ]);
+    }
+});
+
+test('amounts inside a step lose their highlight when the portions change', () => {
+    const recipe = savedCard('MOCK-A');
+    const instructions = [{ step: 'Add the oats (2 cups, 180 g). Cook 5 minutes.' }];
+    const card = { ...recipe, instructions, card: { ...recipe.card, instructions } };
+    const typedByHand = { ...card, card: undefined, servings: 4 } as unknown as Recipe;
+    const amounts = (html: string) => highlighted(stepBodies(html).join('')).filter(([color]) => color === 'text-violet-700').length;
+
+    assert.equal(amounts(renderGuided(card, card.card.servings)), 1);
+    assert.equal(amounts(renderGuided(card, 3)), 0);
+    assert.equal(amounts(renderDetail(card, 3)), 0);
+    assert.equal(amounts(renderDetail(card)), 1);
+    assert.equal(amounts(renderGuided(typedByHand, 4)), 1);
+    assert.equal(amounts(renderGuided(typedByHand, 2)), 0);
+});
+
+test('an old recipe with an empty or missing step text still opens', () => {
+    const recipe = savedCard('MOCK-A');
+    const old = { ...recipe, card: undefined, servings: 2, instructions: [{}, { step: '' }, { step: 'Serve.' }] } as unknown as Recipe;
+    assert.deepEqual(lineTexts(renderDetail(old)), [[], [], ['Serve.']]);
+    assert.deepEqual(lineTexts(renderGuided(old, 2)), []);
+});
+
+test('a no-break space between two sentences leaves no empty row', () => {
+    const recipe = savedCard('MOCK-A');
+    const instructions = [{ step: 'Heat the pan.\u00a0Add the oats.' }];
+    const html = renderDetail({ ...recipe, instructions, card: { ...recipe.card, instructions } });
+    assert.deepEqual(lineTexts(html), [['Heat the pan.', 'Add the oats.']]);
+    assert.doesNotMatch(stepBodies(html)[0], /\u00a0/);
 });

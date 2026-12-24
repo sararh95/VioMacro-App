@@ -80,3 +80,47 @@ body {
   background-color: #A78BFA;
   color: #1E1B2E;
 }
+
+/* Rows to tick off while cooking: ingredients and the lines of a step */
+.tick-box {
+  border: 1px solid var(--color-surface-border);
+  border-radius: 1rem;
+  background: var(--color-surface-dark);
+}
+
+.tick-circle {
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0.125rem 0 0;
+  border: 2px solid #8F88A6;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.tick-circle:checked {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.tick-circle:checked::after {
+  content: "";
+  width: 0.4rem;
+  height: 0.75rem;
+  margin-top: -0.2rem;
+  border: solid var(--color-background-dark);
+  border-width: 0 0.18rem 0.18rem 0;
+  transform: rotate(45deg);
+}
+
+.tick-circle:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+
+.tick-row:has(.tick-circle:checked) * {
+  color: #8F88A6;
+}
