@@ -1,5 +1,6 @@
 // Decoupled to prevent circular dependencies
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
+import { markStepText, numberWithUnit } from './step-marks';
 
 interface IngredientStub {
     item: string;
@@ -9,90 +10,64 @@ interface IngredientStub {
 interface SmartTextProps {
     text: string;
     ingredients?: IngredientStub[];
+    amounts?: boolean;
     className?: string;
 }
 
-const TEMP_REGEX = /\b(\d{2,3})\s*(?:deg)?\s*([CF])\b/i;
-const TIME_REGEX = /\b(\d+(?:-\d+)?(?:\.\d+)?)\s*(?:minutes?|mins?|hours?|hrs?|seconds?|secs?)\b/i;
+const icons = {
+    time: 'M9 2h6M12 9v4l3 2M20 13a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
+    temp: 'M14 14V5a2 2 0 0 0-4 0v9a4 4 0 1 0 4 0z',
+};
 
-export function SmartText({ text, ingredients = [], className = '' }: SmartTextProps) {
-    const parts = useMemo(() => {
-        if (!text) return [];
+function MarkIcon({ type }: { type: keyof typeof icons }) {
+    return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="mr-0.5 inline size-[0.95em] align-[-0.12em]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d={icons[type]} />
+        </svg>
+    );
+}
 
-        const ingredientNames = ingredients
-            .map(i => i.item.trim())
-            .filter(name => name.length > 2)
-            .sort((a, b) => b.length - a.length);
+/** Keeps a number on one line with its unit, and the icon on one line with the first word. */
+function Together({ content, icon }: { content: string; icon?: ReactNode }) {
+    return content.split(numberWithUnit)
+        .flatMap((piece, i) => i % 2 ? piece : piece.split(/(\s+)/))
+        .filter(Boolean)
+        .map((piece, i) => piece.trim() ? <span key={i} className="whitespace-nowrap">{i === 0 && icon}{piece}</span> : piece);
+}
 
-        const escapeRegExp = (string: string) => string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const markStyles = {
+    temp: 'font-bold text-orange-700 dark:text-[#FDA172]',
+    time: 'font-bold text-amber-700 dark:text-amber-400',
+    amount: 'font-bold text-violet-700 dark:text-[#C4B5FD]',
+    metric: 'text-gray-500 dark:text-[#B5AFC6]',
+};
 
-        const ingredientPattern = ingredientNames.length > 0
-            ? new RegExp(`\\b(${ingredientNames.map(escapeRegExp).join('|')})\\b`, 'gi')
-            : null;
-
-        const tokens: { type: 'text' | 'temp' | 'time' | 'ingredient'; content: string }[] = [];
-        let cursor = 0;
-
-        while (cursor < text.length) {
-            const substring = text.slice(cursor);
-            let bestMatch: { type: 'temp' | 'time' | 'ingredient'; match: RegExpExecArray } | null = null;
-            let minIndex = Infinity;
-
-            const tempMatch = TEMP_REGEX.exec(substring);
-            if (tempMatch && tempMatch.index < minIndex) {
-                minIndex = tempMatch.index;
-                bestMatch = { type: 'temp', match: tempMatch };
-            }
-
-            const timeMatch = TIME_REGEX.exec(substring);
-            if (timeMatch && timeMatch.index < minIndex) {
-                minIndex = timeMatch.index;
-                bestMatch = { type: 'time', match: timeMatch };
-            }
-
-            if (ingredientPattern) {
-                ingredientPattern.lastIndex = 0;
-                const ingMatch = ingredientPattern.exec(substring);
-                if (ingMatch && ingMatch.index < minIndex) {
-                    minIndex = ingMatch.index;
-                    bestMatch = { type: 'ingredient', match: ingMatch };
-                }
-            }
-
-            if (!bestMatch) {
-                tokens.push({ type: 'text', content: substring });
-                break;
-            }
-
-            if (bestMatch.match.index > 0) {
-                tokens.push({ type: 'text', content: substring.slice(0, bestMatch.match.index) });
-            }
-
-            tokens.push({ type: bestMatch.type, content: bestMatch.match[0] });
-            cursor += bestMatch.match.index + bestMatch.match[0].length;
-        }
-
-        return tokens;
-    }, [text, ingredients]);
+export function SmartText({ text, ingredients = [], amounts = false, className = '' }: SmartTextProps) {
+    const marks = useMemo(
+        () => markStepText(text, { amounts, ingredients: ingredients.map(({ item }) => item) }),
+        [text, ingredients, amounts],
+    );
 
     return (
         <span className={className}>
-            {parts.map((token, i) => {
-                switch (token.type) {
+            {marks.map(({ type, content }, i) => {
+                switch (type) {
                     case 'temp':
-                        return <span key={i} className="font-bold text-red-500 dark:text-red-400">{token.content}</span>;
                     case 'time':
-                        return <span key={i} className="font-bold text-orange-500 dark:text-orange-400">{token.content}</span>;
+                        return <span key={i} className={markStyles[type]}><Together content={content} icon={<MarkIcon type={type} />} /></span>;
+                    case 'amount':
+                    case 'metric':
+                        return <span key={i} className={markStyles[type]}><Together content={content} /></span>;
                     case 'ingredient': {
-                        const matchedIng = ingredients.find(item => item.item.toLowerCase() === token.content.toLowerCase());
-                        const tooltip = matchedIng?.display || token.content;
+                        const matchedIng = ingredients.find(ing => ing.item.trim().toLowerCase() === content.toLowerCase());
+                        const tooltip = matchedIng?.display || content;
 
                         return (
                             <span
                                 key={i}
                                 className="font-bold text-primary dark:text-[#13ec5b] border-b border-primary/20 cursor-help relative group/tooltip"
                             >
-                                {token.content}
+                                {content}
                                 <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 px-2 py-1 bg-black/80 text-white text-xs rounded opacity-0 group-hover/tooltip:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-50">
                                     {tooltip}
                                 </span>
@@ -100,7 +75,7 @@ export function SmartText({ text, ingredients = [], className = '' }: SmartTextP
                         );
                     }
                     default:
-                        return <span key={i}>{token.content}</span>;
+                        return <span key={i}>{content}</span>;
                 }
             })}
         </span>

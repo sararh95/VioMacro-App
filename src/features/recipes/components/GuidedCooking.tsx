@@ -1,11 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 
 import { type Recipe } from '../recipeService';
-import { SmartText } from '../../../shared/smart-text';
 import { formatIngredientAmount, recipeServings } from '../../../shared/ingredients';
 import { batchBehavior, cardBaseServings, cardSizeToMark, clampPortions } from '../card-view/portions';
 import { formatCardIngredients, RecipeCardIngredients } from '../card-view/RecipeCardIngredients';
 import { CardBatchNotice, CardPortionLimitNotice, CardStepSize, RecipeCardStorage } from '../card-view/RecipeCardSections';
+import { stepLines } from '../step-lines';
+import RecipeStepLines from './RecipeStepLines';
 import RecipeThumb from './RecipeThumb';
 
 interface GuidedCookingProps {
@@ -23,6 +24,8 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
         duration: inst.timer ?? 0
     })) ?? [];
     const [currentStep, setCurrentStep] = useState(0);
+    const [ticks, setTicks] = useState<Record<string, boolean>>({});
+    const stepPanel = useRef<HTMLElement>(null);
     const [timerActive, setTimerActive] = useState(false);
     const [timeLeft, setTimeLeft] = useState(() => steps[0]?.duration ?? 0);
     const [emulatorWarningHeight, setEmulatorWarningHeight] = useState(0);
@@ -85,25 +88,24 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
         setTimeLeft(steps[currentStep].duration);
     };
 
+    const showStep = (index: number) => {
+        setCurrentStep(index);
+        setTimerActive(false);
+        setTimeLeft(steps[index].duration);
+        stepPanel.current?.scrollTo({ top: 0 });
+    };
+
     const handleNext = () => {
-        if (currentStep < steps.length - 1) {
-            setCurrentStep(currentStep + 1);
-            setTimerActive(false);
-            setTimeLeft(steps[currentStep + 1].duration);
-        } else {
-            onExit();
-        }
+        if (currentStep < steps.length - 1) showStep(currentStep + 1);
+        else onExit();
     };
 
     const handlePrev = () => {
-        if (currentStep > 0) {
-            setCurrentStep(currentStep - 1);
-            setTimerActive(false);
-            setTimeLeft(steps[currentStep - 1].duration);
-        }
+        if (currentStep > 0) showStep(currentStep - 1);
     };
 
     const step = steps[currentStep];
+    const lines = stepLines(step?.desc);
     const progress = steps.length ? Math.round(((currentStep + 1) / steps.length) * 100) : 0;
     // Leave one pixel for fractional positions after a scroll into view.
     const bottomInset = emulatorWarningHeight ? emulatorWarningHeight + 1 : 0;
@@ -170,17 +172,25 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
                 </section>
 
                 {/* Right Panel: Instructions & Tools */}
-                <section className="flex-1 lg:flex-1 bg-white dark:bg-[#0d1c12] border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-[#23482f] flex flex-col p-6 lg:p-10 overflow-y-auto relative shadow-[-10px_0_30px_rgba(0,0,0,0.2)] z-10">
+                <section ref={stepPanel} className="flex-1 lg:flex-1 bg-white dark:bg-[#0d1c12] border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-[#23482f] flex flex-col p-6 lg:p-10 overflow-y-auto relative shadow-[-10px_0_30px_rgba(0,0,0,0.2)] z-10">
                     <div className="max-w-xl mx-auto flex flex-col h-full w-full">
                         {/* Step Header */}
                         <div className="mb-8">
                             <h1 className="text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.1] mb-4">
                                 {step.title}
                             </h1>
-                            <div className={`text-lg lg:text-xl text-slate-600 dark:text-slate-300 leading-relaxed font-medium${card ? ' whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>
-                                <SmartText text={step.desc} ingredients={allIngredients} />
-                            </div>
-                            <CardStepSize step={step.desc} originalSize={originalSize} />
+                            <CardStepSize step={step.desc} originalSize={originalSize} className="mb-4" />
+                            {lines.length > 0 && (
+                                <div className="tick-box">
+                                    <RecipeStepLines
+                                        lines={lines}
+                                        ingredients={allIngredients}
+                                        amounts={card ? originalSize === undefined : ratio === 1}
+                                        isTicked={line => !!ticks[`${currentStep}.${line}`]}
+                                        onTick={line => setTicks(saved => ({ ...saved, [`${currentStep}.${line}`]: !saved[`${currentStep}.${line}`] }))}
+                                    />
+                                </div>
+                            )}
                         </div>
 
                         {/* Active Ingredients Card */}

@@ -1,5 +1,7 @@
+import { Fragment } from 'react';
 import { takeUnusedCardLine } from '../../groceries/card-groceries';
 import type { Ingredient, RecipeCard } from '../recipeService';
+import TickRow from '../components/TickRow';
 import { formatCardIngredientLine, needsCardSize } from './portions';
 
 export function formatCardIngredients(
@@ -12,30 +14,43 @@ export function formatCardIngredients(
     const remaining = [...(card.ingredients ?? [])];
     return ingredients.map(ingredient => {
         const saved = takeUnusedCardLine(ingredient, remaining);
-        const display = formatCardIngredientLine(ingredient, saved, factor, savedServings, card.servings);
-        return { ...ingredient, display };
+        const parts = formatCardIngredientLine(ingredient, saved, factor, savedServings, card.servings);
+        return { ...ingredient, parts };
     });
 }
 
-export function CardIngredientText({ line, originalSize }: {
-    line: Ingredient & { display: string };
+type CardIngredient = ReturnType<typeof formatCardIngredients>[number];
+
+export function IngredientText({ amount, alternate = '', name }: { amount: string; alternate?: string; name: string }) {
+    const parts = [
+        { text: amount, look: 'font-bold text-violet-700 dark:text-[#C4B5FD]' },
+        { text: alternate, look: 'text-gray-500 dark:text-[#B5AFC6]' },
+        { text: name, look: 'block text-black dark:text-white' },
+    ].filter(({ text }) => text);
+    return parts.map(({ text, look }, index) => <Fragment key={look}>{index > 0 && ' '}<span className={look}>{text}</span></Fragment>);
+}
+
+function CardIngredientText({ line, originalSize }: {
+    line: CardIngredient;
     originalSize?: number;
 }) {
+    const [amount, alternate, name] = line.parts;
     const markName = originalSize !== undefined && needsCardSize(line.item ?? '');
     const markNote = originalSize !== undefined && !!line.note && needsCardSize(line.note);
     const markerClass = 'block text-sm text-gray-600 dark:text-gray-400';
     return (
         <>
-            {line.display}
+            <IngredientText amount={amount} alternate={alternate} name={name} />
             {markName && <span className={markerClass}>This name is written for {originalSize} portions</span>}
-            {line.note && (markName ? <span className="block">{line.note}</span> : ` – ${line.note}`)}
+            {line.note && !markName && <span className="sr-only"> – </span>}
+            {line.note && <span className="block text-sm text-gray-600 dark:text-[#B5AFC6]">{line.note}</span>}
             {markNote && <span className={markerClass}>This note is written for {originalSize} portions</span>}
         </>
     );
 }
 
 export function RecipeCardIngredients({ ingredients, originalSize, guided = false }: {
-    ingredients: (Ingredient & { display: string })[];
+    ingredients: CardIngredient[];
     originalSize?: number;
     guided?: boolean;
 }) {
@@ -63,14 +78,15 @@ export function RecipeCardIngredients({ ingredients, originalSize, guided = fals
                         </li>
                     ))}
                 </ul>
-            ) : lines.map((line, index) => (
-                <label key={index} className="flex cursor-pointer items-start gap-3 rounded-xl px-2 py-3 hover:bg-white dark:hover:bg-gray-900">
-                    <input type="checkbox" className="mt-0.5 size-5 shrink-0 rounded-full border-2 border-gray-200 text-primary focus:ring-primary" />
-                    <span className="whitespace-pre-wrap text-gray-700 [overflow-wrap:anywhere] dark:text-gray-300">
-                        <CardIngredientText line={line} originalSize={originalSize} />
-                    </span>
-                </label>
-            ))}
+            ) : (
+                <div className="tick-box mt-2 divide-y divide-gray-200 dark:divide-surface-border">
+                    {lines.map((line, index) => (
+                        <TickRow key={index}>
+                            <CardIngredientText line={line} originalSize={originalSize} />
+                        </TickRow>
+                    ))}
+                </div>
+            )}
         </div>
     ));
 

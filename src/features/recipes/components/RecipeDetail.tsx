@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { type Recipe } from '../recipeService';
-import { SmartText } from '../../../shared/smart-text';
 import { formatIngredientAmount, recipeServings } from '../../../shared/ingredients';
 import { batchBehavior, cardBaseServings, cardSizeToMark, clampPortions } from '../card-view/portions';
-import { formatCardIngredients, RecipeCardIngredients } from '../card-view/RecipeCardIngredients';
+import { formatCardIngredients, IngredientText, RecipeCardIngredients } from '../card-view/RecipeCardIngredients';
 import { CardStepSize, RecipeCardNotes, RecipeCardNutrition, RecipeCardSummary, RecipeCardTimes } from '../card-view/RecipeCardSections';
+import { stepLines } from '../step-lines';
+import RecipeStepLines from './RecipeStepLines';
 import RecipeThumb from './RecipeThumb';
+import TickRow from './TickRow';
 
 interface RecipeDetailProps {
     recipe: Recipe;
@@ -25,20 +27,17 @@ export default function RecipeDetail({ recipe, plannedMeals, plannedWeekStart, i
     const originalSize = card ? cardSizeToMark(card, baseServings, portions) : undefined;
     const ratio = portions / baseServings;
     const recipeIngredients = recipe.ingredients || [];
-    const ingredients = card
-        ? formatCardIngredients(recipeIngredients, card, baseServings, portions)
-        : recipeIngredients.map(ing => ({ ...ing, display: `${formatIngredientAmount(ing, ratio)} ${ing.item}`.trim() }));
+    const cardIngredients = card && formatCardIngredients(recipeIngredients, card, baseServings, portions);
+    const ingredients = card ? [] : recipeIngredients.map(({ item, ...ing }) => {
+        const amount = formatIngredientAmount({ item, ...ing }, ratio);
+        return { item, amount, display: `${amount} ${item}`.trim() };
+    });
 
-    if (!card && ingredients.length === 0) {
-        ingredients.push({ item: "Ingredients not listed", display: "Ingredients not listed", quantity: '', unit: '' });
+    if (ingredients.length === 0) {
+        ingredients.push({ item: 'Ingredients not listed', amount: '', display: 'Ingredients not listed' });
     }
 
-    const steps = recipe.instructions?.length ? recipe.instructions.map((inst, i) => ({
-        title: `Step ${i + 1}`,
-        desc: inst.step
-    })) : card ? [] : [
-            { title: "No Instructions", desc: "No preparation steps available for this recipe." }
-        ];
+    const steps = recipe.instructions ?? [];
 
     return (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-background-light dark:bg-background-dark animate-in slide-in-from-bottom duration-300">
@@ -150,7 +149,7 @@ export default function RecipeDetail({ recipe, plannedMeals, plannedWeekStart, i
                         </div>
 
                         {/* Ingredients */}
-                        {card ? <RecipeCardIngredients ingredients={ingredients} originalSize={originalSize} /> : (
+                        {cardIngredients ? <RecipeCardIngredients ingredients={cardIngredients} originalSize={originalSize} /> : (
                             <div className="flex flex-col gap-6">
                                 <div className="flex justify-between items-end border-b border-gray-100 dark:border-gray-800 pb-4 text-black dark:text-white">
                                     <h3 className="text-2xl font-bold">Ingredients</h3>
@@ -160,36 +159,39 @@ export default function RecipeDetail({ recipe, plannedMeals, plannedWeekStart, i
                                         <button aria-label="Increase servings" onClick={() => setServings(servings + 1)} className="size-8 rounded-full border border-gray-200 dark:border-gray-700 flex items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-800">+</button>
                                     </div>
                                 </div>
-                                <div className="grid gap-3">
+                                <div className="tick-box divide-y divide-gray-200 dark:divide-surface-border">
                                     {ingredients.map((ing, i) => (
-                                        <label key={i} className="flex items-center gap-4 p-4 rounded-xl hover:bg-white dark:hover:bg-gray-900 transition-all cursor-pointer group">
-                                            <input className="size-6 rounded-full border-2 border-gray-200 text-primary focus:ring-primary" type="checkbox" />
-                                            <span className="text-gray-700 dark:text-gray-300 group-hover:text-black dark:group-hover:text-white transition-colors">
-                                                {ing.display}
-                                            </span>
-                                        </label>
+                                        <TickRow key={i}>
+                                            <IngredientText amount={ing.amount} name={ing.item} />
+                                        </TickRow>
                                     ))}
                                 </div>
                             </div>
                         )}
 
                         {/* Preparation */}
-                        {steps.length > 0 && <div className={`flex flex-col gap-8 text-black dark:text-white ${card ? '' : 'mb-20'}`}>
+                        {(steps.length > 0 || !card) && <div className={`flex flex-col gap-6 text-black dark:text-white ${card ? '' : 'mb-20'}`}>
                             <h3 className="text-2xl font-bold border-b border-gray-100 dark:border-gray-800 pb-4">Preparation</h3>
-                            <div className="flex flex-col gap-10">
-                                {steps.map((step, i) => (
-                                    <div key={i} className="flex gap-6">
-                                        <div className="size-10 shrink-0 rounded-full bg-primary flex items-center justify-center font-black text-background-dark">{i + 1}</div>
-                                        <div className="flex min-w-0 flex-col gap-2 pt-1">
-                                            <h4 className="font-bold text-lg">{step.title}</h4>
-                                            <div className={`text-gray-600 dark:text-gray-400 leading-relaxed ${card ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>
-                                                <SmartText text={step.desc} ingredients={card ? undefined : ingredients} />
-                                            </div>
-                                            <CardStepSize step={step.desc} originalSize={originalSize} />
+                            {steps.length === 0 && (
+                                <div className="flex flex-col gap-2">
+                                    <h4 className="font-bold text-lg">No Instructions</h4>
+                                    <p className="text-gray-600 dark:text-gray-400">No preparation steps available for this recipe.</p>
+                                </div>
+                            )}
+                            {steps.map(({ step }, i) => {
+                                const lines = stepLines(step);
+                                return (
+                                    <div key={i} className="tick-box">
+                                        <div className="flex items-center gap-3 px-4 py-3">
+                                            <div className="size-9 shrink-0 rounded-full bg-primary flex items-center justify-center font-black text-background-dark">{i + 1}</div>
+                                            <h4 className="font-bold text-lg">Step {i + 1}</h4>
+                                            {lines.length > 1 && <span className="ml-auto text-sm text-gray-500 dark:text-[#B5AFC6]">{lines.length} short parts</span>}
                                         </div>
+                                        <CardStepSize step={step} originalSize={originalSize} className="px-4 pb-3" />
+                                        <RecipeStepLines lines={lines} ingredients={card ? undefined : ingredients} amounts={card ? originalSize === undefined : ratio === 1} />
                                     </div>
-                                ))}
-                            </div>
+                                );
+                            })}
                         </div>}
                         {card && (
                             <>

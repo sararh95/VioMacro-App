@@ -136,7 +136,7 @@ test.describe('recipe-w2-page', () => {
             const mealTypes = await detail.locator('dt:text-is("Meal type") + dd').allTextContents();
             expect.soft(mealTypes, `${card.id} meal type element`).toEqual([card.mealType]);
             const steps = await detail.getByRole('heading', { name: /^Step \d+$/ }).evaluateAll(headings => headings.map(heading => {
-                const body = heading.nextElementSibling;
+                const body = heading.closest('.tick-box')?.querySelector('[data-testid="step-lines"]');
                 return {
                     heading: heading.textContent?.trim(),
                     text: body?.textContent?.replace(/\s+/g, ' ').trim(),

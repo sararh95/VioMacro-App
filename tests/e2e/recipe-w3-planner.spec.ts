@@ -258,7 +258,8 @@ test.describe('recipe-w3-planner', () => {
 
         const detail = await openBatchDetail(page, week);
         await expect(servings(detail), 'four swaps leave three planned servings').toHaveText('3 servings');
-        await expectThreePortionIngredients(detail.locator('label'));
+        const ingredients = detail.locator('section').filter({ has: page.getByRole('heading', { name: 'Ingredients', exact: true }) });
+        await expectThreePortionIngredients(ingredients.locator('label'));
         await detail.getByRole('button', { name: /Start Guided Cooking/ }).click();
         await expectThreePortionIngredients(page.getByRole('listitem'));
     });

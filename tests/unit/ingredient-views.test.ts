@@ -26,12 +26,14 @@ function sourceModule(path: string): string {
 }
 const base = { title: 'Amounts', servings: 4, ingredients: [], instructions: [{ step: 'Mix Blueberries and Chicken.' }], imageUrl: '', calories: 400, protein: 30, carbs: 40, fat: 12 };
 
+// The amount and the name of a row have their own elements: compare what a reader sees.
+const visibleText = (html: string) => html.replace(/<[^>]*>/g, '');
+
 test('VM-006: legacy detail renders a quantity and unit, including its SmartText tooltip', async () => {
     const { default: Detail } = await import(sourceModule('src/features/recipes/components/RecipeDetail.tsx'));
     const html = renderToStaticMarkup(createElement(Detail, { recipe: { ...base, ingredients: [{ item: 'Blueberries', amount: '1 cup' }] }, onClose() {}, onStartCooking() {} }));
     assert.doesNotMatch(html, /undefined/);
-    assert.match(html, /1 cup Blueberries/);
-    assert.equal((html.match(/1 cup Blueberries/g) || []).length, 2, 'list and tooltip have the same amount');
+    assert.equal((visibleText(html).match(/1 cup Blueberries/g) || []).length, 2, 'list and tooltip have the same amount');
 });
 
 test('VM-031: cooking renders both structured and legacy amounts and tooltip labels', async () => {
@@ -53,7 +55,7 @@ test('VM-008: recipe detail retains each original range separator', async () => 
     const { default: Detail } = await import(sourceModule('src/features/recipes/components/RecipeDetail.tsx'));
     for (const range of ['2-3', '2–3', '2 to 3']) {
         const html = renderToStaticMarkup(createElement(Detail, { recipe: { ...base, ingredients: [{ item: 'Garlic', quantity: range, unit: 'cloves' }] }, onClose() {}, onStartCooking() {} }));
-        assert.ok(html.includes(`${range} cloves Garlic`), range);
+        assert.ok(visibleText(html).includes(`${range} cloves Garlic`), range);
     }
 });
 
@@ -76,7 +78,7 @@ test('1.0 G19: recipe detail and cooking keep the words of a form-made "to taste
     ] };
     const detail = renderToStaticMarkup(createElement(Detail, { recipe, onClose() {}, onStartCooking() {} }));
     // The list row and the tooltip of the step: the same words as before this group, and no stray zero or "undefined".
-    for (const line of ['to taste Salt', 'Pinch Pepper', '1,5 Cup Flour']) assert.equal((detail.match(new RegExp(line, 'g')) || []).length, 2, line);
+    for (const line of ['to taste Salt', 'Pinch Pepper', '1,5 Cup Flour']) assert.equal((visibleText(detail).match(new RegExp(line, 'g')) || []).length, 2, line);
     assert.doesNotMatch(detail, /undefined|\b[01] to taste|\b[01] Pinch/);
     // Half the recipe (2 of 4 servings): a qualitative amount is not scaled, the decimal comma is.
     const cooking = renderToStaticMarkup(createElement(Cooking, { recipe, servings: 2, onExit() {} }));

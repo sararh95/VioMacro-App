@@ -59,18 +59,19 @@ function scalePlainAmount(ingredient: Ingredient, factor: number) {
     return { text: [word, formatQuantity(rounded), formatKitchenUnit(rounded, ingredient.unit)].filter(Boolean).join(' '), quantity: rounded };
 }
 
+/** The amount, the second amount (grams) and the name, each ready to show. */
 export function formatCardIngredientLine(
     ingredient: Ingredient,
     saved: Ingredient | undefined,
     factor: number,
     savedServings: number,
     cardServings?: number,
-): string {
+): [amount: string, alternate: string, name: string] {
     const primary = [ingredient.quantity, ingredient.unit].filter(Boolean).join(' ');
     const alternate = [saved?.altQuantity, saved?.altUnit].filter(Boolean).join(' ');
     const scale = ingredient.scale ?? saved?.scale;
     if (factor === 1 || scale === 'portion' || scale === 'none') {
-        return [primary, alternate && '(' + alternate + ')', ingredient.item].filter(Boolean).join(' ');
+        return [primary, alternate && '(' + alternate + ')', ingredient.item];
     }
 
     const precise = parseGrams(saved?.altQuantity ?? '');
@@ -88,16 +89,16 @@ export function formatCardIngredientLine(
     if (!ingredient.quantity?.trim()) {
         const alternateWording = scaledAlternate || (numberCharacter.test(alternate)
             ? alternate + ' for ' + savedServings : alternate);
-        return [primary, alternateWording && '(' + alternateWording + ')', ingredient.item].filter(Boolean).join(' ');
+        return [primary, alternateWording && '(' + alternateWording + ')', ingredient.item];
     }
     const plain = scalePlainAmount(ingredient, factor);
     if (plain) {
         const item = formatSizedIngredientName(plain.quantity, ingredient.unit, ingredient.item);
-        return [plain.text, scaledAlternate && '(' + scaledAlternate + ')', item].filter(Boolean).join(' ');
+        return [plain.text, scaledAlternate && '(' + scaledAlternate + ')', item];
     }
     const source = saved && savedServings === cardServings ? 'card' : 'saved';
     const wording = primary + ' for ' + savedServings;
-    return (scaledAlternate ? scaledAlternate + ' (' + source + ': ' + wording + ')' : wording) + ' ' + ingredient.item;
+    return scaledAlternate ? [scaledAlternate, '(' + source + ': ' + wording + ')', ingredient.item] : [wording, '', ingredient.item];
 }
 
 const measurement = String.raw`(?:(?:\d+\s+)?\d+\/\d+|\d+(?:\.\d+)?)`;
