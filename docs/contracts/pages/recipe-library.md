@@ -125,6 +125,7 @@ Plan on merged mainc3768e0, 2026-10-27. Scope is runtime decode/load failure aft
 Proven:
 
 - `/recipes` exists and renders `RecipeLibrary.tsx` with the visible heading `My Kitchen`.
+- The recipe detail view and guided cooking show each sentence of a step as its own line to tick, and ingredients as rows with the amount first. The saved words never change and ticks are never saved. Rules: "Short lines" in `docs/contracts/recipe-import-workflow-contract.md`.
 - Existing route smoke reaches `/recipes` and checks for the search field.
 - Existing Playwright coverage proves manual recipe create, keyword find, delete confirmation, and deletion from the visible library.
 - Existing Playwright coverage proves AI recipe search failure falls back to keyword search.

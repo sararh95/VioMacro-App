@@ -27,7 +27,7 @@ function sourceModule(path: string): string {
 const base = { title: 'Amounts', servings: 4, ingredients: [], instructions: [{ step: 'Mix Blueberries and Chicken.' }], imageUrl: '', calories: 400, protein: 30, carbs: 40, fat: 12 };
 
 // The amount and the name of a row have their own elements: compare what a reader sees.
-const visibleText = (html: string) => html.replace(/<[^>]*>/g, '');
+const visibleText = (html: string) => Array.from(html.matchAll(/<[^<>]*>|([^<]+)/g), ([, text]) => text ?? '').join('');
 
 test('VM-006: legacy detail renders a quantity and unit, including its SmartText tooltip', async () => {
     const { default: Detail } = await import(sourceModule('src/features/recipes/components/RecipeDetail.tsx'));
