@@ -1,5 +1,13 @@
 # VioMacro QA Ledger
 
+## 2026-12-25 Package updates for known security alerts
+
+Lockfiles only. No app code, rule, index or setting changed.
+
+- Before: 148 open Dependabot alerts (5 critical, 83 high, 50 medium, 10 low). Checked against the new lockfiles, 118 are closed, all critical ones included. The same check on the old lockfiles closes 0.
+- Left: 30. 19 are `tar` and `uuid` below `firebase-tools` (a developer tool, needs a newer `firebase-tools`), 2 are `@grpc/grpc-js` below `firebase` (not part of the browser build), 6 are `minimatch` and `brace-expansion` in the lint and test tools, 3 are `qs` and `uuid` in the server packages (need a new major version).
+- Every changed package comes from the npm registry with a checksum, and stays inside the range in `package.json`. One new package has an install script: `@parcel/watcher`, below the server test tools.
+
 ## 2026-12-24 Release review of the short recipe lines and the page cache
 
 A blind review of the release found marks that showed only a part of a number. The words of a step were always right, only the highlight was wrong.
