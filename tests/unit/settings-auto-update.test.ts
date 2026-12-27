@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import type { UserSettings } from '../../src/services/userService.ts';
 import { fromKg, toKg, type MeasurementUnit } from '../../src/shared/units.ts';
 
 // Execute the production button handler and deficit helper without mounting
@@ -33,10 +34,10 @@ const code = ts.transpileModule(`const ${deficit.getText(source)};\n(${onClick.i
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function autoUpdate(weight: number | undefined, unit: MeasurementUnit, rate = 0): number | undefined {
+function autoUpdate(weight: number | undefined, unit: MeasurementUnit, rate = 0, phase?: UserSettings['phase']): number | undefined {
     let target: number | undefined;
     const handler = vm.runInNewContext(code, {
-        localSettings: { currentWeight: weight, rateOfChange: rate, measurementUnit: unit },
+        localSettings: { currentWeight: weight, rateOfChange: rate, measurementUnit: unit, phase },
         settingsUnit: unit,
         fromKg,
         toKg,
@@ -77,4 +78,17 @@ test('R8: Settings Auto-Update leaves the target alone without a current weight'
 test('R8: Settings Auto-Update preserves rounding for fractional pounds', () => {
     assert.equal(autoUpdate(180.75, 'imperial'), 2281);
     assert.equal(autoUpdate(78.25, 'imperial'), 846);
+});
+
+test('MVP-1: Settings Auto-Update takes calories off for Fat Loss only', () => {
+    // 170 lb x 14 = 2380 kcal keeps the weight.
+    for (const rate of [0, 50, 100]) {
+        assert.equal(autoUpdate(170, 'imperial', rate, 'maintenance'), 2380, `maintenance, rate ${rate}`);
+        assert.equal(autoUpdate(170, 'imperial', rate, 'muscle-gain'), 2630, `muscle gain adds 250, rate ${rate}`);
+    }
+    for (const [rate, expected] of [[0, 2130], [50, 1880], [70, 1630], [100, 1380]]) {
+        assert.equal(autoUpdate(170, 'imperial', rate, 'fat-loss'), expected, `fat loss, rate ${rate}`);
+    }
+    assert.equal(autoUpdate(70, 'metric', 50, 'maintenance'), 2161);
+    assert.equal(autoUpdate(70, 'metric', 50, 'muscle-gain'), 2411);
 });
