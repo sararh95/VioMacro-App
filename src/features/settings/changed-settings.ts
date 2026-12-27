@@ -1,16 +1,21 @@
 import type { UserSettings } from '../../services/userService';
-import { GOAL_FIELDS } from '../meal-planning/lib/plan-goal.ts';
 
-/** Fields that mean nothing without each other. When one of them changed, all of them are sent. */
-const TOGETHER: readonly (readonly (keyof UserSettings)[])[] = [GOAL_FIELDS, ['measurementUnit', 'currentWeight', 'goalWeight']];
+const GOAL_FIELDS = ['dailyCalorieTarget', 'macroMode', 'macroSplit', 'macroTargets'] as const;
 
 /**
- * What a save on the Settings page sends: only what was changed on it. The page shows every
- * setting, and another device may have saved some of them since this page was opened.
+ * What a save on the Settings page sends: only what was touched on it. The page shows every
+ * setting, and another device may have saved some of them since this page was opened. A goal is
+ * one piece: the calories and the macros go together, as they stand on the screen.
  */
-export function changedSettings(form: Partial<UserSettings>, known: Partial<UserSettings>): Partial<UserSettings> {
-    const changed = (Object.keys(form) as (keyof UserSettings)[])
-        .filter(field => JSON.stringify(form[field]) !== JSON.stringify(known[field]));
-    const groups = TOGETHER.filter(group => group.some(field => changed.includes(field)));
-    return Object.fromEntries([...changed, ...groups.flat()].filter(field => field in form).map(field => [field, form[field]]));
+export function changedSettings(
+    form: Partial<UserSettings>, touched: Iterable<keyof UserSettings>, stored: UserSettings | null,
+): Partial<UserSettings> {
+    const fields = new Set(touched);
+    if (GOAL_FIELDS.some(field => fields.has(field))) GOAL_FIELDS.forEach(field => fields.add(field));
+    // The page repairs an incomplete saved map (readMacroSettings). That goes along with any save.
+    for (const field of ['macroSplit', 'macroTargets'] as const) {
+        const map = stored?.[field];
+        if (map && (['protein', 'carbs', 'fat'] as const).some(macro => !Number.isFinite(map[macro]))) fields.add(field);
+    }
+    return Object.fromEntries([...fields].map(field => [field, form[field]]));
 }

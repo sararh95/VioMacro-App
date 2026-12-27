@@ -7,8 +7,6 @@ export type DailyTargets = NonNullable<MealPlan['dailyTargets']>;
 type Goals = Pick<UserSettings, 'goalHistory'> | null;
 type GoalDay = Pick<MealPlanDay, 'date' | 'ownGoal'>;
 
-export const GOAL_FIELDS = ['dailyCalorieTarget', 'macroMode', 'macroSplit', 'macroTargets'] as const;
-
 export function getGoalTargets(settings: UserSettings | null, calories: number): DailyTargets {
     const { macroSplit, macroTargets } = readMacroSettings(settings);
     if (settings?.macroMode === 'grams' && macroTargets) {
@@ -31,13 +29,12 @@ export function ownGoal(goal: DailyTargets, at: number): TimedGoal {
 /**
  * MVP-3: the goal of one day. A new goal in Settings counts from the day it was saved, so no
  * saved week has to be rewritten. The day's own goal counts until the next change in Settings.
- * A cleared goal has 0 calories and changes nothing in the weeks that are planned.
  */
 export function goalOn(settings: Goals, plan: Pick<MealPlan, 'dailyTargets'>, day: GoalDay): DailyTargets | undefined {
     const history = settings?.goalHistory ?? {};
     const start = Object.keys(history).filter(date => date <= day.date).sort().at(-1);
     const changed = start ? history[start] : undefined;
-    if (changed?.calories && changed.at > (day.ownGoal?.at ?? -1)) return changed;
+    if (changed && changed.at > (day.ownGoal?.at ?? -1)) return changed;
     return day.ownGoal ?? plan.dailyTargets;
 }
 
@@ -62,11 +59,12 @@ export function keepPastGoals(settings: Goals, plan: MealPlan, replaced: MealPla
     }) };
 }
 
-/** A save that changes the goal also says from which day it counts. Both go in one write. */
+/**
+ * A save with a goal also says from which day it counts. Both go in one write. A cleared goal
+ * (0 calories) changes nothing in the weeks that are planned.
+ */
 export function withGoalStart(before: UserSettings | null, settings: Partial<UserSettings>, now = new Date()): Partial<UserSettings> {
-    if (!GOAL_FIELDS.some(field => field in settings)) return settings;
-    const after = { ...before, ...settings };
-    return { ...settings, goalHistory: {
-        [toLocalDateKey(now)]: { ...getGoalTargets(after, after.dailyCalorieTarget || 0), at: now.getTime() },
-    } };
+    if (!settings.dailyCalorieTarget) return settings;
+    const targets = getGoalTargets({ ...before, ...settings }, settings.dailyCalorieTarget);
+    return { ...settings, goalHistory: { [toLocalDateKey(now)]: { ...targets, at: now.getTime() } } };
 }

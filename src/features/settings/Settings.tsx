@@ -47,8 +47,8 @@ export default function Settings() {
 
     // Local form state
     const [localSettings, setLocalSettings] = useState<Partial<UserSettings>>({});
-    // What the server has, as far as this page knows: what it was opened with and what it sent since.
-    const knownSettingsRef = useRef<Partial<UserSettings>>({});
+    // The fields that were touched since the last save that succeeded. Every save sends all of them.
+    const touchedRef = useRef(new Set<keyof UserSettings>());
     const [hasChanges, setHasChanges] = useState(false);
     const hasChangesRef = useRef(false);
     const latestPendingDraftRef = useRef<string | null>(null);
@@ -86,13 +86,9 @@ export default function Settings() {
         bottleSize: settings?.bottleSize || 500
     });
 
-    const showStored = (stored: Partial<UserSettings>) => {
-        knownSettingsRef.current = stored;
-        setLocalSettings(stored);
-    };
-
     const resetDraft = () => {
-        showStored(getSettingsSnapshot(userSettings));
+        setLocalSettings(getSettingsSnapshot(userSettings));
+        touchedRef.current.clear();
         if (user) {
             setProfileName(userSettings?.profileName || user.displayName || '');
             setProfileAvatar(userSettings?.profileAvatar || user.photoURL || AVATARS[0]);
@@ -105,21 +101,22 @@ export default function Settings() {
     // Sync from store to local state
     useEffect(() => {
         if (hasChangesRef.current) return;
-        showStored(getSettingsSnapshot(userSettings));
+        setLocalSettings(getSettingsSnapshot(userSettings));
         if (user) {
             setProfileName(userSettings?.profileName || user.displayName || '');
             setProfileAvatar(userSettings?.profileAvatar || user.photoURL || AVATARS[0]);
         }
     }, [userSettings, user, hasChanges]);
 
-    const markChanged = () => {
+    const markChanged = (...fields: (keyof UserSettings)[]) => {
+        for (const field of fields) touchedRef.current.add(field);
         hasChangesRef.current = true;
         setHasChanges(true);
     };
 
     const handleLocalChange = (field: keyof UserSettings, value: unknown) => {
         setLocalSettings((prev) => ({ ...prev, [field]: value }));
-        markChanged();
+        markChanged(field);
     };
 
     const handleMacroChange = (macro: 'protein' | 'carbs' | 'fat', value: number) => {
@@ -127,7 +124,7 @@ export default function Settings() {
             ...prev,
             macroSplit: { ...prev.macroSplit!, [macro]: value }
         }));
-        markChanged();
+        markChanged('macroSplit');
     };
 
     const handleTargetChange = (macro: 'protein' | 'carbs' | 'fat', value: number) => {
@@ -146,7 +143,7 @@ export default function Settings() {
                 dailyCalorieTarget: calculatedCals // Sync main calorie target
             };
         });
-        markChanged();
+        markChanged('macroTargets');
     };
 
     const saveChanges = async () => {
@@ -155,8 +152,7 @@ export default function Settings() {
         latestPendingDraftRef.current = snapshot;
         const save = ++latestSaveRef.current;
         setSaveError(null);
-        const changed = changedSettings(localSettings, knownSettingsRef.current);
-        knownSettingsRef.current = localSettings;
+        const changed = changedSettings(localSettings, touchedRef.current, userSettings);
         try {
             const profileChanged = Boolean(user && (profileName !== (userSettings?.profileName || user.displayName || '') || profileAvatar !== (userSettings?.profileAvatar || user.photoURL || AVATARS[0])));
             const settingsToSave = profileChanged
@@ -175,14 +171,12 @@ export default function Settings() {
                 }
             }
             if (save === latestSaveRef.current && JSON.stringify(draftRef.current) === snapshot) {
+                touchedRef.current.clear();
                 hasChangesRef.current = false;
                 setHasChanges(false);
             }
         } catch (error) {
             console.error(error);
-            // These fields may not be on the server, so the next save sends them again.
-            knownSettingsRef.current = { ...knownSettingsRef.current };
-            for (const field of Object.keys(changed) as (keyof UserSettings)[]) delete knownSettingsRef.current[field];
             hasChangesRef.current = true;
             setHasChanges(true);
             setSaveError("We couldn't save your settings. Your draft is still here, so you can try again.");
@@ -427,7 +421,7 @@ export default function Settings() {
                                             </div>
                                             <button
                                                 disabled={!localSettings.currentWeight}
-                                                title={localSettings.currentWeight ? 'Recalculate from your weight and rate' : 'Enter your current weight first'}
+                                                title={localSettings.currentWeight ? 'Recalculate from your weight and phase' : 'Enter your current weight first'}
                                                 onClick={() => {
                                                     // AUD-103: this silently assumed a 185 lb body when the
                                                     // user had not entered one. It is disabled until they have.
