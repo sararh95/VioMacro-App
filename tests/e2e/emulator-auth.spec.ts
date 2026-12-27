@@ -11801,7 +11801,7 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await target.fill('2000');
     await send();
     await inApp(page, '/plan');
-    await settlePlanner(page);
+    await expect(target).toHaveCount(0);
     await inApp(page, '/settings');
     await expect(target).toHaveValue('2400');
     await page.getByRole('button', { name: 'Soy', exact: true }).click();
