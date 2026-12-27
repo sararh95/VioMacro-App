@@ -780,7 +780,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
     }, [user, persistDraftWeek]);
 
-    const settingsSavesRef = useRef(0);
     const updateSettings = useCallback(async (settings: Partial<UserSettings>) => {
         const assertSession = () => {
             if (!user || sessionRef.current !== user || auth.currentUser !== user) {
@@ -788,13 +787,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
         };
         assertSession();
-        const sent = withGoalStart(stateRef.current.userSettings, settings, settingsSavesRef.current > 0);
-        settingsSavesRef.current += 1;
-        try {
-            await userService.updateUserSettings(user!.uid, sent);
-        } finally {
-            settingsSavesRef.current -= 1;
-        }
+        const sent = withGoalStart(stateRef.current.userSettings, settings);
+        await userService.updateUserSettings(user!.uid, sent);
         assertSession();
         // Publishing completion early unmounts onboarding and destroys its
         // draft on rejection. Merge only the committed fields into current state.

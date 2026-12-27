@@ -78,8 +78,8 @@ function calendarDate(value: unknown): boolean {
     try { parseLocalDateKey(value); return true; } catch { return false; }
 }
 
-function validGoal(value: unknown): boolean {
-    return value === undefined || (record(value) && ['calories', 'protein', 'carbs', 'fat'].every(key => Number.isFinite(value[key])));
+function validGoal(value: unknown, ...more: string[]): boolean {
+    return value === undefined || (record(value) && ['calories', 'protein', 'carbs', 'fat', ...more].every(key => Number.isFinite(value[key])));
 }
 
 function validatePlan(week: string, value: unknown): asserts value is MealPlan {
@@ -87,7 +87,7 @@ function validatePlan(week: string, value: unknown): asserts value is MealPlan {
     if (!calendarDate(week) || !plan || plan.weekStart !== week || !calendarDate(plan.weekEnd)
         || typeof plan.goal !== 'string' || !Array.isArray(plan.days)
         || !plan.days.every(day => day && calendarDate(day.date) && typeof day.dayName === 'string'
-            && Number.isFinite(day.totalCalories) && validGoal(day.ownGoal) && Array.isArray(day.meals)
+            && Number.isFinite(day.totalCalories) && validGoal(day.ownGoal, 'at') && Array.isArray(day.meals)
             && day.meals.every(meal => meal && typeof meal.id === 'string' && typeof meal.name === 'string'
                 && ['breakfast', 'lunch', 'dinner', 'snack', 'smoothie', 'tea'].includes(meal.type)
                 && [meal.calories, meal.protein, meal.carbs, meal.fat].every(Number.isFinite)))

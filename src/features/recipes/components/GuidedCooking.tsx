@@ -66,7 +66,7 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
     // The time left comes from the clock: a phone that sleeps or a tab in the background skips ticks.
     const leftOn = (index: number, time = now) => {
         const timer = timers[index] ?? { left: steps[index]?.duration ?? 0 };
-        const passed = timer.startedAt === undefined ? 0 : Math.max(0, Math.floor((time - timer.startedAt) / 1000));
+        const passed = timer.startedAt === undefined ? 0 : Math.max(0, time - timer.startedAt) / 1000;
         return Math.max(0, timer.left - passed);
     };
     const isRunning = (index: number) => timers[index]?.startedAt !== undefined && leftOn(index) > 0;
@@ -93,7 +93,11 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
     };
     // Start on a timer that has ended runs it again from the full time.
     const toggleTimer = () => timerActive ? setTimer(leftOn(currentStep, readClock()), false) : setTimer(timeLeft || fullTime, true);
-    const resetTimer = () => setTimer(fullTime, false);
+    const resetTimer = () => setTimers(saved => {
+        const others = { ...saved };
+        delete others[currentStep];
+        return others;
+    });
     const otherTimers = steps.map((_, index) => ({ index, left: leftOn(index) }))
         .filter(({ index, left }) => index !== currentStep && timers[index] && (left === 0 || isRunning(index)));
 
@@ -153,7 +157,7 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
                         <button key={index} type="button" onClick={() => showStep(index)} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-4 text-sm font-bold ${left === 0 ? 'bg-amber-500 text-background-dark' : 'bg-slate-200 dark:bg-surface-highlight'}`}>
                             <span className="material-symbols-outlined text-[20px]">timer</span>
                             <span>{steps[index].title} timer</span>
-                            <span className="tabular-nums">{left === 0 ? 'Done' : formatTime(left)}</span>
+                            <span className="tabular-nums">{left === 0 ? 'Done' : formatTime(Math.ceil(left))}</span>
                         </button>
                     ))}
                 </div>
@@ -252,7 +256,7 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
                                 </div>
                                 <div className="flex items-center gap-4">
                                     <div className="flex-1 bg-white dark:bg-[#112217] rounded-xl h-24 flex items-center justify-center border border-slate-200 dark:border-[#23482f] shadow-sm">
-                                        <span className="text-5xl lg:text-6xl font-black tabular-nums tracking-tight text-slate-900 dark:text-white">{formatTime(timeLeft)}</span>
+                                        <span className="text-5xl lg:text-6xl font-black tabular-nums tracking-tight text-slate-900 dark:text-white">{formatTime(timers[currentStep] ? Math.ceil(timeLeft) : timeLeft)}</span>
                                     </div>
                                     <div className="flex flex-col gap-2">
                                         <button aria-label={timerActive ? 'Pause step timer' : 'Start step timer'} onClick={toggleTimer} className={`size-14 rounded-xl ${timerActive ? 'bg-amber-500 hover:bg-amber-600' : 'bg-primary hover:bg-[#0ec94d]'} active:scale-95 transition-all flex items-center justify-center text-background-dark shadow-lg shadow-primary/20 group`}>

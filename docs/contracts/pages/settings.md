@@ -96,7 +96,7 @@ CMD-020 returned Settings 7/7, AI Safety 5/5, full emulator 67/67, an unrestrict
 
 3. [x] Prove nutrition target save and reload persistence.
    - Outcome: User can change calorie target, macro mode/targets or split, dietary tags, allergies, phase, rate, weights, and bottle size; saved values persist after reload.
-   - Update 2026-12-26 (PR #40): Auto-Update takes calories off for Fat Loss only. Maintenance takes nothing off, Muscle Gain adds 250 kcal a day, and both hide the rate slider. A new calorie or macro goal also counts in the weeks already planned, from the day it was saved. Past days keep the old goal. The goal and that day are one write (`settings.goalHistory`), no saved week is rewritten, and a save that does not change the goal does not send it. A goal set for one week in Plan Settings counts until the next new goal here.
+   - Update 2026-12-26 (PR #40): Auto-Update takes calories off for Fat Loss only. Maintenance takes nothing off, Muscle Gain adds 250 kcal a day, and both hide the rate slider. A new calorie or macro goal also counts in the weeks already planned, from the day it was saved. Past days keep the old goal. The goal and that day are one write (`settings.goalHistory`), and no saved week is rewritten. A goal set for one week in Plan Settings counts until the next new goal here, or until the week is planned again. A save sends only the fields that were changed on the page, because another device may have saved the others since it was opened. The goal fields go together, and so do the unit and the two weights.
    - Verification target: Targeted Playwright emulator test plus source review for fields not covered by the test.
    - Ledger target: QA ledger.
 

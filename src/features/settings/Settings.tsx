@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
 import AiSpendSafetyPanel from './AiSpendSafetyPanel';
+import { changedSettings } from './changed-settings';
 import { type UserSettings } from '../../services/userService';
 import { formatRatePerWeek, fromKg, toKg, weightSuffix, type MeasurementUnit } from '../../shared/units';
 import { AVATAR_CHOICES, avatarGradientByName, initialsFrom } from '../../shared/visuals';
@@ -46,6 +47,8 @@ export default function Settings() {
 
     // Local form state
     const [localSettings, setLocalSettings] = useState<Partial<UserSettings>>({});
+    // What the server has, as far as this page knows: what it was opened with and what it sent since.
+    const knownSettingsRef = useRef<Partial<UserSettings>>({});
     const [hasChanges, setHasChanges] = useState(false);
     const hasChangesRef = useRef(false);
     const latestPendingDraftRef = useRef<string | null>(null);
@@ -83,8 +86,13 @@ export default function Settings() {
         bottleSize: settings?.bottleSize || 500
     });
 
+    const showStored = (stored: Partial<UserSettings>) => {
+        knownSettingsRef.current = stored;
+        setLocalSettings(stored);
+    };
+
     const resetDraft = () => {
-        setLocalSettings(getSettingsSnapshot(userSettings));
+        showStored(getSettingsSnapshot(userSettings));
         if (user) {
             setProfileName(userSettings?.profileName || user.displayName || '');
             setProfileAvatar(userSettings?.profileAvatar || user.photoURL || AVATARS[0]);
@@ -97,7 +105,7 @@ export default function Settings() {
     // Sync from store to local state
     useEffect(() => {
         if (hasChangesRef.current) return;
-        setLocalSettings(getSettingsSnapshot(userSettings));
+        showStored(getSettingsSnapshot(userSettings));
         if (user) {
             setProfileName(userSettings?.profileName || user.displayName || '');
             setProfileAvatar(userSettings?.profileAvatar || user.photoURL || AVATARS[0]);
@@ -147,11 +155,13 @@ export default function Settings() {
         latestPendingDraftRef.current = snapshot;
         const save = ++latestSaveRef.current;
         setSaveError(null);
+        const changed = changedSettings(localSettings, knownSettingsRef.current);
+        knownSettingsRef.current = localSettings;
         try {
             const profileChanged = Boolean(user && (profileName !== (userSettings?.profileName || user.displayName || '') || profileAvatar !== (userSettings?.profileAvatar || user.photoURL || AVATARS[0])));
             const settingsToSave = profileChanged
-                ? { ...localSettings, profileName, profileAvatar }
-                : localSettings;
+                ? { ...changed, profileName, profileAvatar }
+                : changed;
 
             if (hasChanges || profileChanged) {
                 await trackSave(updateSettings(settingsToSave));
@@ -170,6 +180,9 @@ export default function Settings() {
             }
         } catch (error) {
             console.error(error);
+            // These fields may not be on the server, so the next save sends them again.
+            knownSettingsRef.current = { ...knownSettingsRef.current };
+            for (const field of Object.keys(changed) as (keyof UserSettings)[]) delete knownSettingsRef.current[field];
             hasChangesRef.current = true;
             setHasChanges(true);
             setSaveError("We couldn't save your settings. Your draft is still here, so you can try again.");

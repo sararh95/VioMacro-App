@@ -5,7 +5,7 @@ import { getRecipes, getRecipe, type Recipe } from '../recipes/recipeService';
 import { batchBehavior } from '../recipes/card-view/portions';
 import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
 import { createEmptyPlan } from './lib/plan-generator';
-import { getGoalTargets, goalOn, keepGoals, ownGoal, weekGoal } from './lib/plan-goal';
+import { getGoalTargets, goalOn, keepPastGoals, ownGoal, weekGoal } from './lib/plan-goal';
 import {
     MEAL_PLANNER_VIEW_DATE_KEY, encodePlannerWeekChoice, isPlannerWeekOutdated, renewPlannerWeekChoice,
     resolvePlannerWeek, stepPlannerWeek, wakingGestureClicks,
@@ -349,7 +349,7 @@ function MealPlannerScreen() {
                 isAiGenerated: false
             };
 
-            setDraftPlan(keepGoals(userSettings, clonedPlan, startingPlan));
+            setDraftPlan(keepPastGoals(userSettings, clonedPlan, startingPlan));
             setPlannerNotice({
                 tone: 'success',
                 message: 'Previous saved plan cloned into this week. Review it, then confirm the plan when it looks right.'
@@ -623,7 +623,7 @@ function MealPlannerScreen() {
             };
 
             console.log("AI Plan generated:", hydratedPlan);
-            setDraftPlan(keepGoals(userSettings, hydratedPlan, displayPlan));
+            setDraftPlan(keepPastGoals(userSettings, hydratedPlan, displayPlan));
             setWizardOpen(false);
             setPlannerNotice({
                 tone: 'success',
@@ -648,7 +648,7 @@ function MealPlannerScreen() {
         setWizardOpen(false);
         setPlannerNotice(null);
         const newPlan = createEmptyPlan(viewDate, userSettings);
-        setDraftPlan(keepGoals(userSettings, newPlan, displayPlan));
+        setDraftPlan(keepPastGoals(userSettings, newPlan, displayPlan));
     };
 
 

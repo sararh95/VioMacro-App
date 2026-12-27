@@ -11700,6 +11700,9 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
 
       await page.goto('/plan');
       await settlePlanner(page);
+      // The planner opens on the week that was open last.
+      await showsGoals(page, { '2026-11-02': 2000 });
+      await page.getByRole('button', { name: 'Previous week', exact: true }).click();
       await showsGoals(page, { '2026-10-27': 2400, '2026-10-28': 2000 });
 
       // A save that does not change the goal leaves it alone.
@@ -11877,6 +11880,8 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await saveGoal(page, 2200);
     await inApp(page, '/plan');
     await settlePlanner(page);
+    await showsGoals(page, { '2026-11-02': 2200 });
+    await page.getByRole('button', { name: 'Previous week', exact: true }).click();
     await showsGoals(page, { '2026-10-26': 1900, '2026-10-27': 1900, '2026-10-28': 2200, '2026-11-01': 2200 });
     expect(failures).toEqual([]);
   });
