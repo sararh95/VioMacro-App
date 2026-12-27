@@ -271,6 +271,7 @@ test.describe('recipe-w2-form', () => {
         await expect(cooking.getByText('55:00', { exact: true })).toHaveCount(1);
         await cooking.getByRole('button', { name: 'Start step timer', exact: true }).click();
         await expect(cooking.getByRole('button', { name: 'Pause step timer', exact: true })).toBeVisible();
+        await expect(cooking.getByText(/^54:5[0-7]$/)).toBeVisible();
         await cooking.getByRole('button', { name: /Next Step/ }).click();
         await expect(cooking.getByRole('heading', { name: 'Step 2', exact: true })).toHaveCount(1);
         await expect.soft(cooking.getByText('Step Timer', { exact: true }), 'an untimed step has no timer block').toHaveCount(0);
@@ -278,7 +279,7 @@ test.describe('recipe-w2-form', () => {
         await expect.soft(page.getByText(/Replay Video/)).toHaveCount(0);
         await cooking.getByRole('button', { name: /Previous/ }).click();
         // MVP-2: the timer that was started goes on while another step is open.
-        await expect(cooking.getByText(/^(55:00|54:\d\d)$/)).toBeVisible();
+        expect(await cooking.getByText(/^5\d:\d\d$/).innerText(), 'it did not start again').toMatch(/^54:[0-4]\d$|^54:5[0-7]$/);
         await expect(cooking.getByRole('button', { name: 'Pause step timer', exact: true })).toBeVisible();
       });
 

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { getGoalTargets, goalOn, keepGoals, ownGoal, weekGoal, withGoalStart } from '../../src/features/meal-planning/lib/plan-goal.ts';
+import { getGoalTargets, goalOn, keepPastGoals, ownGoal, weekGoal, withGoalStart } from '../../src/features/meal-planning/lib/plan-goal.ts';
 import { patchPlanDraftWeek, planDraftStorageKey, planSaveInput, readPlanDraftState } from '../../src/features/meal-planning/plan-drafts.ts';
+import { changedSettings } from '../../src/features/settings/changed-settings.ts';
 import type { MealPlan } from '../../src/features/meal-planning/planService.ts';
 import type { UserSettings } from '../../src/services/userService.ts';
 
@@ -22,8 +23,8 @@ function week(extra: Partial<MealPlan> = {}): MealPlan {
 }
 
 /** Settings after a save, as the store and the database merge them. */
-function save(settings: UserSettings, change: Partial<UserSettings>, date: string, saving = false): UserSettings {
-    const sent = withGoalStart(settings, { ...settings, goalHistory: undefined, ...change }, saving, noon(date));
+function save(settings: UserSettings, change: Partial<UserSettings>, date: string): UserSettings {
+    const sent = withGoalStart(settings, change, noon(date));
     return { ...settings, ...sent, goalHistory: { ...settings.goalHistory, ...sent.goalHistory } };
 }
 const calories = (settings: UserSettings, plan: MealPlan) => plan.days.map(day => goalOn(settings, plan, day)?.calories);
@@ -43,25 +44,26 @@ test('MVP-3: every goal of the week stays on its own days, and the last one of a
     assert.deepEqual(calories(save(wednesday, { dailyCalorieTarget: 2000 }, '2026-10-28'), week()), [2130, 2130, 2000, 2000, 2000, 2000, 2000]);
 });
 
-test('MVP-3: a save sends the goal and its first day together, and an unchanged goal not at all', () => {
-    const goal = withGoalStart(before, { ...before, dailyCalorieTarget: 1900 }, false, noon('2026-10-28'));
-    assert.equal(goal.dailyCalorieTarget, 1900);
-    assert.deepEqual(goal.goalHistory, { '2026-10-28': { calories: 1900, protein: 143, carbs: 166, fat: 74, at: noon('2026-10-28').getTime() } });
-
-    const stored = { ...before, macroSplit: { fat: 35, protein: 30, carbs: 35 } };
-    assert.deepEqual(withGoalStart(stored, { ...before, allergies: ['Peanuts'] }, false), { allergies: ['Peanuts'] },
-        'a page that was open for long does not bring an old goal back');
-    assert.deepEqual(withGoalStart(before, { bottleSize: 750 }, true), { bottleSize: 750 });
-
-    const bare: UserSettings = { dailyCalorieTarget: 2130 };
-    assert.equal(withGoalStart(bare, { ...bare, macroMode: 'percentage', macroSplit: split }, false).goalHistory, undefined, 'the same grams are no new goal');
-    assert.ok(withGoalStart(before, { ...before, macroMode: 'grams', macroTargets: { protein: 200, carbs: 150, fat: 70 } }, false).goalHistory, 'new grams are');
+test('MVP-3: a goal and the day it counts from are one save, other settings bring no goal', () => {
+    const goal = withGoalStart(before, { dailyCalorieTarget: 1900 }, noon('2026-10-28'));
+    assert.deepEqual(goal, { dailyCalorieTarget: 1900,
+        goalHistory: { '2026-10-28': { calories: 1900, protein: 143, carbs: 166, fat: 74, at: noon('2026-10-28').getTime() } } });
+    const grams = { protein: 200, carbs: 150, fat: 70 };
+    assert.deepEqual(withGoalStart(before, { macroMode: 'grams', macroTargets: grams }, noon('2026-10-28')).goalHistory?.['2026-10-28'],
+        { calories: 2130, ...grams, at: noon('2026-10-28').getTime() });
+    assert.deepEqual(withGoalStart(before, { bottleSize: 750 }), { bottleSize: 750 });
 });
 
-test('MVP-3: while another save waits for the network the goal is always sent, so the last one wins', () => {
-    const back = withGoalStart(before, { ...before }, true, noon('2026-10-28'));
-    assert.equal(back.dailyCalorieTarget, 2130);
-    assert.equal(back.goalHistory?.['2026-10-28'].calories, 2130);
+test('MVP-3: the Settings page sends only what was changed on it, a goal and a weight each as one piece', () => {
+    // The page fills in a macro mode that this account never saved.
+    const opened: Partial<UserSettings> = { ...before, macroTargets: undefined, bottleSize: 500, measurementUnit: 'imperial', currentWeight: 170, goalWeight: 150 };
+    assert.deepEqual(changedSettings({ ...opened, allergies: ['Peanuts'] }, opened), { allergies: ['Peanuts'] });
+    assert.deepEqual(changedSettings({ ...opened, allergies: [] }, opened), {});
+    assert.deepEqual(changedSettings({ ...opened, dailyCalorieTarget: 1900 }, opened),
+        { dailyCalorieTarget: 1900, macroMode: 'percentage', macroSplit: split, macroTargets: undefined });
+    assert.deepEqual(changedSettings({ ...opened, currentWeight: 168 }, opened),
+        { measurementUnit: 'imperial', currentWeight: 168, goalWeight: 150 }, 'a weight means nothing without its unit');
+    assert.deepEqual(changedSettings(opened, {}), { ...opened }, 'after a failed save everything goes again');
 });
 
 test('MVP-3: a cleared goal leaves the planned weeks with the goal they were planned with', () => {
@@ -82,19 +84,25 @@ test('MVP-3: a goal for one week stays until the next change in Settings', () =>
     assert.deepEqual(calories(save(wednesday, { dailyCalorieTarget: 2000 }, '2026-10-30'), plan), [2250, 2250, 2250, 2250, 2000, 2000, 2000]);
 });
 
-test('MVP-3: new meals for a week do not change the goal of its past days or its own goal', () => {
+test('MVP-3: new meals for a week do not change the goal of its past days', () => {
     const settings = save(before, { dailyCalorieTarget: 1900 }, '2026-10-28');
     const fresh = week({ id: undefined, dailyTargets: { calories: 1900, protein: 143, carbs: 166, fat: 74 } });
-    const kept = keepGoals(settings, fresh, week(), noon('2026-10-28'));
+    const kept = keepPastGoals(settings, fresh, week(), noon('2026-10-28'));
     assert.deepEqual(calories(settings, kept), [2130, 2130, 1900, 1900, 1900, 1900, 1900]);
     assert.ok(kept.days.slice(2).every(day => !day.ownGoal));
 
     const special = week({ days: week().days.map(day => ({ ...day, ownGoal: ownGoal({ ...oldGoal, calories: 2250 }, noon('2026-10-28').getTime()) })) });
-    assert.deepEqual(calories(settings, keepGoals(settings, fresh, special, noon('2026-10-28'))), Array(7).fill(2250));
-
-    const cloned = week({ days: special.days });
-    assert.deepEqual(calories(settings, keepGoals(settings, cloned, null, noon('2026-10-25'))), [2130, 2130, 1900, 1900, 1900, 1900, 1900],
+    assert.deepEqual(calories(settings, keepPastGoals(settings, fresh, special, noon('2026-10-28'))), [2250, 2250, 1900, 1900, 1900, 1900, 1900],
+        'a goal for one week ends when the week is planned again');
+    assert.ok(keepPastGoals(settings, week({ days: special.days }), null, noon('2026-10-25')).days.every(day => !day.ownGoal),
         'the own goal of the week it was cloned from stays there');
+});
+
+test('MVP-3: a page that does not know a newer goal cannot fix the old one to a past day', () => {
+    // Wednesday: a new goal on the phone. Thursday: the desktop, open since Monday, plans the week again.
+    const kept = keepPastGoals(before, week(), week(), noon('2026-10-29'));
+    const settings = save(before, { dailyCalorieTarget: 1900 }, '2026-10-28');
+    assert.deepEqual(calories(settings, kept), [2130, 2130, 1900, 1900, 1900, 1900, 1900]);
 });
 
 test('MVP-3: the goal of a week is the average of its days', () => {
@@ -129,7 +137,9 @@ test('MVP-3: saving a plan and a local draft keep the own goal of a day', () => 
     assert.deepEqual(readPlanDraftState('user', device).drafts[dates[0]].days[0].ownGoal, own);
 
     const broken = structuredClone(plan) as unknown as { days: { ownGoal?: unknown }[] };
-    broken.days[0].ownGoal = { ...own, calories: 'many' };
-    values.set(planDraftStorageKey('user'), JSON.stringify({ [dates[0]]: { schema: 2, plan: broken, metadata } }));
-    assert.ok(readPlanDraftState('user', device).warning, 'a damaged goal is not restored');
+    for (const damaged of [{ ...own, calories: 'many' }, { ...own, at: undefined }]) {
+        broken.days[0].ownGoal = damaged;
+        values.set(planDraftStorageKey('user'), JSON.stringify({ [dates[0]]: { schema: 2, plan: broken, metadata } }));
+        assert.ok(readPlanDraftState('user', device).warning, 'a damaged goal is not restored');
+    }
 });
