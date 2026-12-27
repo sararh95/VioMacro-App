@@ -11806,6 +11806,8 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await expect(target).toHaveValue('2400');
     await page.getByRole('button', { name: 'Soy', exact: true }).click();
     await send();
+    // The note comes after 1.5 s. Without this wait its absence would prove nothing.
+    await expect(note).toBeVisible();
     await context.setOffline(false);
     await expect(note).toBeHidden({ timeout: 30_000 });
     expect(await settings()).toMatchObject({ dailyCalorieTarget: 2000, allergies: ['Peanuts', 'Dairy', 'Soy'], goalHistory: { '2026-10-28': goal(2000) } });
