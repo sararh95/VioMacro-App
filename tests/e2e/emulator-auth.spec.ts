@@ -11711,7 +11711,8 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
       expect(await Promise.all(weeks.map(read)), 'no saved week was written').toEqual(before);
 
       await inApp(page, '/progress');
-      for (const average of ['2000', '2114', '2400']) await expect(page.getByText(average, { exact: true })).toHaveCount(1);
+      // The newest week first: next week, this week, last week.
+      await expect(page.locator('div.text-center:has(p:text-is("Target kcal"))')).toHaveText([/^2000/, /^2114/, /^2400/]);
       expect(failures).toEqual([]);
     });
   }
@@ -11744,16 +11745,21 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
 
   test('MVP-3 a page that is still open on another device does not bring the old goal back', async ({ page }) => {
     const { client, uid, read, settings } = await openPlannedWeeks(page, 390, 'mvp-goal-two-devices');
+    await setDoc(doc(client.db, 'users', uid), { settings: { currentWeight: 170, goalWeight: 150 } }, { merge: true });
     await seedRecipe(client.db, uid, 'MVP Lunch', { mealType: 'lunch', calories: 300, protein: 20, carbs: 30, fat: 10 });
     await page.goto('/plan');
     await settlePlanner(page);
     await g4Day(page, 'Friday').getByText('Add Lunch', { exact: true }).click();
     await page.getByRole('heading', { name: 'MVP Lunch', exact: true }).last().click();
-    // The other device saves a new goal. This page does not know it.
+    await inApp(page, '/settings');
+    const goalWeight = page.getByLabel('Goal Weight (lbs)', { exact: true });
+    await expect(goalWeight).toHaveValue('150');
+    // The other device saves a new goal and a check-in. This page does not know them.
     const goalHistory = { '2026-10-28': { ...goal(2000), at: wednesday.getTime() } };
-    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2000, goalHistory } }, { merge: true });
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2000, goalHistory, currentWeight: 168 } }, { merge: true });
+    await goalWeight.fill('145');
     await toggleAllergy(page, 'Peanuts');
-    expect(await settings()).toMatchObject({ allergies: ['Peanuts'], dailyCalorieTarget: 2000, goalHistory });
+    expect(await settings()).toMatchObject({ allergies: ['Peanuts'], dailyCalorieTarget: 2000, goalHistory, currentWeight: 168, goalWeight: 145 });
     await inApp(page, '/plan');
     await settlePlanner(page);
     await page.getByRole('button', { name: /Confirm Plan/ }).click();
@@ -11794,7 +11800,8 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await context.setOffline(true);
     await target.fill('2000');
     await send();
-    await inApp(page, '/recipes');
+    await inApp(page, '/plan');
+    await settlePlanner(page);
     await inApp(page, '/settings');
     await expect(target).toHaveValue('2400');
     await page.getByRole('button', { name: 'Soy', exact: true }).click();
@@ -11802,6 +11809,44 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await context.setOffline(false);
     await expect(note).toBeHidden({ timeout: 30_000 });
     expect(await settings()).toMatchObject({ dailyCalorieTarget: 2000, allergies: ['Peanuts', 'Dairy', 'Soy'], goalHistory: { '2026-10-28': goal(2000) } });
+  });
+
+  test('MVP-3 a refused save loses no change and brings no old goal back', async ({ page, context }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'mvp-goal-refused');
+    const refused: string[] = [];
+    page.on('dialog', dialog => { refused.push(dialog.message()); void dialog.accept(); });
+    await page.goto('/settings');
+    const target = page.getByLabel('Daily Calorie Target', { exact: true });
+    const bottle = page.getByLabel('Custom Bottle Size (ml)', { exact: true });
+    const send = () => page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+    await expect(target).toHaveValue('2400');
+    // The rules refuse a bottle above 10,000 ml, and with it the goal of the same save. It is corrected before the answer.
+    await context.setOffline(true);
+    await target.fill('2000');
+    await bottle.fill('10001');
+    await send();
+    await bottle.fill('600');
+    await send();
+    await context.setOffline(false);
+    await expect(discard(page)).toBeHidden({ timeout: 30_000 });
+    expect(refused).toHaveLength(1);
+    expect(await settings()).toMatchObject({ dailyCalorieTarget: 2000, bottleSize: 600, goalHistory: { '2026-10-28': goal(2000) } });
+
+    // Refused after Discard, and meanwhile the other device set a new goal.
+    await context.setOffline(true);
+    await target.fill('1700');
+    await bottle.fill('10001');
+    await send();
+    await discard(page).click();
+    await expect(target).toHaveValue('2000');
+    const goalHistory = { '2026-10-28': { ...goal(2100), at: wednesday.getTime() + 60_000 } };
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2100, goalHistory } }, { merge: true });
+    await context.setOffline(false);
+    await expect.poll(() => refused.length, { timeout: 30_000 }).toBe(2);
+    await page.getByRole('button', { name: 'Soy', exact: true }).click();
+    await send();
+    await expect(discard(page)).toBeHidden();
+    expect(await settings()).toMatchObject({ dailyCalorieTarget: 2100, bottleSize: 600, allergies: ['Soy'], goalHistory });
   });
 
   test('MVP-3 new meals on a page that does not know a newer goal keep the goals of past days', async ({ page }) => {
@@ -11907,6 +11952,15 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     expect(await settings()).toMatchObject({ dailyCalorieTarget: 1700, goalHistory: { '2026-10-28': goal(1700) } });
     await offline([2000, 1700]);
     expect(await settings(), 'back to the stored goal').toMatchObject({ dailyCalorieTarget: 1700, goalHistory: { '2026-10-28': goal(1700) } });
+    // Discard shows the stored goal again, but the save with 2000 still waits. Confirm the stored goal once more.
+    await offline([2000], async () => {
+      await discard(page).click();
+      await expect(target).toHaveValue('1700');
+      await target.fill('170');
+      await target.fill('1700');
+      await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+    });
+    expect(await settings(), 'the last confirmation wins').toMatchObject({ dailyCalorieTarget: 1700, goalHistory: { '2026-10-28': goal(1700) } });
     // The network comes back on Thursday.
     await offline([1800], () => page.clock.setSystemTime(new Date('2026-10-29T19:00:00Z')));
     const saved = await settings();

@@ -49,26 +49,28 @@ test('MVP-3: a goal and the day it counts from are one save, other settings brin
     assert.deepEqual(goal, { dailyCalorieTarget: 1900,
         goalHistory: { '2026-10-28': { calories: 1900, protein: 143, carbs: 166, fat: 74, at: noon('2026-10-28').getTime() } } });
     const grams = { protein: 200, carbs: 150, fat: 70 };
-    assert.deepEqual(withGoalStart(before, { macroMode: 'grams', macroTargets: grams }, noon('2026-10-28')).goalHistory?.['2026-10-28'],
-        { calories: 2130, ...grams, at: noon('2026-10-28').getTime() });
+    assert.deepEqual(withGoalStart(before, { dailyCalorieTarget: 2030, macroMode: 'grams', macroTargets: grams }, noon('2026-10-28')).goalHistory?.['2026-10-28'],
+        { calories: 2030, ...grams, at: noon('2026-10-28').getTime() });
     assert.deepEqual(withGoalStart(before, { bottleSize: 750 }), { bottleSize: 750 });
 });
 
-test('MVP-3: the Settings page sends only what was changed on it, a goal and a weight each as one piece', () => {
+test('MVP-3: the Settings page sends only what was touched on it, and a goal as one piece', () => {
     // The page fills in a macro mode that this account never saved.
-    const opened: Partial<UserSettings> = { ...before, macroTargets: undefined, bottleSize: 500, measurementUnit: 'imperial', currentWeight: 170, goalWeight: 150 };
-    assert.deepEqual(changedSettings({ ...opened, allergies: ['Peanuts'] }, opened), { allergies: ['Peanuts'] });
-    assert.deepEqual(changedSettings({ ...opened, allergies: [] }, opened), {});
-    assert.deepEqual(changedSettings({ ...opened, dailyCalorieTarget: 1900 }, opened),
-        { dailyCalorieTarget: 1900, macroMode: 'percentage', macroSplit: split, macroTargets: undefined });
-    assert.deepEqual(changedSettings({ ...opened, currentWeight: 168 }, opened),
-        { measurementUnit: 'imperial', currentWeight: 168, goalWeight: 150 }, 'a weight means nothing without its unit');
-    assert.deepEqual(changedSettings(opened, {}), { ...opened }, 'after a failed save everything goes again');
+    const stored: UserSettings = { dailyCalorieTarget: 2130, macroSplit: { fat: 35, protein: 30, carbs: 35 }, currentWeight: 170 };
+    const form: Partial<UserSettings> = { ...before, macroTargets: undefined, bottleSize: 500, currentWeight: 170, goalWeight: 150 };
+    assert.deepEqual(changedSettings(form, ['allergies'], stored), { allergies: [] });
+    assert.deepEqual(changedSettings(form, ['goalWeight'], stored), { goalWeight: 150 });
+    const goal = { dailyCalorieTarget: 2130, macroMode: 'percentage', macroSplit: split, macroTargets: undefined };
+    assert.deepEqual(changedSettings(form, ['macroSplit'], stored), goal);
+    assert.deepEqual(changedSettings(form, ['dailyCalorieTarget', 'bottleSize'], null), { ...goal, bottleSize: 500 });
+    assert.deepEqual(changedSettings(form, ['allergies'], { ...stored, macroSplit: { protein: 0 } } as UserSettings), { allergies: [], macroSplit: split },
+        'an incomplete saved split is repaired, as before');
 });
 
-test('MVP-3: a cleared goal leaves the planned weeks with the goal they were planned with', () => {
+test('MVP-3: a cleared goal changes nothing in the weeks that are planned', () => {
     const cleared = save(save(before, { dailyCalorieTarget: 1900 }, '2026-10-28'), { dailyCalorieTarget: 0 }, '2026-10-30');
-    assert.deepEqual(calories(cleared, week()), [2130, 2130, 1900, 1900, 2130, 2130, 2130]);
+    assert.equal(cleared.dailyCalorieTarget, 0);
+    assert.deepEqual(calories(cleared, week()), [2130, 2130, 1900, 1900, 1900, 1900, 1900]);
 });
 
 test('MVP-3: an old plan without a goal gets none for its past days', () => {
