@@ -2,21 +2,7 @@ import type { Recipe } from '../../recipes/recipeService';
 import type { UserSettings } from '../../../services/userService';
 import type { MealPlan, MealPlanDay, MealPlanMeal } from '../planService';
 import { addDays, getStartOfWeek, toLocalDateKey } from '../../../shared/date-utils.ts';
-import { readMacroSettings } from '../../../shared/macro-settings.ts';
-
-function getPlanTargets(settings: UserSettings | null, calories: number) {
-    const { macroSplit, macroTargets } = readMacroSettings(settings);
-    if (settings?.macroMode === 'grams' && macroTargets) {
-        return { calories, ...macroTargets };
-    }
-
-    return {
-        calories,
-        protein: Math.round((calories * macroSplit.protein) / 100 / 4),
-        carbs: Math.round((calories * macroSplit.carbs) / 100 / 4),
-        fat: Math.round((calories * macroSplit.fat) / 100 / 9),
-    };
-}
+import { getGoalTargets } from './plan-goal.ts';
 
 /**
  * Generates a full week of meals based on user settings and available recipes.
@@ -132,7 +118,7 @@ export function generateWeekPlan(
         goal: settings?.goalWeight && settings.currentWeight
             ? (settings.goalWeight < settings.currentWeight ? 'Fat Loss' : 'Muscle Gain')
             : 'Maintenance',
-        dailyTargets: getPlanTargets(settings, dailyTarget),
+        dailyTargets: getGoalTargets(settings, dailyTarget),
         days: days,
         isAiGenerated: true
     };
@@ -170,7 +156,7 @@ export function createEmptyPlan(
         goal: settings?.goalWeight && settings.currentWeight
             ? (settings.goalWeight < settings.currentWeight ? 'Fat Loss' : 'Muscle Gain')
             : 'Maintenance',
-        dailyTargets: getPlanTargets(settings, dailyTarget),
+        dailyTargets: getGoalTargets(settings, dailyTarget),
         days: days,
         isAiGenerated: false
     };

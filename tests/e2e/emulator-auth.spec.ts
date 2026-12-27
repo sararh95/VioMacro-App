@@ -1416,7 +1416,7 @@ test.describe('emulator authenticated smoke', () => {
     await page.goto('/settings');
     await expect(page.getByLabel('Current Weight (kg)', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Goal Weight (kg)', { exact: true })).toBeVisible();
-    await expect(page.getByLabel('Rate of Change', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Rate of Change', { exact: true }), 'MVP-1: a new account is in Maintenance, which has no rate').toHaveCount(0);
     await expect(page.getByLabel('Daily Calorie Target', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Protein percentage', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Carbs percentage', { exact: true })).toBeVisible();
@@ -5173,24 +5173,39 @@ test.describe('G7 guided cooking supported saved recipes and real caller lifecyc
       await expect(timer.start).toBeVisible();
       await expect(timer.pause).toHaveCount(0);
 
-      // Changing steps must also stop an already running countdown.
+      // MVP-2: a running countdown goes on after a step change, and each step keeps its own.
+      const elsewhere = (step: number) => page.getByRole('button', { name: new RegExp(`^timer\\s*Step ${step} timer`) });
       await timer.start.click(); await page.clock.runFor(1000);
       await expect(timer.display).toHaveText('01:59');
+      await expect(elsewhere(1)).toHaveCount(0);
       await g7AssertWarningClear(page, next); await next.click();
       await expect(cooking.getByRole('heading', { name: 'Step 2', exact: true })).toBeVisible();
       await expect(timer.display).toHaveText('01:00');
       await expect(timer.start).toBeVisible();
+      await expect(elsewhere(1)).toContainText('01:59');
       await page.clock.runFor(2000); await expect(timer.display).toHaveText('01:00');
+      await expect(elsewhere(1)).toContainText('01:57');
       await timer.start.click(); await page.clock.runFor(1000);
       await expect(timer.display).toHaveText('00:59');
       await g7AssertWarningClear(page, previous); await previous.click();
       await expect(cooking.getByRole('heading', { name: 'Step 1', exact: true })).toBeVisible();
-      await expect(timer.display).toHaveText('02:00');
-      await expect(timer.start).toBeVisible();
+      await expect(timer.display).toHaveText('01:56');
+      await expect(timer.pause).toBeVisible();
+      await expect(elsewhere(2)).toContainText('00:59');
       await expect(previous).toBeDisabled();
-      await page.clock.runFor(2000); await expect(timer.display).toHaveText('02:00');
+      await page.clock.runFor(2000); await expect(timer.display).toHaveText('01:54');
+      await timer.pause.click();
       await g7AssertWarningClear(page, next); await next.click();
+      await expect(timer.display).toHaveText('00:57');
+      await expect(elsewhere(1), 'a paused timer waits on its own step').toHaveCount(0);
+      await cooking.getByRole('button', { name: /Previous/ }).click();
+      await expect(timer.display, 'and keeps its time').toHaveText('01:54');
+      await expect(timer.start).toBeVisible();
+      await next.click();
+      await expect(timer.display).toHaveText('00:57');
+      await timer.reset.click();
       await expect(timer.display).toHaveText('01:00');
+      await expect(timer.start).toBeVisible();
       await g7AssertWarningClear(page, next); await next.click();
       await expect(cooking.getByRole('heading', { name: 'Step 3', exact: true })).toBeVisible();
       await expect(timer.display).toHaveText('00:30');
@@ -8229,6 +8244,8 @@ test.describe('1.0 G9 R2 review', () => {
       await expect(confirm).toBeEnabled();
       const expected = (await getDoc(fixture.ref)).data()!;
       expected.dailyTargets.calories = 2333;
+      // MVP-3: a goal for one week is also saved on its days, with the time it was set.
+      for (const day of expected.days) day.ownGoal = { ...expected.dailyTargets, at: expect.any(Number) };
       delete expected.updatedAt;
       await confirm.click();
       await expect(g9R2Bar(page)).toBeHidden();
@@ -11483,4 +11500,475 @@ test.describe('1.0 G35 two devices', () => {
       expect((await read()).days[2].meals.map((meal: { name: string }) => meal.name)).toEqual([theirs.name]);
     });
   }
+});
+
+test.describe('MVP three faults: calorie button, step timer, goal of a planned week', () => {
+  test.setTimeout(120_000);
+  test.use({ timezoneId: 'America/Los_Angeles' });
+  const wednesday = new Date('2026-10-28T19:00:00Z'); // Wednesday, October 28, noon
+  const question = 'This week was changed on another device since this draft.';
+  const oldGoal = { calories: 2400, protein: 180, carbs: 240, fat: 80 };
+  const goal = (calories: number) => ({
+    calories, protein: Math.round(calories * 0.3 / 4), carbs: Math.round(calories * 0.4 / 4), fat: Math.round(calories * 0.3 / 9),
+  });
+
+  function plannedWeek(monday: string) {
+    const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const dates = names.map((_, index) => {
+      const date = new Date(`${monday}T12:00:00Z`);
+      date.setUTCDate(date.getUTCDate() + index);
+      return date.toISOString().slice(0, 10);
+    });
+    const saved = Timestamp.fromDate(new Date('2026-10-20T12:00:00Z'));
+    return {
+      weekStart: monday, weekEnd: dates[6], goal: 'Maintenance', isAiGenerated: false, dailyTargets: oldGoal,
+      days: dates.map((date, index) => ({ date, dayName: names[index], totalCalories: 2400, meals: [{
+        id: `mvp-${date}`, recipeId: 'mvp-recipe', name: `MVP Dinner ${date}`, type: 'dinner', calories: 2400, protein: 180, carbs: 240, fat: 80,
+      }] })),
+      mealStatus: { [`mvp-${dates[0]}`]: true, [`mvp-${dates[2]}`]: true }, createdAt: saved, updatedAt: saved,
+    };
+  }
+
+  async function openPlannedWeeks(page: Page, width: number, label: string) {
+    await page.clock.install({ time: wednesday });
+    const { client, uid } = await g4Account(page, width, label);
+    const plan = (monday: string) => doc(client.db, 'users', uid, 'mealPlans', monday);
+    for (const monday of ['2026-10-19', '2026-10-26', '2026-11-02']) await setDoc(plan(monday), plannedWeek(monday));
+    // Start the app again, so it holds the saved week before the goal changes.
+    await page.goto('/');
+    await expect(dashboardGoal(page)).toContainText(/2400\s*kcal/);
+    const read = async (monday: string) => (await getDoc(plan(monday))).data()!;
+    const settings = async () => (await getDoc(doc(client.db, 'users', uid))).data()!.settings;
+    return { client, uid, plan, read, settings };
+  }
+
+  // Move without a reload, so the page keeps what it holds in memory.
+  async function inApp(page: Page, route: string) {
+    await page.evaluate(path => {
+      window.history.pushState({}, '', path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, route);
+  }
+
+  async function saveGoal(page: Page, calories: number) {
+    await inApp(page, '/settings');
+    await page.getByLabel('Daily Calorie Target', { exact: true }).fill(String(calories));
+    await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Discard', exact: true })).toBeHidden();
+  }
+
+  const dayGoal = (page: Page, date: string) => page.getByTestId(`day-${date}`).getByText(/^\d+ \/ \d+$/);
+  const planCard = (page: Page) => page.getByText('Daily Calories', { exact: true }).locator('..');
+  const dashboardGoal = (page: Page) => page.getByText('Daily Calories', { exact: true }).locator('../..');
+  const discard = (page: Page) => page.getByRole('button', { name: 'Discard', exact: true });
+  async function showsGoals(page: Page, goals: Record<string, number>, meals = 2400) {
+    for (const [date, calories] of Object.entries(goals)) await expect(dayGoal(page, date)).toHaveText(`${meals} / ${calories}`);
+  }
+  // A save in Settings that has nothing to do with the goal.
+  async function toggleAllergy(page: Page, name: string) {
+    await inApp(page, '/settings');
+    await page.getByRole('button', { name }).click();
+    await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+    await expect(discard(page)).toBeHidden();
+  }
+
+  for (const width of [1440, 390]) {
+    test(`MVP-1 the calorie button follows the phase and saves it at ${width}px`, async ({ page }) => {
+      const failures = collectConsoleFailures(page);
+      const { client, uid } = await g4Account(page, width, 'mvp-phase');
+      await page.goto('/settings');
+      await page.getByLabel('Current Weight (lbs)', { exact: true }).fill('170');
+      const target = page.getByLabel('Daily Calorie Target', { exact: true });
+      const update = page.getByRole('button', { name: 'Auto-Update', exact: true });
+      const slider = page.getByLabel('Rate of Change', { exact: true });
+      for (const [phase, line, calories, hasRate] of [
+        ['Fat Loss', 'Est. Deficit: -250 kcal/day', '2130', true],
+        ['Maintenance', 'Est. Change: 0 kcal/day', '2380', false],
+        ['Muscle Gain', 'Est. Surplus: +250 kcal/day', '2630', false],
+      ] as const) {
+        await page.getByRole('button', { name: new RegExp(`${phase}$`) }).click();
+        await expect(page.getByText(line, { exact: true })).toBeVisible();
+        await expect(slider).toHaveCount(hasRate ? 1 : 0);
+        await update.click();
+        await expect(target).toHaveValue(calories);
+      }
+      await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Discard', exact: true })).toBeHidden();
+      expect((await getDoc(doc(client.db, 'users', uid))).data()?.settings).toMatchObject({ phase: 'muscle-gain', dailyCalorieTarget: 2630, currentWeight: 170 });
+      await page.reload();
+      await expect(target).toHaveValue('2630');
+      await expect(page.getByText('Est. Surplus: +250 kcal/day', { exact: true })).toBeVisible();
+      expect(failures).toEqual([]);
+    });
+
+    test(`MVP-2 a running timer stays in sight on steps without a timer and says when it is done at ${width}px`, async ({ page }) => {
+      const failures = collectConsoleFailures(page);
+      await page.clock.install({ time: new Date() });
+      const { client, uid } = await g4Account(page, width, 'mvp-timer');
+      const title = `MVP Timer ${width}`;
+      await seedRecipe(client.db, uid, title, {
+        servings: 4, ingredients: [{ item: 'Chicken', quantity: '24', unit: 'oz' }],
+        instructions: [
+          { step: 'Bake the Chicken.', timer: 65 }, { step: 'Make the sauce.', timer: 0 },
+          { step: 'Rest the sauce.', timer: 10 }, { step: 'Serve.' },
+        ],
+      });
+      await page.goto('/recipes');
+      const before = await g4Snapshot(client.db, uid);
+      await g4OpenDetail(page, title);
+      await page.getByRole('button', { name: /Start Guided Cooking/ }).click();
+      const cooking = page.locator('main').last();
+      const next = cooking.getByRole('button', { name: /Next Step/ });
+      const timer = g7Timer(page);
+      const elsewhere = (step: number) => page.getByRole('button', { name: new RegExp(`^timer\\s*Step ${step} timer`) });
+      await expect(timer.display).toHaveText('01:05');
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+      await timer.start.click();
+      await page.clock.runFor(1000);
+      await next.click();
+      await expect(cooking.getByRole('heading', { name: 'Step 2', exact: true })).toBeVisible();
+      await expect(timer.display).toHaveCount(0);
+      await expect(elsewhere(1)).toBeInViewport({ ratio: 1 });
+      await expect(elsewhere(1)).toContainText('01:04');
+      await page.clock.runFor(4000);
+      await expect(elsewhere(1)).toContainText('01:00');
+      await next.click();
+      await expect(elsewhere(2), 'a step without a timer has no notice').toHaveCount(0);
+      // Started between two seconds of the other timer: this one still gets its full time.
+      await page.clock.runFor(600);
+      await timer.start.click();
+      await page.clock.runFor(9600);
+      await expect(timer.display).toHaveText('00:01');
+      await expect(elsewhere(1)).toContainText('00:50');
+      await page.clock.runFor(700);
+      await expect(timer.display).toHaveText('00:00');
+      await timer.start.click();
+      await expect(timer.display).toHaveText('00:10');
+      await expect(timer.pause).toBeVisible();
+      // The phone sleeps: time passes without a single tick.
+      await page.clock.fastForward(10_500);
+      await expect(timer.display).toHaveText('00:00');
+      await expect(timer.start).toBeVisible();
+      await expect(elsewhere(1)).toContainText('00:39');
+      await next.click();
+      await expect(cooking.getByRole('heading', { name: 'Step 4', exact: true })).toBeVisible();
+      await expect(elsewhere(3), 'a timer that ended in sight is not announced again').toHaveCount(0);
+      await page.clock.fastForward(38_000);
+      await expect(elsewhere(1)).toContainText('00:01');
+      await page.clock.runFor(1000);
+      await expect(elsewhere(1)).toContainText('Done');
+      await page.clock.runFor(5000);
+      await expect(elsewhere(1)).toContainText('Done');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await elsewhere(1).click();
+      await expect(cooking.getByRole('heading', { name: 'Step 1', exact: true })).toBeVisible();
+      await expect(timer.display).toHaveText('00:00');
+      await next.click();
+      await expect(elsewhere(1), 'opening the step answers the notice').toHaveCount(0);
+      await cooking.getByRole('button', { name: /Previous/ }).click();
+      await expect(timer.display).toHaveText('01:05');
+      await expect(timer.start).toBeVisible();
+      await page.getByRole('button', { name: /Exit$/ }).click();
+      await page.clock.resume();
+      expect(await g4Snapshot(client.db, uid)).toEqual(before);
+      expect(failures).toEqual([]);
+    });
+
+    test(`MVP-3 a new goal reaches the planned weeks from today on at ${width}px`, async ({ page }) => {
+      const failures = collectConsoleFailures(page);
+      const { read, settings } = await openPlannedWeeks(page, width, 'mvp-goal');
+      const weeks = ['2026-10-19', '2026-10-26', '2026-11-02'];
+      const before = await Promise.all(weeks.map(read));
+      await inApp(page, '/grocery');
+      await expect(page.getByText(/2400 kcal \/ day/)).toBeVisible();
+      await saveGoal(page, 2000);
+      const saved = await settings();
+      expect(saved.dailyCalorieTarget).toBe(2000);
+      expect(saved.goalHistory).toEqual({ '2026-10-28': { ...goal(2000), at: expect.any(Number) } });
+
+      await inApp(page, '/');
+      await expect(dashboardGoal(page)).toContainText(/2000\s*kcal/);
+      await inApp(page, '/grocery');
+      await expect(page.getByText(/2000 kcal \/ day/)).toBeVisible();
+      await inApp(page, '/plan');
+      await settlePlanner(page);
+      // The average of 2 days at 2400 and 5 days at 2000.
+      await expect(planCard(page).getByText('2400 / 2114', { exact: true })).toBeVisible();
+      await showsGoals(page, { '2026-10-26': 2400, '2026-10-27': 2400, '2026-10-28': 2000, '2026-10-29': 2000, '2026-11-01': 2000 });
+      await page.getByRole('button', { name: 'Next week', exact: true }).click();
+      await showsGoals(page, { '2026-11-02': 2000, '2026-11-08': 2000 });
+
+      await page.goto('/plan');
+      await settlePlanner(page);
+      // The planner opens on the week that was open last.
+      await showsGoals(page, { '2026-11-02': 2000 });
+      await page.getByRole('button', { name: 'Previous week', exact: true }).click();
+      await showsGoals(page, { '2026-10-27': 2400, '2026-10-28': 2000 });
+
+      // A save that does not change the goal leaves it alone.
+      await toggleAllergy(page, 'Peanuts');
+      expect(await settings()).toEqual({ ...saved, allergies: ['Peanuts'], updatedAt: expect.anything() });
+      expect(await Promise.all(weeks.map(read)), 'no saved week was written').toEqual(before);
+
+      await inApp(page, '/progress');
+      // The newest week first: next week, this week, last week.
+      await expect(page.locator('div.text-center:has(p:text-is("Target kcal"))')).toHaveText([/^2000/, /^2114/, /^2400/]);
+      expect(failures).toEqual([]);
+    });
+  }
+
+  test('MVP-3 a changed week that is not confirmed yet shows the new goal and confirms without a question', async ({ page }) => {
+    const failures = collectConsoleFailures(page);
+    const { client, uid, read } = await openPlannedWeeks(page, 390, 'mvp-goal-draft');
+    await seedRecipe(client.db, uid, 'MVP Lunch', { mealType: 'lunch', calories: 300, protein: 20, carbs: 30, fat: 10 });
+    await page.goto('/plan');
+    await settlePlanner(page);
+    await g4Day(page, 'Friday').getByText('Add Lunch', { exact: true }).click();
+    await page.getByRole('heading', { name: 'MVP Lunch', exact: true }).last().click();
+    const confirm = page.getByRole('button', { name: /Confirm Plan/ });
+    await expect(confirm).toBeEnabled();
+    await saveGoal(page, 2000);
+    await inApp(page, '/plan');
+    await settlePlanner(page);
+    await expect(g4Day(page, 'Friday').getByRole('heading', { name: 'MVP Lunch', exact: true })).toBeVisible();
+    await showsGoals(page, { '2026-10-27': 2400, '2026-10-29': 2000 });
+    await showsGoals(page, { '2026-10-30': 2000 }, 2700);
+    await confirm.click();
+    await expect(page.getByText(question, { exact: true })).toHaveCount(0);
+    await expect.poll(async () => (await read('2026-10-26')).days[4].meals.length).toBe(2);
+    expect((await read('2026-10-26')).mealStatus['mvp-2026-10-26']).toBe(true);
+    await page.goto('/plan');
+    await settlePlanner(page);
+    await showsGoals(page, { '2026-10-27': 2400, '2026-10-29': 2000 });
+    expect(failures).toEqual([]);
+  });
+
+  test('MVP-3 a page that is still open on another device does not bring the old goal back', async ({ page }) => {
+    const { client, uid, read, settings } = await openPlannedWeeks(page, 390, 'mvp-goal-two-devices');
+    await setDoc(doc(client.db, 'users', uid), { settings: { currentWeight: 170, goalWeight: 150 } }, { merge: true });
+    await seedRecipe(client.db, uid, 'MVP Lunch', { mealType: 'lunch', calories: 300, protein: 20, carbs: 30, fat: 10 });
+    await page.goto('/plan');
+    await settlePlanner(page);
+    await g4Day(page, 'Friday').getByText('Add Lunch', { exact: true }).click();
+    await page.getByRole('heading', { name: 'MVP Lunch', exact: true }).last().click();
+    await inApp(page, '/settings');
+    const goalWeight = page.getByLabel('Goal Weight (lbs)', { exact: true });
+    await expect(goalWeight).toHaveValue('150');
+    // The other device saves a new goal and a check-in. This page does not know them.
+    const goalHistory = { '2026-10-28': { ...goal(2000), at: wednesday.getTime() } };
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2000, goalHistory, currentWeight: 168 } }, { merge: true });
+    await goalWeight.fill('145');
+    await toggleAllergy(page, 'Peanuts');
+    expect(await settings()).toMatchObject({ allergies: ['Peanuts'], dailyCalorieTarget: 2000, goalHistory, currentWeight: 168, goalWeight: 145 });
+    await inApp(page, '/plan');
+    await settlePlanner(page);
+    await page.getByRole('button', { name: /Confirm Plan/ }).click();
+    await expect.poll(async () => (await read('2026-10-26')).days[4].meals.length).toBe(2);
+    await expect(page.getByText(question, { exact: true })).toHaveCount(0);
+    await page.goto('/plan');
+    await settlePlanner(page);
+    await showsGoals(page, { '2026-10-27': 2400, '2026-10-28': 2000 });
+    await page.goto('/settings');
+    await expect(page.getByLabel('Daily Calorie Target', { exact: true })).toHaveValue('2000');
+  });
+
+  test('MVP-3 other settings saved in a row leave every goal alone, also while a save still waits', async ({ page, context }) => {
+    const { plan, settings } = await openPlannedWeeks(page, 390, 'mvp-goal-in-a-row');
+    const special = plannedWeek('2026-10-26');
+    const week = { '2026-10-26': 1900, '2026-10-28': 1900, '2026-11-01': 1900 };
+    await setDoc(plan('2026-10-26'), { ...special, dailyTargets: goal(1900),
+      days: special.days.map(day => ({ ...day, ownGoal: { ...goal(1900), at: wednesday.getTime() } })) });
+    await page.goto('/settings');
+    const target = page.getByLabel('Daily Calorie Target', { exact: true });
+    await expect(target).toHaveValue('2400');
+    const before = await settings();
+    const note = page.getByRole('status').filter({ hasText: 'Not saved yet. Keep this page open until your changes are saved.' });
+    const send = () => page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+    await context.setOffline(true);
+    for (const allergy of ['Peanuts', 'Dairy']) { await page.getByRole('button', { name: allergy, exact: true }).click(); await send(); }
+    await expect(note).toBeVisible();
+    await context.setOffline(false);
+    await expect(note).toBeHidden({ timeout: 30_000 });
+    expect(await settings()).toEqual({ ...before, allergies: ['Peanuts', 'Dairy'], updatedAt: expect.anything() });
+    await inApp(page, '/plan');
+    await settlePlanner(page);
+    await showsGoals(page, week);
+
+    // A new goal waits for the network. The page is opened again, still with the old goal, and saves something else.
+    await inApp(page, '/settings');
+    await expect(target).toHaveValue('2400');
+    await context.setOffline(true);
+    await target.fill('2000');
+    await send();
+    await inApp(page, '/plan');
+    await expect(target).toHaveCount(0);
+    await inApp(page, '/settings');
+    await expect(target).toHaveValue('2400');
+    await page.getByRole('button', { name: 'Soy', exact: true }).click();
+    await send();
+    // The note comes after 1.5 s. Without this wait its absence would prove nothing.
+    await expect(note).toBeVisible();
+    await context.setOffline(false);
+    await expect(note).toBeHidden({ timeout: 30_000 });
+    expect(await settings()).toMatchObject({ dailyCalorieTarget: 2000, allergies: ['Peanuts', 'Dairy', 'Soy'], goalHistory: { '2026-10-28': goal(2000) } });
+  });
+
+  test('MVP-3 a refused save loses no change and brings no old goal back', async ({ page, context }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'mvp-goal-refused');
+    const refused: string[] = [];
+    page.on('dialog', dialog => { refused.push(dialog.message()); void dialog.accept(); });
+    await page.goto('/settings');
+    const target = page.getByLabel('Daily Calorie Target', { exact: true });
+    const bottle = page.getByLabel('Custom Bottle Size (ml)', { exact: true });
+    const send = () => page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+    await expect(target).toHaveValue('2400');
+    // The rules refuse a bottle above 10,000 ml, and with it the goal of the same save. It is corrected before the answer.
+    await context.setOffline(true);
+    await target.fill('2000');
+    await bottle.fill('10001');
+    await send();
+    await bottle.fill('600');
+    await send();
+    await context.setOffline(false);
+    await expect(discard(page)).toBeHidden({ timeout: 30_000 });
+    expect(refused).toHaveLength(1);
+    expect(await settings()).toMatchObject({ dailyCalorieTarget: 2000, bottleSize: 600, goalHistory: { '2026-10-28': goal(2000) } });
+
+    // Refused after Discard, and meanwhile the other device set a new goal.
+    await context.setOffline(true);
+    await target.fill('1700');
+    await bottle.fill('10001');
+    await send();
+    await discard(page).click();
+    await expect(target).toHaveValue('2000');
+    const goalHistory = { '2026-10-28': { ...goal(2100), at: wednesday.getTime() + 60_000 } };
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2100, goalHistory } }, { merge: true });
+    await context.setOffline(false);
+    await expect.poll(() => refused.length, { timeout: 30_000 }).toBe(2);
+    await page.getByRole('button', { name: 'Soy', exact: true }).click();
+    await send();
+    await expect(discard(page)).toBeHidden();
+    expect(await settings()).toMatchObject({ dailyCalorieTarget: 2100, bottleSize: 600, allergies: ['Soy'], goalHistory });
+  });
+
+  test('MVP-3 new meals on a page that does not know a newer goal keep the goals of past days', async ({ page }) => {
+    const { client, uid } = await openPlannedWeeks(page, 1440, 'mvp-goal-old-page');
+    await inApp(page, '/plan');
+    await settlePlanner(page);
+    // The other device set a new goal on Tuesday.
+    const goalHistory = { '2026-10-27': { ...goal(2000), at: wednesday.getTime() - 86_400_000 } };
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2000, goalHistory } }, { merge: true });
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByTitle('Clone Previous Week', { exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('Previous saved plan cloned into this week');
+    await page.getByRole('button', { name: /Confirm Plan/ }).click();
+    await expect(page.getByRole('button', { name: /Saved!/ })).toBeVisible();
+    await page.goto('/plan');
+    await settlePlanner(page);
+    await showsGoals(page, { '2026-10-26': 2400, '2026-10-27': 2000, '2026-10-28': 2000 });
+  });
+
+  test('MVP-3 a cloned week starts with the new goal and past days keep theirs', async ({ page }) => {
+    const failures = collectConsoleFailures(page);
+    const { read } = await openPlannedWeeks(page, 1440, 'mvp-goal-clone');
+    await saveGoal(page, 2000);
+    await inApp(page, '/plan');
+    await settlePlanner(page);
+    const accept = async () => { page.once('dialog', dialog => dialog.accept()); await page.getByTitle('Clone Previous Week', { exact: true }).click(); };
+    const confirm = async () => {
+      await page.getByRole('button', { name: /Confirm Plan/ }).click();
+      await expect(page.getByRole('button', { name: /Saved!/ })).toBeVisible();
+    };
+    await page.getByRole('button', { name: 'Next week', exact: true }).click();
+    await expect(dayGoal(page, '2026-11-02')).toBeVisible();
+    await accept();
+    await expect(page.getByRole('alert')).toContainText('Previous saved plan cloned into this week');
+    await showsGoals(page, { '2026-11-02': 2000, '2026-11-03': 2000, '2026-11-04': 2000 });
+    await confirm();
+    const next = await read('2026-11-02');
+    expect(next.dailyTargets).toEqual(goal(2000));
+    expect(next.days.filter((day: object) => Object.hasOwn(day, 'ownGoal'))).toEqual([]);
+    // This week from last week. Monday and Tuesday are over: their goal was 2400.
+    await page.getByRole('button', { name: 'Previous week', exact: true }).click();
+    await expect(dayGoal(page, '2026-10-26')).toBeVisible();
+    await accept();
+    const kept = { '2026-10-26': 2400, '2026-10-27': 2400, '2026-10-28': 2000, '2026-10-29': 2000 };
+    await showsGoals(page, kept);
+    await confirm();
+    await page.goto('/plan');
+    await settlePlanner(page);
+    await showsGoals(page, kept);
+    expect((await read('2026-10-26')).days.map((day: { ownGoal?: { calories: number } }) => day.ownGoal?.calories))
+      .toEqual([2400, 2400, undefined, undefined, undefined, undefined, undefined]);
+    expect(failures).toEqual([]);
+  });
+
+  test('MVP-3 a goal for one week stays until the next goal in Settings', async ({ page }) => {
+    const failures = collectConsoleFailures(page);
+    await openPlannedWeeks(page, 390, 'mvp-goal-week');
+    await saveGoal(page, 2000);
+    await inApp(page, '/plan');
+    await settlePlanner(page);
+    await page.getByRole('button', { name: 'Plan preferences', exact: true }).click();
+    const calories = page.getByRole('spinbutton', { name: 'Daily Calories', exact: true });
+    await expect(calories).toHaveValue('2000');
+    await calories.fill('1900');
+    await page.getByRole('button', { name: 'Save Targets', exact: true }).click();
+    const week = { '2026-10-26': 1900, '2026-10-28': 1900, '2026-11-01': 1900 };
+    await showsGoals(page, week);
+    await page.getByRole('button', { name: /Confirm Plan/ }).click();
+    await expect(page.getByRole('button', { name: /Saved!/ })).toBeVisible();
+    await toggleAllergy(page, 'Peanuts');
+    await page.goto('/plan');
+    await settlePlanner(page);
+    await showsGoals(page, week);
+    await page.getByRole('button', { name: 'Next week', exact: true }).click();
+    await showsGoals(page, { '2026-11-02': 2000 });
+    await saveGoal(page, 2200);
+    await inApp(page, '/plan');
+    await settlePlanner(page);
+    await showsGoals(page, { '2026-11-02': 2200 });
+    await page.getByRole('button', { name: 'Previous week', exact: true }).click();
+    await showsGoals(page, { '2026-10-26': 1900, '2026-10-27': 1900, '2026-10-28': 2200, '2026-11-01': 2200 });
+    expect(failures).toEqual([]);
+  });
+
+  test('MVP-3 the last goal wins after offline changes and counts from the day it was set', async ({ page, context }) => {
+    const { settings } = await openPlannedWeeks(page, 390, 'mvp-goal-offline');
+    await page.goto('/settings');
+    const target = page.getByLabel('Daily Calorie Target', { exact: true });
+    await expect(target).toHaveValue('2400');
+    const note = page.getByRole('status').filter({ hasText: 'Not saved yet. Keep this page open until your changes are saved.' });
+    const offline = async (goals: number[], meanwhile?: () => Promise<void>) => {
+      await context.setOffline(true);
+      for (const calories of goals) {
+        await target.fill(String(calories));
+        await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+      }
+      await expect(note).toBeVisible();
+      await meanwhile?.();
+      await context.setOffline(false);
+      await expect(note).toBeHidden({ timeout: 30_000 });
+    };
+    await offline([2000, 1700]);
+    expect(await settings()).toMatchObject({ dailyCalorieTarget: 1700, goalHistory: { '2026-10-28': goal(1700) } });
+    await offline([2000, 1700]);
+    expect(await settings(), 'back to the stored goal').toMatchObject({ dailyCalorieTarget: 1700, goalHistory: { '2026-10-28': goal(1700) } });
+    // Discard shows the stored goal again, but the save with 2000 still waits. Confirm the stored goal once more.
+    await offline([2000], async () => {
+      await discard(page).click();
+      await expect(target).toHaveValue('1700');
+      await target.fill('170');
+      await target.fill('1700');
+      await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+    });
+    expect(await settings(), 'the last confirmation wins').toMatchObject({ dailyCalorieTarget: 1700, goalHistory: { '2026-10-28': goal(1700) } });
+    // The network comes back on Thursday.
+    await offline([1800], () => page.clock.setSystemTime(new Date('2026-10-29T19:00:00Z')));
+    const saved = await settings();
+    expect(saved.goalHistory).toEqual({ '2026-10-28': { ...goal(1800), at: expect.any(Number) } });
+    await inApp(page, '/plan');
+    await settlePlanner(page);
+    await showsGoals(page, { '2026-10-27': 2400, '2026-10-28': 1800, '2026-10-29': 1800 });
+  });
 });

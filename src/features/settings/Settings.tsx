@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
 import AiSpendSafetyPanel from './AiSpendSafetyPanel';
+import { changedSettings } from './changed-settings';
 import { type UserSettings } from '../../services/userService';
 import { formatRatePerWeek, fromKg, toKg, weightSuffix, type MeasurementUnit } from '../../shared/units';
 import { AVATAR_CHOICES, avatarGradientByName, initialsFrom } from '../../shared/visuals';
@@ -46,6 +47,8 @@ export default function Settings() {
 
     // Local form state
     const [localSettings, setLocalSettings] = useState<Partial<UserSettings>>({});
+    // The fields that were touched since the last save that succeeded. Every save sends all of them.
+    const touchedRef = useRef(new Set<keyof UserSettings>());
     const [hasChanges, setHasChanges] = useState(false);
     const hasChangesRef = useRef(false);
     const latestPendingDraftRef = useRef<string | null>(null);
@@ -85,6 +88,7 @@ export default function Settings() {
 
     const resetDraft = () => {
         setLocalSettings(getSettingsSnapshot(userSettings));
+        touchedRef.current.clear();
         if (user) {
             setProfileName(userSettings?.profileName || user.displayName || '');
             setProfileAvatar(userSettings?.profileAvatar || user.photoURL || AVATARS[0]);
@@ -104,14 +108,15 @@ export default function Settings() {
         }
     }, [userSettings, user, hasChanges]);
 
-    const markChanged = () => {
+    const markChanged = (...fields: (keyof UserSettings)[]) => {
+        for (const field of fields) touchedRef.current.add(field);
         hasChangesRef.current = true;
         setHasChanges(true);
     };
 
     const handleLocalChange = (field: keyof UserSettings, value: unknown) => {
         setLocalSettings((prev) => ({ ...prev, [field]: value }));
-        markChanged();
+        markChanged(field);
     };
 
     const handleMacroChange = (macro: 'protein' | 'carbs' | 'fat', value: number) => {
@@ -119,7 +124,7 @@ export default function Settings() {
             ...prev,
             macroSplit: { ...prev.macroSplit!, [macro]: value }
         }));
-        markChanged();
+        markChanged('macroSplit');
     };
 
     const handleTargetChange = (macro: 'protein' | 'carbs' | 'fat', value: number) => {
@@ -138,7 +143,7 @@ export default function Settings() {
                 dailyCalorieTarget: calculatedCals // Sync main calorie target
             };
         });
-        markChanged();
+        markChanged('macroTargets');
     };
 
     const saveChanges = async () => {
@@ -147,11 +152,12 @@ export default function Settings() {
         latestPendingDraftRef.current = snapshot;
         const save = ++latestSaveRef.current;
         setSaveError(null);
+        const changed = changedSettings(localSettings, touchedRef.current, userSettings);
         try {
             const profileChanged = Boolean(user && (profileName !== (userSettings?.profileName || user.displayName || '') || profileAvatar !== (userSettings?.profileAvatar || user.photoURL || AVATARS[0])));
             const settingsToSave = profileChanged
-                ? { ...localSettings, profileName, profileAvatar }
-                : localSettings;
+                ? { ...changed, profileName, profileAvatar }
+                : changed;
 
             if (hasChanges || profileChanged) {
                 await trackSave(updateSettings(settingsToSave));
@@ -165,6 +171,7 @@ export default function Settings() {
                 }
             }
             if (save === latestSaveRef.current && JSON.stringify(draftRef.current) === snapshot) {
+                touchedRef.current.clear();
                 hasChangesRef.current = false;
                 setHasChanges(false);
             }
@@ -205,12 +212,18 @@ export default function Settings() {
     const getRateLabel = (val: number) =>
         formatRatePerWeek(rateToLbPerWeek(val), settingsUnit);
 
+    // The rate is a rate of loss, so it counts for Fat Loss only. Below 0 adds calories.
     const getCalorieDeficit = (val: number) => {
+        if (localSettings.phase === 'maintenance') return 0;
+        if (localSettings.phase === 'muscle-gain') return -250;
         if (val <= 30) return 250;
         if (val <= 60) return 500;
         if (val <= 80) return 750;
         return 1000;
     };
+
+    const losesWeight = (localSettings.phase || 'fat-loss') === 'fat-loss';
+    const dailyChange = 0 - getCalorieDeficit(localSettings.rateOfChange || 0);
 
     const macroTotal = (localSettings.macroSplit?.protein || 0) + (localSettings.macroSplit?.carbs || 0) + (localSettings.macroSplit?.fat || 0);
 
@@ -378,12 +391,12 @@ export default function Settings() {
                                     <div>
                                         <div className="flex justify-between items-start mb-2">
                                             <span className="text-white font-bold">Rate of Change</span>
-                                            <span className="bg-primary/20 text-primary px-2 py-0.5 rounded text-sm font-bold">{getRateLabel(localSettings.rateOfChange || 0)}</span>
+                                            {losesWeight && <span className="bg-primary/20 text-primary px-2 py-0.5 rounded text-sm font-bold">{getRateLabel(localSettings.rateOfChange || 0)}</span>}
                                         </div>
                                         <div className="text-xs text-text-secondary mb-4">
-                                            Est. Deficit: <span className="text-white">-{getCalorieDeficit(localSettings.rateOfChange || 0)} kcal/day</span>
+                                            {losesWeight ? 'Est. Deficit' : dailyChange ? 'Est. Surplus' : 'Est. Change'}: <span className="text-white">{dailyChange > 0 && '+'}{dailyChange} kcal/day</span>
                                         </div>
-                                        <input
+                                        {losesWeight && <><input
                                             id="settings-rate-of-change"
                                             aria-label="Rate of Change"
                                             className="w-full h-2 bg-background-dark rounded-lg appearance-none cursor-pointer accent-primary"
@@ -397,7 +410,7 @@ export default function Settings() {
                                             <span>Slow</span>
                                             <span>Moderate</span>
                                             <span>Fast</span>
-                                        </div>
+                                        </div></>}
                                     </div>
 
                                     <div className="mt-4 pt-4 border-t border-surface-border">
@@ -408,7 +421,7 @@ export default function Settings() {
                                             </div>
                                             <button
                                                 disabled={!localSettings.currentWeight}
-                                                title={localSettings.currentWeight ? 'Recalculate from your weight and rate' : 'Enter your current weight first'}
+                                                title={localSettings.currentWeight ? 'Recalculate from your weight and phase' : 'Enter your current weight first'}
                                                 onClick={() => {
                                                     // AUD-103: this silently assumed a 185 lb body when the
                                                     // user had not entered one. It is disabled until they have.
@@ -646,7 +659,7 @@ export default function Settings() {
                         <div className="flex items-center gap-2">
                             <span className="material-symbols-outlined text-primary">info</span>
                             <p className="text-text-secondary text-sm">
-                                {saveError || 'Changes will apply to your next meal plan generation.'}
+                                {saveError || 'Not saved yet. A new goal counts from today on, also in the weeks you already planned.'}
                             </p>
                         </div>
                         <div className="flex items-center gap-4 w-full sm:w-auto">

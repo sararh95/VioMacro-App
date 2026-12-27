@@ -10,6 +10,7 @@ import type { MealPlan } from '../../features/meal-planning/planService';
 import type { GroceryItem } from '../../features/groceries/shoppingService';
 import { getWeekStartKey, toLocalDateKey } from '../../shared/date-utils';
 import { trackSave } from '../../shared/pending-saves';
+import { withGoalStart } from '../../features/meal-planning/lib/plan-goal';
 import { settleMealTick, startMealTick, withMealEaten, extractMealStatus, type PendingMealTicks } from '../../features/meal-planning/lib/meal-status';
 import {
     readPlanDraftState, patchPlanDraftWeek, planDraftStorageKey, getSavedPlanVersion, sameSavedPlanVersion,
@@ -120,7 +121,8 @@ function appReducer(state: AppState, action: Action): AppState {
         case 'SET_USER_SETTINGS':
             return { ...state, userSettings: action.payload };
         case 'MERGE_USER_SETTINGS':
-            return { ...state, userSettings: { ...state.userSettings, ...action.payload } };
+            return { ...state, userSettings: { ...state.userSettings, ...action.payload,
+                goalHistory: { ...state.userSettings?.goalHistory, ...action.payload.goalHistory } } };
         case 'SET_ACTIVE_PLAN':
             return { ...state, activePlan: action.payload };
         case 'SET_GROCERY_ITEMS':
@@ -785,11 +787,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
         };
         assertSession();
-        await userService.updateUserSettings(user!.uid, settings);
+        const sent = withGoalStart(stateRef.current.userSettings, settings);
+        await userService.updateUserSettings(user!.uid, sent);
         assertSession();
         // Publishing completion early unmounts onboarding and destroys its
         // draft on rejection. Merge only the committed fields into current state.
-        dispatch({ type: 'MERGE_USER_SETTINGS', payload: settings });
+        dispatch({ type: 'MERGE_USER_SETTINGS', payload: sent });
     }, [user]);
 
     const saveCheckIn = useCallback(async (data: userService.WeightCheckIn) => {

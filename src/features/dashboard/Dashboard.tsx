@@ -4,6 +4,7 @@ import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
 import { type MealPlanDay, type MealPlanMeal } from '../meal-planning/planService';
+import { goalOn } from '../meal-planning/lib/plan-goal';
 import { addWaterMl, getWeightHistory, type DailyLog, logDailyMetric, type WeightCheckIn } from '../../services/userService';
 import { SleepLogModal } from './components/SleepLogModal';
 import { ActivityCalendarWidget } from './components/ActivityCalendarWidget';
@@ -120,8 +121,8 @@ export default function Dashboard() {
     // AUD-045: a plan without saved targets used to fall back to a hardcoded
     // 2000/150/200/65, shown as though it were the user's own goal. It now
     // returns null and the settings-derived targets below are used instead.
-    return { consumed, targets: activePlan.dailyTargets ?? null };
-  }, [activePlan]);
+    return { consumed, targets: goalOn(userSettings, activePlan, todayPlan) ?? null };
+  }, [activePlan, userSettings]);
 
   const dashboardTargets = useMemo(() => {
     if (todayStats?.targets) return todayStats.targets;

@@ -3,6 +3,9 @@ import { db } from './firebase/firebase';
 import { toLocalDateKey } from '../shared/date-utils';
 import { dailyMetricDoc, userDoc, weightHistoryCollection } from './firebase/paths';
 
+/** A daily goal and the time it was set. */
+export type TimedGoal = { calories: number; protein: number; carbs: number; fat: number; at: number };
+
 export interface UserSettings {
     currentWeight?: number;
     goalWeight?: number;
@@ -20,6 +23,8 @@ export interface UserSettings {
     macroTargets?: { protein: number; carbs: number; fat: number }; // Exact gram targets
     profileName?: string;
     profileAvatar?: string;
+    /** Every goal by the local date it counts from. See features/meal-planning/lib/plan-goal.ts. */
+    goalHistory?: Record<string, TimedGoal>;
     updatedAt?: Timestamp;
 }
 

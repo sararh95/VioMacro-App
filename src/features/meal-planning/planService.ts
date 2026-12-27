@@ -1,5 +1,6 @@
 import { query, where, getDocs, getDocsFromServer, getDoc, updateDoc, runTransaction, Timestamp, orderBy, limit, FieldPath, type DocumentSnapshot } from 'firebase/firestore';
 import { db } from '../../services/firebase/firebase';
+import type { TimedGoal } from '../../services/userService';
 import { mealPlanDoc, mealPlansCollection } from '../../services/firebase/paths';
 import { assertPlanWithinLimits } from './lib/plan-limits';
 import { getSavedPlanVersion, sameSavedPlanVersion, PlanDraftConflictError, type SavePlanOptions } from './plan-drafts';
@@ -29,6 +30,8 @@ export interface MealPlanDay {
     dayName: string;
     totalCalories: number;
     meals: MealPlanMeal[];
+    /** Only when this day has its own goal. See lib/plan-goal.ts. */
+    ownGoal?: TimedGoal;
 }
 
 export interface MealPlan {

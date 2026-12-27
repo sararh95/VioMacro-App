@@ -134,6 +134,7 @@ service cloud.firestore {
             'bottleSize',
             'profileName',
             'profileAvatar',
+            'goalHistory',
             'updatedAt'
           ])
           && (!('currentWeight' in data) || (data.currentWeight is number && data.currentWeight >= 0 && data.currentWeight < 1000))
@@ -156,6 +157,9 @@ service cloud.firestore {
           && (!('bottleSize' in data) || (data.bottleSize is number && data.bottleSize > 0 && data.bottleSize <= 10000))
           && (!('profileName' in data) || (data.profileName is string && data.profileName.size() <= 120))
           && (!('profileAvatar' in data) || (data.profileAvatar is string && data.profileAvatar.size() <= 200))
+          // MVP-3: the daily goals by the date each one counts from. One entry per
+          // day with a change. Rules cannot walk through a map, so only its size is checked.
+          && (!('goalHistory' in data) || (data.goalHistory is map && data.goalHistory.size() <= 2000))
           && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 

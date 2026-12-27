@@ -3,13 +3,15 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
 import { type GroceryItem } from './shoppingService';
+import { goalOn } from '../meal-planning/lib/plan-goal';
 import { parseGroceryInput, formatGroceryAmount, formatSizedIngredientName } from '../../shared/ingredients';
-import { formatDateKey, tryParseLocalDateKey } from '../../shared/date-utils';
+import { formatDateKey, toLocalDateKey, tryParseLocalDateKey } from '../../shared/date-utils';
 
 export default function ShoppingList() {
     const { user } = useAuth();
     const {
         activePlan,
+        userSettings,
         groceryItems: items,
         loading: storeLoading,
         addGroceryItem,
@@ -24,7 +26,8 @@ export default function ShoppingList() {
     const [clearing, setClearing] = useState(false);
     const tickedCount = items.filter(item => item.isChecked).length;
     const plannedMealsCount = activePlan?.days.reduce((sum, day) => sum + day.meals.length, 0) || 0;
-    const dailyTarget = activePlan?.dailyTargets?.calories;
+    const today = toLocalDateKey(new Date());
+    const dailyTarget = activePlan && goalOn(userSettings, activePlan, activePlan.days.find(day => day.date === today) ?? { date: today })?.calories;
     // GA3: this is one list for all weeks. Its labels come from the plan its
     // generated items were made from, not always from this week's plan.
     const listPlanIds = new Set(items.filter(item => item.source === 'generated').map(item => item.mealPlanId));
