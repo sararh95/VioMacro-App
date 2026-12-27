@@ -2,6 +2,7 @@ import { query, where, getDocs, getDocsFromServer, getDoc, updateDoc, runTransac
 import { db } from '../../services/firebase/firebase';
 import { mealPlanDoc, mealPlansCollection } from '../../services/firebase/paths';
 import { assertPlanWithinLimits } from './lib/plan-limits';
+import { withNewGoal, type GoalChange } from './lib/plan-goal';
 import { getSavedPlanVersion, sameSavedPlanVersion, PlanDraftConflictError, type SavePlanOptions } from './plan-drafts';
 import {
     assertMealStatusWithinLimits,
@@ -29,6 +30,8 @@ export interface MealPlanDay {
     dayName: string;
     totalCalories: number;
     meals: MealPlanMeal[];
+    /** Only on a day from before the goal changed in Settings: the goal that day had. */
+    dailyTargets?: MealPlan['dailyTargets'];
 }
 
 export interface MealPlan {
@@ -177,6 +180,25 @@ export async function saveMealPlan(userId: string, plan: Omit<MealPlan, 'id' | '
     options.onCommitted?.(committedVersion);
 
     return planId;
+}
+
+/**
+ * MVP-3: a planned week holds its own copy of the daily goal, so a new goal in Settings
+ * never reached it. Now this week and every later saved week take it, all or none.
+ */
+export async function saveNewGoal(userId: string, { targets, today, weekStart }: Omit<GoalChange, 'saved'>): Promise<GoalChange['saved']> {
+    const weeks = await getDocsFromServer(query(mealPlansCollection(db, userId), where('weekStart', '>=', weekStart)));
+    if (weeks.empty) return [];
+    return runTransaction(db, async (transaction) => {
+        const plans = await Promise.all(weeks.docs.map(week => transaction.get(week.ref)));
+        const updatedAt = Timestamp.now();
+        return plans.filter(snapshot => snapshot.exists()).map(snapshot => {
+            const plan = { id: snapshot.id, ...snapshot.data() } as MealPlan;
+            const { dailyTargets, days } = withNewGoal(plan, targets, today);
+            transaction.update(snapshot.ref, { dailyTargets, days, updatedAt });
+            return { replaced: getSavedPlanVersion(plan)!, updatedAt };
+        });
+    });
 }
 
 export async function updateMealPlan(userId: string, planId: string, updates: Partial<MealPlan>): Promise<void> {

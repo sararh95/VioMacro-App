@@ -205,12 +205,18 @@ export default function Settings() {
     const getRateLabel = (val: number) =>
         formatRatePerWeek(rateToLbPerWeek(val), settingsUnit);
 
+    // The rate is a rate of loss, so it counts for Fat Loss only. Below 0 adds calories.
     const getCalorieDeficit = (val: number) => {
+        if (localSettings.phase === 'maintenance') return 0;
+        if (localSettings.phase === 'muscle-gain') return -250;
         if (val <= 30) return 250;
         if (val <= 60) return 500;
         if (val <= 80) return 750;
         return 1000;
     };
+
+    const losesWeight = (localSettings.phase || 'fat-loss') === 'fat-loss';
+    const dailyChange = 0 - getCalorieDeficit(localSettings.rateOfChange || 0);
 
     const macroTotal = (localSettings.macroSplit?.protein || 0) + (localSettings.macroSplit?.carbs || 0) + (localSettings.macroSplit?.fat || 0);
 
@@ -378,12 +384,12 @@ export default function Settings() {
                                     <div>
                                         <div className="flex justify-between items-start mb-2">
                                             <span className="text-white font-bold">Rate of Change</span>
-                                            <span className="bg-primary/20 text-primary px-2 py-0.5 rounded text-sm font-bold">{getRateLabel(localSettings.rateOfChange || 0)}</span>
+                                            {losesWeight && <span className="bg-primary/20 text-primary px-2 py-0.5 rounded text-sm font-bold">{getRateLabel(localSettings.rateOfChange || 0)}</span>}
                                         </div>
                                         <div className="text-xs text-text-secondary mb-4">
-                                            Est. Deficit: <span className="text-white">-{getCalorieDeficit(localSettings.rateOfChange || 0)} kcal/day</span>
+                                            {losesWeight ? 'Est. Deficit' : dailyChange ? 'Est. Surplus' : 'Est. Change'}: <span className="text-white">{dailyChange > 0 && '+'}{dailyChange} kcal/day</span>
                                         </div>
-                                        <input
+                                        {losesWeight && <><input
                                             id="settings-rate-of-change"
                                             aria-label="Rate of Change"
                                             className="w-full h-2 bg-background-dark rounded-lg appearance-none cursor-pointer accent-primary"
@@ -397,7 +403,7 @@ export default function Settings() {
                                             <span>Slow</span>
                                             <span>Moderate</span>
                                             <span>Fast</span>
-                                        </div>
+                                        </div></>}
                                     </div>
 
                                     <div className="mt-4 pt-4 border-t border-surface-border">

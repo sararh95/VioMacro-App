@@ -5,6 +5,7 @@ import { getRecipes, getRecipe, type Recipe } from '../recipes/recipeService';
 import { batchBehavior } from '../recipes/card-view/portions';
 import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
 import { createEmptyPlan } from './lib/plan-generator';
+import { dayTargets, getGoalTargets } from './lib/plan-goal';
 import {
     MEAL_PLANNER_VIEW_DATE_KEY, encodePlannerWeekChoice, isPlannerWeekOutdated, renewPlannerWeekChoice,
     resolvePlannerWeek, stepPlannerWeek, wakingGestureClicks,
@@ -330,6 +331,7 @@ function MealPlannerScreen() {
                     date: toLocalDateKey(newDate),
                     dayName: sourceDay?.dayName || dayNames[i],
                     totalCalories: sourceDay?.totalCalories || 0,
+                    dailyTargets: undefined,
                     meals: (sourceDay?.meals || []).map(m => ({
                         ...m, isEaten: false, id: crypto.randomUUID(),
                         ...(m.cookDate && { cookDate: shiftCookDate(m.cookDate, weekDays) }),
@@ -339,6 +341,8 @@ function MealPlannerScreen() {
 
             const clonedPlan: MealPlan = {
                 ...previousPlan,
+                // A new week starts with today's goal, not with the goal of the week it came from.
+                ...(userSettings?.dailyCalorieTarget && { dailyTargets: getGoalTargets(userSettings, userSettings.dailyCalorieTarget) }),
                 id: undefined, // New ID will be generated on save
                 weekStart: toLocalDateKey(targetStartDate),
                 weekEnd: clonedDays[6].date,
@@ -1419,7 +1423,7 @@ function MealPlannerScreen() {
                             key={day.date}
                             day={day}
                             dayIndex={index}
-                            dailyTargets={displayPlan.dailyTargets || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
+                            dailyTargets={dayTargets(displayPlan, day) || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
                             includeSmoothie={includeSmoothie}
                             includeTea={includeTea}
                             onMealClick={handleMealClick}
@@ -1504,7 +1508,7 @@ function MealPlannerScreen() {
                     isOpen={gapSolverOpen}
                     onClose={() => setGapSolverOpen(false)}
                     dayName={gapSolverData.dayName}
-                    target={displayPlan.dailyTargets || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
+                    target={dayTargets(displayPlan, displayPlan.days[gapSolverData.dayIndex]) || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
                     current={gapSolverData.current}
                     recipes={userRecipes}
                     onSelectRecipe={handleGapRecipeSelect}

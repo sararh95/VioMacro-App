@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../app/providers/auth-context';
 import { getMealPlans, type MealPlan } from '../meal-planning/planService';
+import { dayTargets } from '../meal-planning/lib/plan-goal';
 import { buildMetricSummary } from './lib/metric-summary';
 import { getWeightHistory, type DailyLog } from '../../services/userService';
 import { formatDateKey } from '../../shared/date-utils';
@@ -27,6 +28,11 @@ function planToHistoryWeek(plan: MealPlan, index: number): HistoryWeek {
         0
     );
 
+    // The goal can change in the middle of a week, so this is the average of its days.
+    const average = (key: 'calories' | 'protein') => Math.round(plan.days.length
+        ? plan.days.reduce((sum, day) => sum + (dayTargets(plan, day)?.[key] || 0), 0) / plan.days.length
+        : plan.dailyTargets?.[key] || 0);
+
     return {
         id: plan.id || `plan-${index}`,
         weekStart: plan.weekStart,
@@ -34,8 +40,8 @@ function planToHistoryWeek(plan: MealPlan, index: number): HistoryWeek {
         goal: plan.goal || 'Saved meal plan',
         totalMeals,
         completedMeals,
-        avgCalories: Math.round(plan.dailyTargets?.calories || 0),
-        avgProtein: Math.round(plan.dailyTargets?.protein || 0),
+        avgCalories: average('calories'),
+        avgProtein: average('protein'),
         completionRate: totalMeals > 0 ? Math.round((completedMeals / totalMeals) * 100) : 0,
     };
 }

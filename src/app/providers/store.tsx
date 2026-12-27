@@ -10,6 +10,7 @@ import type { MealPlan } from '../../features/meal-planning/planService';
 import type { GroceryItem } from '../../features/groceries/shoppingService';
 import { getWeekStartKey, toLocalDateKey } from '../../shared/date-utils';
 import { trackSave } from '../../shared/pending-saves';
+import { followNewGoal, getGoalTargets, versionAfterGoal, type GoalChange } from '../../features/meal-planning/lib/plan-goal';
 import { settleMealTick, startMealTick, withMealEaten, extractMealStatus, type PendingMealTicks } from '../../features/meal-planning/lib/meal-status';
 import {
     readPlanDraftState, patchPlanDraftWeek, planDraftStorageKey, getSavedPlanVersion, sameSavedPlanVersion,
@@ -105,6 +106,7 @@ type Action =
     | { type: 'SET_CONFIRMING_PLAN'; payload: { week: string; saving: boolean } }
     | { type: 'SET_PLAN_SAVED'; payload: MealPlan }
     | { type: 'READ_PLAN_AGAIN' }
+    | { type: 'TAKE_NEW_GOAL'; payload: GoalChange }
     // AUD-015: signing out must empty the store, not merely stop loading.
     | { type: 'RESET_FOR_NEW_USER' };
 
@@ -172,6 +174,10 @@ function appReducer(state: AppState, action: Action): AppState {
         case 'SET_PLAN_SAVED':
             return { ...state, planSaveRevision: state.planSaveRevision + 1,
                 activePlan: action.payload.weekStart === getWeekStartKey() ? action.payload : state.activePlan };
+        case 'TAKE_NEW_GOAL': {
+            const follow = (plan: MealPlan | null) => plan && followNewGoal(plan, action.payload);
+            return { ...state, planSaveRevision: state.planSaveRevision + 1, activePlan: follow(state.activePlan), draftPlan: follow(state.draftPlan) };
+        }
         case 'READ_PLAN_AGAIN':
             return { ...state, planSaveRevision: state.planSaveRevision + 1 };
         default:
@@ -778,6 +784,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
     }, [user, persistDraftWeek]);
 
+    // MVP-3: a new daily goal counts from today on, also in the weeks already planned.
+    const takeNewGoal = useCallback(async (before: UserSettings | null, after: UserSettings) => {
+        const goal = (settings: UserSettings | null) => settings?.dailyCalorieTarget ? getGoalTargets(settings, settings.dailyCalorieTarget) : null;
+        const [old, targets] = [goal(before), goal(after)];
+        if (!user || !targets || (old && (['calories', 'protein', 'carbs', 'fat'] as const).every(key => old[key] === targets[key]))) return;
+        const now = new Date();
+        const change = { targets, today: toLocalDateKey(now), weekStart: getWeekStartKey(now) };
+        const saved: GoalChange = { ...change, saved: await planService.saveNewGoal(user.uid, change) };
+        if (sessionRef.current !== user) return;
+        for (const week of Object.keys(planDraftsRef.current)) {
+            if (week < saved.weekStart) continue;
+            persistDraftWeek(week, current => current ? {
+                plan: followNewGoal(current.plan, saved),
+                metadata: { ...current.metadata, baseVersion: versionAfterGoal(current.metadata.baseVersion, saved) },
+            } : undefined);
+        }
+        dispatch({ type: 'TAKE_NEW_GOAL', payload: saved });
+    }, [user, persistDraftWeek]);
+
+    const settingsTurnRef = useRef<Promise<void>>(Promise.resolve());
     const updateSettings = useCallback(async (settings: Partial<UserSettings>) => {
         const assertSession = () => {
             if (!user || sessionRef.current !== user || auth.currentUser !== user) {
@@ -786,11 +812,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
         assertSession();
         await userService.updateUserSettings(user!.uid, settings);
-        assertSession();
-        // Publishing completion early unmounts onboarding and destroys its
-        // draft on rejection. Merge only the committed fields into current state.
-        dispatch({ type: 'MERGE_USER_SETTINGS', payload: settings });
-    }, [user]);
+        // One at a time, in the order the server saved them: the last goal is also the last one in the plans.
+        const turn = settingsTurnRef.current.then(async () => {
+            assertSession();
+            const before = stateRef.current.userSettings;
+            await takeNewGoal(before, { ...before, ...settings });
+            assertSession();
+            // Publishing completion early unmounts onboarding and destroys its
+            // draft on rejection. Merge only the committed fields into current state.
+            dispatch({ type: 'MERGE_USER_SETTINGS', payload: settings });
+            // The next save in line compares with this one, also before React has rendered it.
+            stateRef.current = { ...stateRef.current, userSettings: { ...stateRef.current.userSettings, ...settings } };
+        });
+        settingsTurnRef.current = turn.catch(() => {});
+        await turn;
+    }, [user, takeNewGoal]);
 
     const saveCheckIn = useCallback(async (data: userService.WeightCheckIn) => {
         if (!user || sessionRef.current !== user || auth.currentUser !== user) {

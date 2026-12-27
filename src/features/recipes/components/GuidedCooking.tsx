@@ -26,8 +26,8 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
     const [currentStep, setCurrentStep] = useState(0);
     const [ticks, setTicks] = useState<Record<string, boolean>>({});
     const stepPanel = useRef<HTMLElement>(null);
-    const [timerActive, setTimerActive] = useState(false);
-    const [timeLeft, setTimeLeft] = useState(() => steps[0]?.duration ?? 0);
+    // Each step keeps its own timer, so a running one goes on while another step is open.
+    const [timers, setTimers] = useState<Record<number, { left: number; running: boolean }>>({});
     const [emulatorWarningHeight, setEmulatorWarningHeight] = useState(0);
 
     useEffect(() => {
@@ -59,22 +59,15 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
         display: `${formatIngredientAmount(ingredient, ratio)} ${ingredient.item}`.trim(),
     }));
 
-    const timerRunning = timerActive && timeLeft > 0;
+    const anyRunning = Object.values(timers).some(timer => timer.running);
     useEffect(() => {
-        let interval: ReturnType<typeof setInterval> | undefined;
-        if (timerRunning) {
-            interval = setInterval(() => {
-                setTimeLeft((prev) => {
-                    if (prev <= 1) {
-                        setTimerActive(false);
-                        return 0;
-                    }
-                    return prev - 1;
-                });
-            }, 1000);
-        }
+        if (!anyRunning) return;
+        const interval = setInterval(() => {
+            setTimers(saved => Object.fromEntries(Object.entries(saved).map(([index, timer]) => [index,
+                !timer.running ? timer : timer.left <= 1 ? { left: 0, running: false } : { ...timer, left: timer.left - 1 }])));
+        }, 1000);
         return () => clearInterval(interval);
-    }, [timerRunning]);
+    }, [anyRunning]);
 
     const formatTime = (seconds: number) => {
         const mins = Math.floor(seconds / 60);
@@ -82,16 +75,17 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
         return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
     };
 
-    const toggleTimer = () => setTimerActive(!timerActive);
-    const resetTimer = () => {
-        setTimerActive(false);
-        setTimeLeft(steps[currentStep].duration);
-    };
+    const { left: timeLeft, running: timerActive } = timers[currentStep] ?? { left: steps[currentStep]?.duration ?? 0, running: false };
+    const setTimer = (left: number, running: boolean) => setTimers(saved => ({ ...saved, [currentStep]: { left, running } }));
+    const toggleTimer = () => setTimer(timeLeft, !timerActive && timeLeft > 0);
+    const resetTimer = () => setTimer(steps[currentStep].duration, false);
+    const otherTimers = steps.map((_, index) => ({ index, ...timers[index] }))
+        .filter(({ index, left, running }) => index !== currentStep && (running || left === 0));
 
     const showStep = (index: number) => {
+        // The cook has seen a timer that ended on this step. It is ready to use again.
+        if (timers[currentStep]?.left === 0) resetTimer();
         setCurrentStep(index);
-        setTimerActive(false);
-        setTimeLeft(steps[index].duration);
         stepPanel.current?.scrollTo({ top: 0 });
     };
 
@@ -137,6 +131,18 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
             ) : (
                 <CardBatchNotice plannedMeals={plannedMeals} plannedWeekStart={plannedWeekStart} savedServings={cardBase} className="px-6 py-3" />
             ))}
+
+            {otherTimers.length > 0 && (
+                <div className="flex flex-wrap gap-2 px-6 py-3 border-b border-slate-200 dark:border-[#23482f]">
+                    {otherTimers.map(({ index, left }) => (
+                        <button key={index} type="button" onClick={() => showStep(index)} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-4 text-sm font-bold ${left === 0 ? 'bg-amber-500 text-background-dark' : 'bg-slate-200 dark:bg-surface-highlight'}`}>
+                            <span className="material-symbols-outlined text-[20px]">timer</span>
+                            <span>{steps[index].title} timer</span>
+                            <span className="tabular-nums">{left === 0 ? 'Done' : formatTime(left)}</span>
+                        </button>
+                    ))}
+                </div>
+            )}
 
             {/* Main Content Area */}
             {steps.length === 0 ? (

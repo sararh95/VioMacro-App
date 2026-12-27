@@ -235,8 +235,8 @@ Expected fields:
 - `weekStart`: string, local canonical week key
 - `weekEnd`: string
 - `goal`: string
-- `days`: list
-- `dailyTargets`: map, optional
+- `days`: list. A day from before a goal change in the same week also holds `dailyTargets`, the goal it had (PR #40)
+- `dailyTargets`: map, optional. The goal of every day that has none of its own
 - `isAiGenerated`: boolean, optional
 - `createdAt`: timestamp
 - `updatedAt`: timestamp
