@@ -652,7 +652,7 @@ export default function Settings() {
                         <div className="flex items-center gap-2">
                             <span className="material-symbols-outlined text-primary">info</span>
                             <p className="text-text-secondary text-sm">
-                                {saveError || 'Changes will apply to your next meal plan generation.'}
+                                {saveError || 'Not saved yet. A new goal counts from today on, also in the weeks you already planned.'}
                             </p>
                         </div>
                         <div className="flex items-center gap-4 w-full sm:w-auto">

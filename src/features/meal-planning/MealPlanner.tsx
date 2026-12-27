@@ -5,7 +5,7 @@ import { getRecipes, getRecipe, type Recipe } from '../recipes/recipeService';
 import { batchBehavior } from '../recipes/card-view/portions';
 import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
 import { createEmptyPlan } from './lib/plan-generator';
-import { dayTargets, getGoalTargets } from './lib/plan-goal';
+import { getGoalTargets, goalOn, keepGoals, ownGoal, weekGoal } from './lib/plan-goal';
 import {
     MEAL_PLANNER_VIEW_DATE_KEY, encodePlannerWeekChoice, isPlannerWeekOutdated, renewPlannerWeekChoice,
     resolvePlannerWeek, stepPlannerWeek, wakingGestureClicks,
@@ -331,7 +331,6 @@ function MealPlannerScreen() {
                     date: toLocalDateKey(newDate),
                     dayName: sourceDay?.dayName || dayNames[i],
                     totalCalories: sourceDay?.totalCalories || 0,
-                    dailyTargets: undefined,
                     meals: (sourceDay?.meals || []).map(m => ({
                         ...m, isEaten: false, id: crypto.randomUUID(),
                         ...(m.cookDate && { cookDate: shiftCookDate(m.cookDate, weekDays) }),
@@ -350,7 +349,7 @@ function MealPlannerScreen() {
                 isAiGenerated: false
             };
 
-            setDraftPlan(clonedPlan);
+            setDraftPlan(keepGoals(userSettings, clonedPlan, startingPlan));
             setPlannerNotice({
                 tone: 'success',
                 message: 'Previous saved plan cloned into this week. Review it, then confirm the plan when it looks right.'
@@ -369,7 +368,8 @@ function MealPlannerScreen() {
         if (!displayPlan) return;
         setDraftPlan(displayPlan ? {
             ...displayPlan,
-            dailyTargets: newTargets
+            dailyTargets: newTargets,
+            days: displayPlan.days.map(day => ({ ...day, ownGoal: ownGoal(newTargets, Date.now()) }))
         } : null);
     };
 
@@ -623,7 +623,7 @@ function MealPlannerScreen() {
             };
 
             console.log("AI Plan generated:", hydratedPlan);
-            setDraftPlan(hydratedPlan);
+            setDraftPlan(keepGoals(userSettings, hydratedPlan, displayPlan));
             setWizardOpen(false);
             setPlannerNotice({
                 tone: 'success',
@@ -648,7 +648,7 @@ function MealPlannerScreen() {
         setWizardOpen(false);
         setPlannerNotice(null);
         const newPlan = createEmptyPlan(viewDate, userSettings);
-        setDraftPlan(newPlan);
+        setDraftPlan(keepGoals(userSettings, newPlan, displayPlan));
     };
 
 
@@ -684,12 +684,16 @@ function MealPlannerScreen() {
     };
 
     const macroTotals = useMemo(() => getPlanMacroTotals(displayPlan), [displayPlan]);
+    // The goal can change in the middle of a week, so the average meals are compared with the average goal.
+    const averageGoal = useMemo(() => displayPlan
+        ? weekGoal(userSettings, displayPlan, macroTotals.dayCount ? displayPlan.days.filter(day => day.meals.length > 0) : displayPlan.days)
+        : undefined, [displayPlan, macroTotals, userSettings]);
 
     // Dynamic Plan Analysis
     const planAnalysis = useMemo(() => {
-        if (!displayPlan || !displayPlan.dailyTargets) return null;
+        if (!displayPlan || !averageGoal) return null;
 
-        const targetCals = displayPlan.dailyTargets.calories;
+        const targetCals = averageGoal.calories;
         const currentCals = macroTotals.calories;
         const diff = currentCals - targetCals;
         const diffLabel = Math.abs(diff) < 50 ? 'Maintenance' : diff < 0 ? `${Math.abs(Math.round(diff))}kcal Deficit` : `${Math.round(diff)}kcal Surplus`;
@@ -710,7 +714,7 @@ function MealPlannerScreen() {
                     ? "This plan exceeds your target. You might want to swap a dinner for a lighter option."
                     : "Plan is perfectly balanced to your targets. Great job!"
         };
-    }, [displayPlan, macroTotals]);
+    }, [displayPlan, macroTotals, averageGoal]);
 
     const handleConfirmPlan = async (replacementVersion?: SavedPlanVersion | null) => {
         if (!user || !displayPlan || saving) return;
@@ -1257,39 +1261,39 @@ function MealPlannerScreen() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                 <MacroCard
                     label="Daily Calories"
-                    value={displayPlan?.dailyTargets?.calories || 2000}
+                    value={averageGoal?.calories || 2000}
                     unit="kcal"
                     current={macroTotals.calories}
                     icon="local_fire_department"
                     color="primary"
-                    status={`${Math.round(macroTotals.calories)} / ${displayPlan?.dailyTargets?.calories || 2000}`}
+                    status={`${Math.round(macroTotals.calories)} / ${averageGoal?.calories || 2000}`}
                 />
                 <MacroCard
                     label="Protein"
-                    value={displayPlan?.dailyTargets?.protein || 150}
+                    value={averageGoal?.protein || 150}
                     unit="g"
                     current={macroTotals.protein}
                     icon="fitness_center"
                     color="primary"
-                    status={`${Math.round(macroTotals.protein)}g / ${displayPlan?.dailyTargets?.protein || 150}g`}
+                    status={`${Math.round(macroTotals.protein)}g / ${averageGoal?.protein || 150}g`}
                 />
                 <MacroCard
                     label="Carbs"
-                    value={displayPlan?.dailyTargets?.carbs || 200}
+                    value={averageGoal?.carbs || 200}
                     unit="g"
                     current={macroTotals.carbs}
                     icon="bakery_dining"
                     color="yellow-400"
-                    status={`${Math.round(macroTotals.carbs)}g / ${displayPlan?.dailyTargets?.carbs || 200}g`}
+                    status={`${Math.round(macroTotals.carbs)}g / ${averageGoal?.carbs || 200}g`}
                 />
                 <MacroCard
                     label="Fats"
-                    value={displayPlan?.dailyTargets?.fat || 70}
+                    value={averageGoal?.fat || 70}
                     unit="g"
                     current={macroTotals.fat}
                     icon="water_drop"
                     color="blue-400"
-                    status={`${Math.round(macroTotals.fat)}g / ${displayPlan?.dailyTargets?.fat || 70}g`}
+                    status={`${Math.round(macroTotals.fat)}g / ${averageGoal?.fat || 70}g`}
                 />
             </div>
 
@@ -1423,7 +1427,7 @@ function MealPlannerScreen() {
                             key={day.date}
                             day={day}
                             dayIndex={index}
-                            dailyTargets={dayTargets(displayPlan, day) || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
+                            dailyTargets={goalOn(userSettings, displayPlan, day) || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
                             includeSmoothie={includeSmoothie}
                             includeTea={includeTea}
                             onMealClick={handleMealClick}
@@ -1498,17 +1502,17 @@ function MealPlannerScreen() {
             <PlanSettingsModal
                 isOpen={settingsOpen}
                 onClose={() => setSettingsOpen(false)}
-                currentTargets={displayPlan?.dailyTargets || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
+                currentTargets={(displayPlan && goalOn(userSettings, displayPlan, displayPlan.days.at(-1) ?? { date: displayPlan.weekStart })) || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
                 onSave={handleSettingsSave}
             />
 
             {/* Gap Solver Modal */}
-            {gapSolverData && displayPlan && (
+            {gapSolverData && displayPlan?.days[gapSolverData.dayIndex] && (
                 <GapSolverModal
                     isOpen={gapSolverOpen}
                     onClose={() => setGapSolverOpen(false)}
                     dayName={gapSolverData.dayName}
-                    target={dayTargets(displayPlan, displayPlan.days[gapSolverData.dayIndex]) || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
+                    target={goalOn(userSettings, displayPlan, displayPlan.days[gapSolverData.dayIndex]) || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
                     current={gapSolverData.current}
                     recipes={userRecipes}
                     onSelectRecipe={handleGapRecipeSelect}

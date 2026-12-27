@@ -17,6 +17,9 @@ interface GuidedCookingProps {
     plannedWeekStart?: string;
 }
 
+// Only for events and the interval, never while rendering.
+const readClock = () => Date.now();
+
 export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, plannedWeekStart }: GuidedCookingProps) {
     const steps = recipe.instructions?.map((inst, i) => ({
         title: `Step ${i + 1}`,
@@ -26,8 +29,9 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
     const [currentStep, setCurrentStep] = useState(0);
     const [ticks, setTicks] = useState<Record<string, boolean>>({});
     const stepPanel = useRef<HTMLElement>(null);
-    // Each step keeps its own timer, so a running one goes on while another step is open.
-    const [timers, setTimers] = useState<Record<number, { left: number; running: boolean }>>({});
+    // Each step keeps its own timer. A running one goes on while another step is open.
+    const [timers, setTimers] = useState<Record<number, { left: number; startedAt?: number }>>({});
+    const [now, setNow] = useState(0);
     const [emulatorWarningHeight, setEmulatorWarningHeight] = useState(0);
 
     useEffect(() => {
@@ -59,13 +63,17 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
         display: `${formatIngredientAmount(ingredient, ratio)} ${ingredient.item}`.trim(),
     }));
 
-    const anyRunning = Object.values(timers).some(timer => timer.running);
+    // The time left comes from the clock: a phone that sleeps or a tab in the background skips ticks.
+    const leftOn = (index: number, time = now) => {
+        const timer = timers[index] ?? { left: steps[index]?.duration ?? 0 };
+        const passed = timer.startedAt === undefined ? 0 : Math.max(0, Math.floor((time - timer.startedAt) / 1000));
+        return Math.max(0, timer.left - passed);
+    };
+    const isRunning = (index: number) => timers[index]?.startedAt !== undefined && leftOn(index) > 0;
+    const anyRunning = steps.some((_, index) => isRunning(index));
     useEffect(() => {
         if (!anyRunning) return;
-        const interval = setInterval(() => {
-            setTimers(saved => Object.fromEntries(Object.entries(saved).map(([index, timer]) => [index,
-                !timer.running ? timer : timer.left <= 1 ? { left: 0, running: false } : { ...timer, left: timer.left - 1 }])));
-        }, 1000);
+        const interval = setInterval(() => setNow(readClock()), 250);
         return () => clearInterval(interval);
     }, [anyRunning]);
 
@@ -75,16 +83,23 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
         return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
     };
 
-    const { left: timeLeft, running: timerActive } = timers[currentStep] ?? { left: steps[currentStep]?.duration ?? 0, running: false };
-    const setTimer = (left: number, running: boolean) => setTimers(saved => ({ ...saved, [currentStep]: { left, running } }));
-    const toggleTimer = () => setTimer(timeLeft, !timerActive && timeLeft > 0);
-    const resetTimer = () => setTimer(steps[currentStep].duration, false);
-    const otherTimers = steps.map((_, index) => ({ index, ...timers[index] }))
-        .filter(({ index, left, running }) => index !== currentStep && (running || left === 0));
+    const timeLeft = leftOn(currentStep);
+    const timerActive = isRunning(currentStep);
+    const fullTime = steps[currentStep]?.duration ?? 0;
+    const setTimer = (left: number, running: boolean) => {
+        const time = readClock();
+        setNow(time);
+        setTimers(saved => ({ ...saved, [currentStep]: { left, startedAt: running ? time : undefined } }));
+    };
+    // Start on a timer that has ended runs it again from the full time.
+    const toggleTimer = () => timerActive ? setTimer(leftOn(currentStep, readClock()), false) : setTimer(timeLeft || fullTime, true);
+    const resetTimer = () => setTimer(fullTime, false);
+    const otherTimers = steps.map((_, index) => ({ index, left: leftOn(index) }))
+        .filter(({ index, left }) => index !== currentStep && timers[index] && (left === 0 || isRunning(index)));
 
     const showStep = (index: number) => {
         // The cook has seen a timer that ended on this step. It is ready to use again.
-        if (timers[currentStep]?.left === 0) resetTimer();
+        if (timers[currentStep] && timeLeft === 0) resetTimer();
         setCurrentStep(index);
         stepPanel.current?.scrollTo({ top: 0 });
     };
@@ -133,7 +148,7 @@ export default function GuidedCooking({ recipe, onExit, servings, plannedMeals, 
             ))}
 
             {otherTimers.length > 0 && (
-                <div className="flex flex-wrap gap-2 px-6 py-3 border-b border-slate-200 dark:border-[#23482f]">
+                <div className="flex max-h-36 shrink-0 flex-wrap gap-2 overflow-y-auto px-6 py-3 border-b border-slate-200 dark:border-[#23482f]">
                     {otherTimers.map(({ index, left }) => (
                         <button key={index} type="button" onClick={() => showStep(index)} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-4 text-sm font-bold ${left === 0 ? 'bg-amber-500 text-background-dark' : 'bg-slate-200 dark:bg-surface-highlight'}`}>
                             <span className="material-symbols-outlined text-[20px]">timer</span>

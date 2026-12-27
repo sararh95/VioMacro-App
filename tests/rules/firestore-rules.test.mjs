@@ -288,6 +288,22 @@ describe('Firestore rules: users and folders', () => {
     );
   });
 
+  test('MVP-3: a goal saves together with the day it counts from, and the days have a limit', async () => {
+    const ownerDb = authedDb('owner');
+    const userRef = doc(ownerDb, 'users/owner');
+    const goal = { calories: 2000, protein: 150, carbs: 200, fat: 67, at: 1793214000000 };
+
+    await assertSucceeds(setDoc(userRef, validUserDocument));
+    await assertSucceeds(setDoc(userRef, { settings: { dailyCalorieTarget: 2000, goalHistory: { '2026-10-28': goal } } }, { merge: true }));
+    await assertSucceeds(setDoc(userRef, { settings: { dailyCalorieTarget: 1900, goalHistory: { '2026-10-30': { ...goal, calories: 1900 } } } }, { merge: true }));
+    const saved = (await getDoc(userRef)).data().settings;
+    assert.deepEqual(Object.keys(saved.goalHistory).sort(), ['2026-10-28', '2026-10-30']);
+    assert.equal(saved.dailyCalorieTarget, 1900);
+
+    await assertFails(setDoc(userRef, { settings: { goalHistory: 'x'.repeat(100) } }, { merge: true }));
+    await assertFails(setDoc(userRef, { settings: { goalHistory: Object.fromEntries(Array.from({ length: 2001 }, (_, day) => [`d${day}`, 1])) } }, { merge: true }));
+  });
+
   test('AUD-002: a brand-new account still saves, dailyCalorieTarget 0 and all', async () => {
     const ownerDb = authedDb('owner');
 

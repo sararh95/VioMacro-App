@@ -106,6 +106,7 @@ Settings fields currently used:
 - `bottleSize`: number, optional
 - `macroMode`: `percentage` or `grams`, optional
 - `macroTargets`: map with protein, carbs, fat numbers, optional
+- `goalHistory`: map, optional. Key: the local date a new goal counts from. Value: calories, protein, carbs, fat and `at`, the time it was set in milliseconds. At most 2000 dates (PR #40)
 - `updatedAt`: timestamp
 
 Rule status:
@@ -235,8 +236,8 @@ Expected fields:
 - `weekStart`: string, local canonical week key
 - `weekEnd`: string
 - `goal`: string
-- `days`: list. A day from before a goal change in the same week also holds `dailyTargets`, the goal it had (PR #40)
-- `dailyTargets`: map, optional. The goal of every day that has none of its own
+- `days`: list. A day holds `ownGoal` when the week has its own goal, or when its meals were replaced after the day was over (PR #40)
+- `dailyTargets`: map, optional. The goal the week was planned with. A later goal comes from `settings.goalHistory` of the user document
 - `isAiGenerated`: boolean, optional
 - `createdAt`: timestamp
 - `updatedAt`: timestamp

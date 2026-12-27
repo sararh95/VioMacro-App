@@ -277,8 +277,9 @@ test.describe('recipe-w2-form', () => {
         await expect.soft(cooking.getByText('00:00', { exact: true })).toHaveCount(0);
         await expect.soft(page.getByText(/Replay Video/)).toHaveCount(0);
         await cooking.getByRole('button', { name: /Previous/ }).click();
-        await expect(cooking.getByText('55:00', { exact: true })).toBeVisible();
-        await expect(cooking.getByRole('button', { name: 'Start step timer', exact: true })).toBeVisible();
+        // MVP-2: the timer that was started goes on while another step is open.
+        await expect(cooking.getByText(/^(55:00|54:\d\d)$/)).toBeVisible();
+        await expect(cooking.getByRole('button', { name: 'Pause step timer', exact: true })).toBeVisible();
       });
 
       test('B6 recipe tile displays its full title and a single meal type', async ({ page, account }) => {

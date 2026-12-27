@@ -2,9 +2,9 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../app/providers/auth-context';
 import { getMealPlans, type MealPlan } from '../meal-planning/planService';
-import { dayTargets } from '../meal-planning/lib/plan-goal';
+import { weekGoal } from '../meal-planning/lib/plan-goal';
 import { buildMetricSummary } from './lib/metric-summary';
-import { getWeightHistory, type DailyLog } from '../../services/userService';
+import { getWeightHistory, type DailyLog, type UserSettings } from '../../services/userService';
 import { formatDateKey } from '../../shared/date-utils';
 import { useAppStore } from '../../app/providers/store';
 import { weightSuffix } from '../../shared/units';
@@ -21,7 +21,7 @@ interface HistoryWeek {
     completionRate: number;
 }
 
-function planToHistoryWeek(plan: MealPlan, index: number): HistoryWeek {
+function planToHistoryWeek(plan: MealPlan, index: number, settings: UserSettings | null): HistoryWeek {
     const totalMeals = plan.days.reduce((sum, day) => sum + day.meals.length, 0);
     const completedMeals = plan.days.reduce(
         (sum, day) => sum + day.meals.filter((meal) => meal.isEaten).length,
@@ -29,9 +29,7 @@ function planToHistoryWeek(plan: MealPlan, index: number): HistoryWeek {
     );
 
     // The goal can change in the middle of a week, so this is the average of its days.
-    const average = (key: 'calories' | 'protein') => Math.round(plan.days.length
-        ? plan.days.reduce((sum, day) => sum + (dayTargets(plan, day)?.[key] || 0), 0) / plan.days.length
-        : plan.dailyTargets?.[key] || 0);
+    const goal = weekGoal(settings, plan);
 
     return {
         id: plan.id || `plan-${index}`,
@@ -40,8 +38,8 @@ function planToHistoryWeek(plan: MealPlan, index: number): HistoryWeek {
         goal: plan.goal || 'Saved meal plan',
         totalMeals,
         completedMeals,
-        avgCalories: average('calories'),
-        avgProtein: average('protein'),
+        avgCalories: Math.round(goal?.calories || 0),
+        avgProtein: Math.round(goal?.protein || 0),
         completionRate: totalMeals > 0 ? Math.round((completedMeals / totalMeals) * 100) : 0,
     };
 }
@@ -64,7 +62,8 @@ export default function History() {
     // all that changes here. Never hardcode "lbs" -- metric is the default.
     const { userSettings } = useAppStore();
     const weightUnitLabel = weightSuffix(userSettings?.measurementUnit ?? 'metric');
-    const [weeks, setWeeks] = useState<HistoryWeek[]>([]);
+    const [plans, setPlans] = useState<MealPlan[]>([]);
+    const weeks = useMemo(() => plans.map((plan, index) => planToHistoryWeek(plan, index, userSettings)), [plans, userSettings]);
     // AUD-100: how many plans exist, so the page can say when it is showing a
     // subset instead of implying it showed everything.
     const [totalSavedPlans, setTotalSavedPlans] = useState(0);
@@ -87,11 +86,11 @@ export default function History() {
                 getWeightHistory(user.uid),
             ]);
             setTotalSavedPlans(savedPlans.length);
-            setWeeks(savedPlans.slice(0, VISIBLE_WEEKS).map(planToHistoryWeek));
+            setPlans(savedPlans.slice(0, VISIBLE_WEEKS));
             setMetricLogs(dailyLogs);
         } catch (error) {
             console.error('Failed to load history:', error);
-            setWeeks([]);
+            setPlans([]);
             setTotalSavedPlans(0);
             setMetricLogs([]);
             setError('We could not load your history right now. Please retry when Firebase is available.');
