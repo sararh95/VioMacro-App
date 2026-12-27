@@ -1,11 +1,24 @@
 # VioMacro QA Ledger
 
+## 2026-12-27 Calorie button, step timer and the goal of a planned week
+
+CK21-2, CK21-3 and CK21-4 (P2). [PR #40](https://github.com/sararh95/VioMacro-App/pull/40)
+
+- Calorie button. `Auto-Update` took weight-loss calories off in every phase. Maintenance now takes nothing off, Muscle Gain adds 250 kcal. The rate slider shows for Fat Loss only.
+- Step timer. `Next Step` stopped a running timer. Each step has its own timer now, and the time left comes from the clock.
+- Goal of a planned week. A new goal never reached a week that was already planned. `settings.goalHistory` holds each goal with the day it counts from, and the screens read it by day. No saved week is rewritten. The rules accept the new optional field, so they are released before the website.
+- Found on the way and also fixed: a Settings page that was left open sent its whole form with every save and brought an old goal back. A save now sends only the fields that were touched on the page.
+- Red on BASE `a614d0e`: 17 of 17 new browser cases failed for the right reason (tests only, commit `4206ff2`). Hand test on BASE at 390 and 1440 px: 2130 kcal in all three phases at 170 lb, the timer back at 20:00, and planned weeks at 2130 after 2400 was saved. The second open page put 2130 back over 2400.
+- Three review rounds by two models. Round 1 rejected the first design, which wrote the goal into every saved week: a second device or a lost connection could leave Settings and weeks apart. Rounds 2 and 3 found faults in what a Settings save sends (a second waiting save, a refused save, Discard while a save waits). Each one is now a browser case that failed first.
+- Changed older tests, because the approved behavior is new: G7 and B5 (a step change no longer stops the timer), `user can save settings changes` (no rate slider in Maintenance), G9 C3 (the days of a week with its own goal hold that goal).
+- Hand test on the new version, same script: 2130, 2380 and 2630 kcal in the three phases, past days 2130 and today on 2400, a goal for one week stays until the next goal in Settings, the first timer at 19:47 while step 4 is open, no error message. Read back from the database at both sizes.
+
 ## 2026-12-25 Package updates for known security alerts
 
 Lockfiles only. No app code, rule, index or setting changed.
 
 - Before: 148 open Dependabot alerts (5 critical, 83 high, 50 medium, 10 low). Checked against the new lockfiles, 118 are closed, all critical ones included. The same check on the old lockfiles closes 0.
-- Left: 30. 19 are `tar` and `uuid` below `firebase-tools` (a developer tool, needs a newer `firebase-tools`), 2 are `@grpc/grpc-js` below `firebase` (not part of the browser build), 6 are `minimatch` and `brace-expansion` in the lint and test tools, 3 are `qs` and `uuid` in the server packages (need a new major version).
+- Left: 31 (counted on GitHub 2026-12-27). 19 are `tar` and `uuid` below `firebase-tools` (a developer tool, needs a newer `firebase-tools`), 2 are `@grpc/grpc-js` below `firebase` (not part of the browser build), 7 are `minimatch`, `brace-expansion` and `glob` in the lint and test tools, 3 are `qs` and `uuid` in the server packages (need a new major version).
 - Every changed package comes from the npm registry with a checksum, and stays inside the range in `package.json`. One new package has an install script: `@parcel/watcher`, below the server test tools.
 
 ## 2026-12-24 Release review of the short recipe lines and the page cache
