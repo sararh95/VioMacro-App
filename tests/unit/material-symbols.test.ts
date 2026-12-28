@@ -498,13 +498,14 @@ test('AST icon extractor covers all 94 icons in src/ (including dynamic maps and
     const synth = extractMaterialIconNames([{
         rel: 'synthetic.tsx',
         text: `
-            const map = { a: 'alarm', b: 'bolt_alt' };
+            const map = { a: 'alarm' };
+            const other = { b: 'bolt_alt' };
             const icon = map.a;
             const x = <input accept="image/*" />;
             export const C = () => (
                 <>
                     <span className="material-symbols-outlined">{icon}</span>
-                    <span className="material-symbols-outlined">{map.b}</span>
+                    <span className="material-symbols-outlined">{other.b}</span>
                     <Icon icon={'rocket_launch'} />
                 </>
             );
