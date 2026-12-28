@@ -25,6 +25,13 @@ function collectConsoleFailures(page: Page) {
 test.describe('public smoke', () => {
   test('auth page renders and login/signup controls respond', async ({ page }) => {
     const failures = collectConsoleFailures(page);
+    const fontHostRequests: string[] = [];
+    page.on('request', (req) => {
+      const url = req.url();
+      if (url.includes('fonts.googleapis.com') || url.includes('fonts.gstatic.com')) {
+        fontHostRequests.push(url);
+      }
+    });
 
     await page.goto('/auth');
 
@@ -36,6 +43,26 @@ test.describe('public smoke', () => {
     await expect(page.getByRole('button', { name: 'Google Sign-In Coming Soon' })).toBeDisabled();
     await expect(page.getByText('Join 25,000+ users')).toHaveCount(0);
     await expect(page.getByText('Private alpha access')).toHaveCount(1);
+
+    const fontCheck = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const loaded = [...document.fonts]
+        .filter((f) => f.status === 'loaded')
+        .map((f) => f.family.replace(/['"]/g, ''));
+      const icon = document.querySelector('.material-symbols-outlined');
+      const style = icon ? window.getComputedStyle(icon) : null;
+      return {
+        loaded: [...new Set(loaded)],
+        iconFontFamily: style?.fontFamily ?? '',
+        iconLineHeight: style?.lineHeight ?? '',
+        iconDisplay: style?.display ?? '',
+      };
+    });
+    expect(fontHostRequests).toEqual([]);
+    expect(fontCheck.loaded).toContain('Inter');
+    expect(fontCheck.loaded).toContain('Material Symbols Outlined');
+    expect(fontCheck.iconFontFamily).toContain('Material Symbols Outlined');
+    expect(fontCheck.iconDisplay).toBe('inline-block');
 
     await page.getByRole('button', { name: 'Create Account' }).first().click();
     await expect(page.getByRole('heading', { name: 'Create Account' })).toBeVisible();

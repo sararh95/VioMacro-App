@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import ts from 'typescript';
 
 /**
  * Guard tests for PR-3 — "cut the outside world".
@@ -34,7 +35,7 @@ function walk(dir: string): string[] {
     for (const entry of readdirSync(dir)) {
         const full = join(dir, entry);
         if (statSync(full).isDirectory()) out.push(...walk(full));
-        else if (/\.(ts|tsx)$/.test(full)) out.push(full);
+        else if (/\.(ts|tsx|css)$/.test(full)) out.push(full);
     }
     return out;
 }
@@ -42,15 +43,53 @@ function walk(dir: string): string[] {
 /**
  * Scan shipped code only. A comment explaining why a host was removed must not
  * count as the host still being referenced — same rule as no-invented-data.
+ * Uses token-aware stripping so string literals like `accept="image/*"` are
+ * never mistaken for block comment openings.
  */
-function stripComments(src: string): string {
-    return src
-        .replace(/\/\*[\s\S]*?\*\//g, ' ')
-        .replace(/(^|[^:])\/\/[^\r\n]*/g, '$1');
+function stripComments(src: string, filePath: string): string {
+    if (filePath.endsWith('.css')) {
+        let out = '';
+        let inString: '"' | "'" | null = null;
+        for (let i = 0; i < src.length; i++) {
+            const ch = src[i];
+            if (inString) {
+                out += ch;
+                if (ch === '\\' && i + 1 < src.length) { out += src[++i]; continue; }
+                if (ch === inString) inString = null;
+                continue;
+            }
+            if (ch === '"' || ch === "'") { inString = ch; out += ch; continue; }
+            if (ch === '/' && src[i + 1] === '*') {
+                i += 2;
+                while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++;
+                i++;
+                out += ' ';
+                continue;
+            }
+            out += ch;
+        }
+        return out;
+    }
+
+    const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.JSX, src);
+    let out = '';
+    let token = scanner.scan();
+    while (token !== ts.SyntaxKind.EndOfFileToken) {
+        if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) {
+            out += ' ';
+        } else {
+            out += scanner.getTokenText();
+        }
+        token = scanner.scan();
+    }
+    return out;
 }
 
 const files = walk(SRC)
-    .map((f) => ({ path: relative(SRC, f).split(sep).join('/'), text: stripComments(readFileSync(f, 'utf8')) }))
+    .map((f) => {
+        const path = relative(SRC, f).split(sep).join('/');
+        return { path, text: stripComments(readFileSync(f, 'utf8'), path) };
+    })
     .filter((f) => !EXCLUDED_PATHS.some((p) => f.path.startsWith(p)));
 
 function externalHostsIn(text: string): string[] {
