@@ -1,5 +1,14 @@
 # VioMacro QA Ledger
 
+## 2026-12-28 Speed PR 1: Self-hosted Inter and 94-icon Material Symbols font
+
+Speed Wave 1, PR 1 (Hosting only; no rules, indexes, Storage or Functions changes).
+
+- **Baseline on live `dd3717e` (2026-12-28):** `index.html` loaded external Google Fonts stylesheets (`Inter` + full variable `Material Symbols Outlined` WOFF2 = `1,120.2 KB`), `dist/index.html` preloaded `charts-DVEzxjBW.js` (`311.7 KB`), and `RecipeThumb` loaded all 127 recipe photos (`46.7 MB`) eagerly.
+- **Change:** Self-hosted `Inter` (`inter-latin.woff2` 47.2 KB + on-demand `inter-latin-ext.woff2` 83.2 KB, variable 400–800, `font-display: swap`) and a 94-icon static subset of `Material Symbols Outlined` (`material-symbols-outlined.woff2` 12.7 KB, `opsz=24, wght=400, FILL=1, GRAD=0`, `font-display: block`) with licenses in `src/assets/fonts/LICENSES.txt` and checked manifest `src/assets/fonts/material-symbols-manifest.json`. Placed the full `.material-symbols-outlined` metrics rule outside `@layer` in `src/index.css`. Removed Google Fonts links and tightened CSP (`font-src 'self'`, `style-src 'self' 'unsafe-inline'`) and `tests/unit/no-external-hosts.test.ts`.
+- **Red on BASE `dd3717e`:** 4/4 tests in `tests/unit/material-symbols.test.ts` failed (missing font files, missing manifest, Google Fonts links in `index.html`, missing self-hosted `@font-face`).
+- **Green:** `tests/unit/material-symbols.test.ts` 4/4 pass; `eslint .` clean; all 507 unit tests pass (including `csp-build.test.ts` 3/3 and `verify-hosting-artifact.test.ts` real Vite builds); `npm run build` emits `material-symbols-outlined-*.woff2` (12.7 KB, 88x smaller than 1,120.2 KB) and `inter-latin-*.woff2` (47.2 KB) with zero Google Fonts references in `dist/index.html`.
+
 ## 2026-12-27 Calorie button, step timer and the goal of a planned week
 
 CK21-2, CK21-3 and CK21-4 (P2). [PR #40](https://github.com/sararh95/VioMacro-App/pull/40)

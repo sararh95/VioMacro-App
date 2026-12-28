@@ -11,16 +11,14 @@ import { join, relative, sep } from 'node:path';
  * dependency; both crept in as convenient fallbacks. They leak the viewer's
  * IP and referrer, and they break the day a photo id is retired.
  *
- * Google Fonts stays on purpose — it is a deliberate typography choice made
- * in index.html, not an accidental image fallback. It is allow-listed below.
+ * Fonts (Inter and Material Symbols) are self-hosted in src/assets/fonts so no
+ * external typography host is needed.
  */
 
 const SRC = join(process.cwd(), 'src');
 
 /** Hosts that live code may reference. Everything else is a failure. */
 const ALLOWED_HOSTS = [
-    'fonts.googleapis.com',
-    'fonts.gstatic.com',
     'www.w3.org',                 // SVG namespaces
     'firebasestorage.googleapis.com',
     'example.com',                // placeholder text in an input, not a request
