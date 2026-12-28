@@ -49,20 +49,31 @@ test.describe('public smoke', () => {
       const loaded = [...document.fonts]
         .filter((f) => f.status === 'loaded')
         .map((f) => f.family.replace(/['"]/g, ''));
-      const icon = document.querySelector('.material-symbols-outlined');
-      const style = icon ? window.getComputedStyle(icon) : null;
+      const icons = [...document.querySelectorAll('.material-symbols-outlined')] as HTMLElement[];
+      const visible = icons.find((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      const style = visible ? window.getComputedStyle(visible) : null;
+      const rect = visible ? visible.getBoundingClientRect() : null;
       return {
         loaded: [...new Set(loaded)],
+        hasVisibleIcon: Boolean(visible),
         iconFontFamily: style?.fontFamily ?? '',
-        iconLineHeight: style?.lineHeight ?? '',
-        iconDisplay: style?.display ?? '',
+        iconFontSize: style ? parseFloat(style.fontSize) : 0,
+        iconLineHeight: style ? parseFloat(style.lineHeight) : 0,
+        iconWidth: rect?.width ?? 0,
       };
     });
     expect(fontHostRequests).toEqual([]);
     expect(fontCheck.loaded).toContain('Inter');
     expect(fontCheck.loaded).toContain('Material Symbols Outlined');
+    expect(fontCheck.hasVisibleIcon).toBe(true);
     expect(fontCheck.iconFontFamily).toContain('Material Symbols Outlined');
-    expect(fontCheck.iconDisplay).toBe('inline-block');
+    expect(fontCheck.iconFontSize).toBeGreaterThan(0);
+    expect(fontCheck.iconLineHeight).toBeCloseTo(fontCheck.iconFontSize, 1);
+    // A ligature icon collapses to ~1em wide; raw fallback text ("bolt", "lock") would be much wider.
+    expect(fontCheck.iconWidth).toBeLessThanOrEqual(fontCheck.iconFontSize * 1.5);
 
     await page.getByRole('button', { name: 'Create Account' }).first().click();
     await expect(page.getByRole('heading', { name: 'Create Account' })).toBeVisible();

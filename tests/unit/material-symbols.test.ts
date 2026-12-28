@@ -153,10 +153,10 @@ function extractMaterialIconNames(sourceFiles: Array<{ rel: string; text: string
                             if (trimmed) resolvedInSpan.push(trimmed);
                         } else if (ts.isJsxExpression(child) && child.expression) {
                             const expr = child.expression;
-                            // Prop-driven spans (`{icon}`, `{item.icon}`, `{tab.icon}`, `{f.icon}`, etc.)
-                            // are resolved via the file's `icon:` / `icon=` bindings above.
+                            // Local bindings named `icon` must still be resolved; only skip
+                            // unbound props (`{icon}`, `{item.icon}`) collected via `icon:` / `icon=`.
                             if (
-                                (ts.isIdentifier(expr) && expr.text === 'icon') ||
+                                (ts.isIdentifier(expr) && expr.text === 'icon' && !localBindings.has('icon')) ||
                                 (ts.isPropertyAccessExpression(expr) && expr.name.text === 'icon')
                             ) {
                                 sawDynamicProp = true;
@@ -493,16 +493,25 @@ test('AST icon extractor covers all 94 icons in src/ (including dynamic maps and
         'Found Material Symbols icons in src/ missing from material-symbols-manifest.json:\n  ' + missing.join('\n  '),
     );
 
-    // Negative check: a synthetic unknown icon in a lookup map or prop expression must be extracted.
+    // Negative check: a synthetic unknown icon in a lookup map (including a local
+    // variable literally named `icon`) or prop expression must be extracted.
     const synth = extractMaterialIconNames([{
         rel: 'synthetic.tsx',
         text: `
-            const map = { a: 'alarm' };
+            const map = { a: 'alarm', b: 'bolt_alt' };
+            const icon = map.a;
             const x = <input accept="image/*" />;
-            export const C = () => <><span className="material-symbols-outlined">{map.a}</span><Icon icon={'rocket_launch'} /></>;
+            export const C = () => (
+                <>
+                    <span className="material-symbols-outlined">{icon}</span>
+                    <span className="material-symbols-outlined">{map.b}</span>
+                    <Icon icon={'rocket_launch'} />
+                </>
+            );
         `,
     }]);
-    assert.ok(synth.found.has('alarm'), 'AST extractor must catch dynamic lookup map icons');
+    assert.ok(synth.found.has('alarm'), 'AST extractor must resolve local variables named `icon`');
+    assert.ok(synth.found.has('bolt_alt'), 'AST extractor must catch dynamic lookup map icons');
     assert.ok(synth.found.has('rocket_launch'), 'AST extractor must catch JSX expression icon props');
 });
 

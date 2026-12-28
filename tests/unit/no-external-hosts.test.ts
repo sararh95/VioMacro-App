@@ -71,18 +71,9 @@ function stripComments(src: string, filePath: string): string {
         return out;
     }
 
-    const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.JSX, src);
-    let out = '';
-    let token = scanner.scan();
-    while (token !== ts.SyntaxKind.EndOfFileToken) {
-        if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) {
-            out += ' ';
-        } else {
-            out += scanner.getTokenText();
-        }
-        token = scanner.scan();
-    }
-    return out;
+    const kind = filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const sf = ts.createSourceFile(filePath, src, ts.ScriptTarget.Latest, true, kind);
+    return ts.createPrinter({ removeComments: true }).printFile(sf);
 }
 
 const files = walk(SRC)
@@ -167,6 +158,18 @@ test('a stored image URL from an untrusted host is never requested', async () =>
 });
 
 // ------------------------------------------------------------------- the CSP
+
+test('comment stripping preserves template URLs and strings after accept="image/*"', () => {
+    const sample = `
+        // comment mentioning https://evil.example.com/ignored
+        const a = <input accept="image/*" />;
+        const b = \`prefix \${x} https://images.unsplash.com/\${formId} and https://cdn.evil.test/\${y}\`;
+    `;
+    const stripped = stripComments(sample, 'sample.tsx');
+    assert.deepEqual(externalHostsIn(stripped).sort(), ['cdn.evil.test', 'images.unsplash.com']);
+    const cssSample = `/* https://ignored.example.com */ @font-face { src: url("https://fonts.gstatic.com/x.woff2"); }`;
+    assert.deepEqual(externalHostsIn(stripComments(cssSample, 'sample.css')), ['fonts.gstatic.com']);
+});
 
 test('index.html carries a Content-Security-Policy that pins image sources', () => {
     const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
