@@ -40,6 +40,7 @@ interface AppState {
     planReady: boolean;
     groceryReady: boolean;
     groceryLoadedOnce: boolean;
+    settingsError: string | null;
     planError: string | null;
     groceryError: string | null;
     error: string | null;
@@ -65,6 +66,7 @@ const initialState: AppState = {
     planReady: false,
     groceryReady: false,
     groceryLoadedOnce: false,
+    settingsError: null,
     planError: null,
     groceryError: null,
     error: null,
@@ -103,6 +105,7 @@ type Action =
     | { type: 'START_INITIAL_DATA_LOAD' }
     | { type: 'SET_INITIAL_LOADING'; payload: boolean }
     | { type: 'SET_USER_SETTINGS'; payload: UserSettings }
+    | { type: 'SET_SETTINGS_ERROR'; payload: string | null }
     | { type: 'MERGE_USER_SETTINGS'; payload: Partial<UserSettings> }
     | { type: 'SET_ACTIVE_PLAN'; payload: MealPlan | null }
     | { type: 'SET_PLAN_ERROR'; payload: string | null }
@@ -144,6 +147,7 @@ function appReducer(state: AppState, action: Action): AppState {
                 ...state,
                 ...next,
                 groceryLoadedOnce: false,
+                settingsError: null,
                 activePlan: null,
                 groceryItems: [],
                 error: null,
@@ -155,7 +159,14 @@ function appReducer(state: AppState, action: Action): AppState {
             return {
                 ...state,
                 userSettings: action.payload,
+                settingsError: null,
                 error: !state.planError && !state.groceryError ? null : state.error,
+            };
+        case 'SET_SETTINGS_ERROR':
+            return {
+                ...state,
+                settingsError: action.payload,
+                loading: { ...state.loading, initial: false },
             };
         case 'MERGE_USER_SETTINGS':
             return {
@@ -173,7 +184,7 @@ function appReducer(state: AppState, action: Action): AppState {
                 activePlan: action.payload,
                 planReady: true,
                 planError: null,
-                error: state.userSettings && !state.groceryError ? null : state.error,
+                error: state.userSettings && !state.settingsError && !state.groceryError ? null : state.error,
                 loading: { ...state.loading, plan: false },
             };
         case 'SET_PLAN_ERROR': {
@@ -190,7 +201,7 @@ function appReducer(state: AppState, action: Action): AppState {
                 groceryReady: true,
                 groceryLoadedOnce: true,
                 groceryError: null,
-                error: state.userSettings && !state.planError ? null : state.error,
+                error: state.userSettings && !state.settingsError && !state.planError ? null : state.error,
                 loading: { ...state.loading, grocery: false },
             };
         case 'SET_GROCERY_ERROR': {
@@ -283,6 +294,7 @@ interface AppContextType extends AppState {
     updateSettings: (settings: Partial<UserSettings>) => Promise<void>;
     saveCheckIn: (data: userService.WeightCheckIn) => Promise<void>;
     retrySavedData: () => void;
+    retrySettingsReconcile: () => void;
     setDraftPlan: (plan: MealPlan | null, options?: PlanDraftOptions) => void;
     confirmPlan: (plan: MealPlan, replacement?: SavedPlanVersion | null) => Promise<MealPlan | null>;
 }
@@ -709,29 +721,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
                     dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
                     return;
                 }
-                if (!initErrorRef.current) {
-                    needsCrossSessionSettingsReconcileRef.current = false;
-                    dispatch({ type: 'SET_USER_SETTINGS', payload: userService.createDefaultUserSettings() });
-                    dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
-                    return;
-                }
+                // Never synthesize onboarding defaults from a missing settings record
+                // during cross-session reconciliation; preserve existing settings and
+                // keep recovery visible until authoritative verification succeeds.
                 dispatch({
-                    type: 'SET_ERROR',
-                    payload: "Some saved data did not load. You can keep using the app and retry from the affected page.",
+                    type: 'SET_SETTINGS_ERROR',
+                    payload: 'We could not verify your latest saved settings. Retry to sync your account.',
                 });
-                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
             })
             .catch((error) => {
                 if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
                 if (!isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
                 console.error('Failed to reconcile committed settings from prior session', error);
                 dispatch({
-                    type: 'SET_ERROR',
-                    payload: "Some saved data did not load. You can keep using the app and retry from the affected page.",
+                    type: 'SET_SETTINGS_ERROR',
+                    payload: 'We could not refresh your latest saved settings. Retry to sync your account.',
                 });
-                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
             });
     }, []);
+
+    const retrySettingsReconcile = useCallback(() => {
+        if (!user || sessionRef.current !== user) return;
+        startCrossSessionSettingsReconcile(user.uid, storeSessionRef.current);
+    }, [user, startCrossSessionSettingsReconcile]);
 
     // Reconcile when a settings or weight check-in write started in a prior
     // session (e.g. `A -> pending save -> sign out -> A`) finishes committing
@@ -1200,6 +1212,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updateSettings,
         saveCheckIn,
         retrySavedData,
+        retrySettingsReconcile,
     }), [
         state,
         refreshPlan,
@@ -1216,6 +1229,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updateSettings,
         saveCheckIn,
         retrySavedData,
+        retrySettingsReconcile,
     ]);
 
     return (

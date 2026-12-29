@@ -1412,6 +1412,7 @@ test('behavioral (R9 P2-1 & P2-2): failed cross-session reconciliation releases 
         readGate: null as ReturnType<typeof deferred<void>> | null,
         failServerRead: false,
         forceCacheRead: false,
+        returnMissingSettingsOnServer: false,
     };
     Object.assign(globalThis, { [key]: harnessState });
 
@@ -1419,18 +1420,21 @@ test('behavioral (R9 P2-1 & P2-2): failed cross-session reconciliation releases 
         const s = globalThis[${JSON.stringify(key)}];
         export class Timestamp { constructor(sec, ns) { this.seconds = sec; this.nanoseconds = ns; } static now() { return new Timestamp(1, 0); } }
         export async function getDoc(uid) {
+            const cur = s.docs.get(uid);
             if (s.readGate) {
                 const gate = s.readGate;
                 s.readGate = null;
                 await gate.promise;
             }
-            const cur = s.docs.get(uid);
             if (!cur) return { exists: () => false, data: () => undefined, metadata: { fromCache: false, hasPendingWrites: false } };
             if (s.forceCacheRead) return { ...cur, metadata: { fromCache: true, hasPendingWrites: false } };
             return cur;
         }
         export async function getDocFromServer(uid) {
             if (s.failServerRead) throw new Error('offline server settings read failed');
+            if (s.returnMissingSettingsOnServer) {
+                return { exists: () => true, data: () => ({}), metadata: { fromCache: false, hasPendingWrites: false } };
+            }
             return s.committedDocs.get(uid) ?? { exists: () => false, data: () => undefined, metadata: { fromCache: false, hasPendingWrites: false } };
         }
         export async function setDoc(uid, payload) {
@@ -1627,14 +1631,30 @@ test('behavioral (R9 P2-1 & P2-2): failed cross-session reconciliation releases 
         await drain();
         assert.equal(inst!.latestValue.loading.initial, false, 'failed reconciliation during init must release loading.initial');
         assert.equal(inst!.latestValue.userSettings, null);
-        assert.ok(inst!.latestValue.error, 'failed reconciliation during init must surface recoverable store error');
-        // Retry Saved Data recovers cleanly to 2,444 kcal and clears error.
+        assert.ok(inst!.latestValue.settingsError, 'failed reconciliation during init must surface recoverable settingsError');
+        // Retry Saved Data recovers cleanly to 2,444 kcal and clears settingsError.
         inst!.latestValue.retrySavedData();
         await drain();
         assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2444);
-        assert.equal(inst!.latestValue.error, null);
+        assert.equal(inst!.latestValue.settingsError, null);
 
-        // 2. P2-1 after initialization: failed reconciliation surfaces recoverable error (non-null).
+        // Compile real SavedDataGate so we verify the actual visible recovery UI!
+        const appLines = readFileSync(resolve('src/app/App.tsx'), 'utf8').split('\n');
+        const gateStart = appLines.findIndex(l => l.startsWith('function SavedDataGate()'));
+        const gateEnd = appLines.findIndex((l, idx) => idx > gateStart && l.startsWith('function AppRoutes()'));
+        const gateSource = ts.transpileModule(appLines.slice(gateStart, gateEnd).join('\n'), {
+            compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React },
+            fileName: 'SavedDataGate.tsx',
+        }).outputText;
+        const renderSavedDataGate = () => {
+            const factory = new Function('useAuth', 'useAppStore', 'Outlet', 'React', `${gateSource}; return SavedDataGate();`);
+            const Outlet = () => createElement('div', null, 'app-outlet');
+            return renderToStaticMarkup(factory(() => authState, () => inst!.latestValue, Outlet, { createElement, Fragment: ({ children }: { children?: unknown }) => children }));
+        };
+
+        // 2. R10 P2-1 after initialization: failed reconciliation sets dedicated settingsError,
+        //    renders visible Retry Settings Sync banner in SavedDataGate, is NOT cleared by an
+        //    unrelated plan refresh, and recovers cleanly to 2,444 kcal when retried.
         const initialAfter = snap({ dailyCalorieTarget: 2100, onboardingCompleted: true });
         harnessState.docs.set('u-after', initialAfter);
         harnessState.committedDocs.set('u-after', initialAfter);
@@ -1656,7 +1676,53 @@ test('behavioral (R9 P2-1 & P2-2): failed cross-session reconciliation releases 
         harnessState.forceCacheRead = false;
         harnessState.failServerRead = false;
         assert.equal(inst!.latestValue.loading.initial, false);
-        assert.ok(inst!.latestValue.error, 'failed reconciliation after init must surface store error instead of staying silent');
+        assert.ok(inst!.latestValue.settingsError, 'failed reconciliation after init must set dedicated settingsError');
+        assert.match(renderSavedDataGate(), /Retry Settings Sync/);
+
+        // Unrelated successful plan refresh MUST NOT clear settingsError!
+        await inst!.latestValue.refreshPlan();
+        await drain();
+        assert.ok(inst!.latestValue.settingsError, 'unrelated plan refresh must not clear settingsError');
+        assert.match(renderSavedDataGate(), /Retry Settings Sync/);
+
+        // Clicking Retry Settings Sync recovers authoritative 2,444 kcal and clears the banner.
+        inst!.latestValue.retrySettingsReconcile();
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2444);
+        assert.equal(inst!.latestValue.settingsError, null);
+        assert.doesNotMatch(renderSavedDataGate(), /Retry Settings Sync/);
+
+        // 2b. R10 P2-2: Missing settings record during cross-session reconciliation MUST NOT
+        //     publish onboarding defaults (0 kcal / onboardingCompleted: false); it preserves
+        //     the returning account's settings and exposes visible Retry Settings Sync.
+        const initialMissing = snap({ dailyCalorieTarget: 2100, onboardingCompleted: true });
+        harnessState.docs.set('u-missing', initialMissing);
+        harnessState.committedDocs.set('u-missing', initialMissing);
+        switchTo({ uid: 'u-missing' });
+        await drain();
+        const gateMissing = deferred<void>();
+        harnessState.pendingSaveGate = gateMissing;
+        const writeMissing = inst!.latestValue.updateSettings({ dailyCalorieTarget: 2444 }).catch(() => {});
+        await drain();
+        switchTo(null);
+        await drain();
+        switchTo({ uid: 'u-missing' });
+        await drain();
+        harnessState.forceCacheRead = true;
+        harnessState.returnMissingSettingsOnServer = true;
+        gateMissing.resolve();
+        await writeMissing;
+        await drain();
+        harnessState.forceCacheRead = false;
+        harnessState.returnMissingSettingsOnServer = false;
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2100, 'missing settings on reconciliation must preserve existing settings');
+        assert.equal(inst!.latestValue.userSettings?.onboardingCompleted, true, 'missing settings on reconciliation must never reopen onboarding');
+        assert.ok(inst!.latestValue.settingsError);
+        assert.match(renderSavedDataGate(), /Retry Settings Sync/);
+        inst!.latestValue.retrySettingsReconcile();
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2444);
+        assert.equal(inst!.latestValue.settingsError, null);
 
         // 3. P2-2 partial bottle-size save during pending cross-session reconciliation preserves
         //    BOTH the earlier committed 2,444-kcal target (+ goalHistory) AND bottleSize: 600.
