@@ -2,6 +2,13 @@ import type { Recipe } from '../recipeService';
 
 export type RecipeCacheCompleteness = 'complete' | 'partial';
 
+export type RecipeCacheChangeReason = 'update' | 'invalidate' | 'empty-partial';
+
+export type RecipeCacheListener = (
+    entry: RecipeCacheEntry | null,
+    reason: RecipeCacheChangeReason,
+) => void;
+
 export interface RecipeCacheEntry {
     uid: string;
     recipes: Recipe[];
@@ -116,8 +123,8 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
     const confirmedRecords = new Map<string, Recipe>();
     /** Unacknowledged deleteDoc operations for the current session; prevents premature authoritative replacement. */
     const pendingDeletes = new Map<string, number>();
-    /** Account-scoped subscribers notified whenever cached entries are updated or mutated. */
-    const subscribers = new Map<string, Set<(entry: RecipeCacheEntry | null) => void>>();
+    /** Account-scoped subscribers notified whenever cached entries are updated or invalidated. */
+    const subscribers = new Map<string, Set<RecipeCacheListener>>();
     let generation = 0;
     let inFlight: {
         uid: string;
@@ -126,13 +133,13 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         promise: Promise<RecipeLoadResult>;
     } | null = null;
 
-    function notifySubscribers(uid: string): void {
+    function notifySubscribers(uid: string, reason: RecipeCacheChangeReason = 'update'): void {
         const listeners = subscribers.get(uid);
         if (!listeners || listeners.size === 0) return;
         const snapshot = getCached(uid);
         for (const listener of [...listeners]) {
             try {
-                listener(snapshot);
+                listener(snapshot, reason);
             } catch (error) {
                 console.error('Recipe cache subscriber failed:', error);
             }
@@ -141,7 +148,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
 
     function subscribe(
         uid: string,
-        listener: (entry: RecipeCacheEntry | null) => void,
+        listener: RecipeCacheListener,
     ): () => void {
         if (!uid) return () => {};
         let listeners = subscribers.get(uid);
@@ -182,6 +189,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
     function invalidate(uid?: string, expectedSession?: number): void {
         if (expectedSession !== undefined && sessionId !== expectedSession) return;
         if (uid && activeUid !== null && activeUid !== uid) return;
+        const targetUid = uid ?? entry?.uid ?? activeUid;
         generation += 1;
         if (entry && (!uid || entry.uid === uid)) {
             // Mark stale so the next view still renders immediately while revalidating,
@@ -190,6 +198,9 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         }
         if (inFlight && (!uid || inFlight.uid === uid)) {
             inFlight = null;
+        }
+        if (targetUid) {
+            notifySubscribers(targetUid, 'invalidate');
         }
     }
 
@@ -231,12 +242,20 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         }
         confirmedRecords.delete(recipeId);
         if (!entry || entry.uid !== uid) return;
+        const remaining = entry.recipes.filter((recipe) => recipe.id !== recipeId);
+        if (remaining.length === 0 && entry.completeness !== 'complete') {
+            // Removing the last visible recipe from an incomplete cache cannot confirm
+            // an empty library; clear the partial entry so mounted consumers revalidate.
+            entry = null;
+            notifySubscribers(uid, 'empty-partial');
+            return;
+        }
         entry = {
             ...entry,
-            recipes: entry.recipes.filter((recipe) => recipe.id !== recipeId),
+            recipes: remaining,
             generation,
         };
-        notifySubscribers(uid);
+        notifySubscribers(uid, 'update');
     }
 
     /**
@@ -463,7 +482,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 if (sessionId !== startSession || activeUid !== uid) {
                     throw new RecipeCacheCancelledError();
                 }
-                if (generation !== startGeneration && entry && entry.uid === uid && !entry.stale) {
+                if (generation !== startGeneration && isFresh(uid) && entry) {
                     return {
                         recipes: entry.recipes,
                         completeness: entry.completeness,
@@ -481,8 +500,10 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
 
             // Same account mutated locally while this read was in flight:
             // never overwrite the cache AND never return obsolete pre-mutation data.
+            // Require true freshness (including TTL) before accepting the cached list;
+            // an expired cache that received a patch must still retry to pick up server changes.
             if (generation !== startGeneration) {
-                if (entry && entry.uid === uid && !entry.stale && pendingDeletes.size === 0) {
+                if (isFresh(uid) && entry) {
                     return {
                         recipes: entry.recipes,
                         completeness: entry.completeness,
@@ -576,12 +597,20 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 if (confirmedEmptyAttempted) {
                     throw new Error('Could not confirm recipe library from server.');
                 }
-                const rawServerCheck = await deps.confirmEmptyFromServer(uid);
+                let rawServerCheck: Recipe[] | RecipeFetchResponse;
+                try {
+                    rawServerCheck = await deps.confirmEmptyFromServer(uid);
+                } catch (error) {
+                    if (sessionId !== startSession || activeUid !== uid) {
+                        throw new RecipeCacheCancelledError();
+                    }
+                    throw error;
+                }
                 if (sessionId !== startSession || activeUid !== uid) {
                     throw new RecipeCacheCancelledError();
                 }
                 if (generation !== startGeneration) {
-                    if (entry && entry.uid === uid && !entry.stale && pendingDeletes.size === 0) {
+                    if (isFresh(uid) && entry) {
                         return {
                             recipes: entry.recipes,
                             completeness: entry.completeness,

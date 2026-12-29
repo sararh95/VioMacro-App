@@ -10,19 +10,21 @@ import { useAppStore } from '../../app/providers/store';
 import { createAiCallableRequestId } from '../../services/aiSpendService';
 import { plannedMealCount } from '../meal-planning/lib/cook-day';
 import {
+    applyOptimisticFavorites,
     deleteRecipeAsset,
     getCachedRecipes,
     getRecipeCacheSession,
     isRecipeCacheCancelledError,
     isRecipeCacheFresh,
     loadCachedRecipes,
+    startOptimisticFavorite,
+    subscribeOptimisticFavorites,
     subscribeRecipeCache,
     updateRecipe,
     deleteRecipe,
     uploadRecipeAsset,
     type Recipe,
 } from './recipeService';
-import { createFavoriteTracker } from './lib/favorite-tracker';
 import { countRecipesByFolder, filterLibraryRecipes } from './lib/recipe-grid-filter';
 import { batchBehavior } from './card-view/portions';
 import RecipeForm from './components/RecipeForm';
@@ -188,9 +190,8 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const [loadAttempt, setLoadAttempt] = useState(0);
     const lastHandledLoadAttemptRef = useRef(0);
     const activeUidRef = useRef<string | null>(user?.uid ?? null);
-    const favoriteTrackerRef = useRef(createFavoriteTracker());
     const applyPendingFavorites = useCallback(
-        (list: Recipe[]): Recipe[] => favoriteTrackerRef.current.apply(list),
+        (list: Recipe[]): Recipe[] => applyOptimisticFavorites(list),
         [],
     );
     const [isCardImportOpen, setIsCardImportOpen] = useState(false);
@@ -561,9 +562,6 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     // AUD-050 / AUD-015: reset state on account change and ignore cancelled reads.
     useEffect(() => {
         const nextUid = user?.uid ?? null;
-        if (nextUid !== activeUidRef.current) {
-            favoriteTrackerRef.current.clear();
-        }
         activeUidRef.current = nextUid;
         if (!user) {
             setRecipes([]);
@@ -574,11 +572,42 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         let cancelled = false;
         const uid = user.uid;
         const startSession = getRecipeCacheSession();
-        const unsubscribe = subscribeRecipeCache(uid, (nextEntry) => {
-            if (cancelled || !nextEntry) return;
+        const unsubscribe = subscribeRecipeCache(uid, (nextEntry, reason) => {
+            if (cancelled) return;
+            if (reason === 'empty-partial') {
+                // Deleting the last visible recipe from an incomplete cache cannot
+                // confirm an empty library; revalidate against the server.
+                setLoadAttempt(attempt => attempt + 1);
+                return;
+            }
+            if (reason === 'invalidate') {
+                if (!nextEntry || nextEntry.recipes.length === 0) {
+                    setLoadAttempt(attempt => attempt + 1);
+                    return;
+                }
+                void loadCachedRecipes(uid, { forceRefresh: true, expectedSession: getRecipeCacheSession() })
+                    .then((result) => {
+                        if (cancelled) return;
+                        setRecipes(applyPendingFavorites(result.recipes));
+                        setLoadError(false);
+                    })
+                    .catch((error) => {
+                        if (cancelled || isRecipeCacheCancelledError(error)) return;
+                        console.warn('Revalidation after recipe cache invalidation failed:', error);
+                    });
+                return;
+            }
+            if (!nextEntry) return;
             setRecipes(applyPendingFavorites(nextEntry.recipes));
             setLoadError(false);
             setLoading(false);
+        });
+        const unsubscribeFavorites = subscribeOptimisticFavorites(() => {
+            if (cancelled) return;
+            const latest = getCachedRecipes(uid);
+            if (latest) {
+                setRecipes(applyPendingFavorites(latest.recipes));
+            }
         });
         const cached = getCachedRecipes(uid);
         const freshCache = isRecipeCacheFresh(uid);
@@ -594,6 +623,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                 return () => {
                     cancelled = true;
                     unsubscribe();
+                    unsubscribeFavorites();
                 };
             }
 
@@ -612,6 +642,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             return () => {
                 cancelled = true;
                 unsubscribe();
+                unsubscribeFavorites();
             };
         }
 
@@ -652,6 +683,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         return () => {
             cancelled = true;
             unsubscribe();
+            unsubscribeFavorites();
         };
     }, [user, loadAttempt, applyPendingFavorites]);
 
@@ -667,7 +699,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             setAiResults(prev => prev ? prev.map(r => (r.id === recipeId ? { ...r, isFavorite: value } : r)) : prev);
         };
 
-        const tracked = favoriteTrackerRef.current.start(recipeId, currentFavorite, newFavoriteStatus);
+        const tracked = startOptimisticFavorite(recipeId, currentFavorite, newFavoriteStatus);
         applyFavorite(tracked.value);
 
         // AUD-075: this used to consult the demo recipe list to decide whether

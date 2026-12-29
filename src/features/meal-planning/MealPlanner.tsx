@@ -450,8 +450,13 @@ function MealPlannerScreen() {
         setUserRecipes(cached ? cached.recipes : []);
         setLoadingUserRecipes(false);
         setUserRecipesError(null);
-        const unsubscribe = subscribeRecipeCache(user.uid, (nextEntry) => {
-            if (!nextEntry || activeRecipeUidRef.current !== user.uid) return;
+        const unsubscribe = subscribeRecipeCache(user.uid, (nextEntry, reason) => {
+            if (activeRecipeUidRef.current !== user.uid) return;
+            if (reason === 'empty-partial') {
+                setUserRecipes([]);
+                return;
+            }
+            if (!nextEntry) return;
             setUserRecipes(nextEntry.recipes);
             setUserRecipesError(null);
         });
@@ -481,7 +486,7 @@ function MealPlannerScreen() {
             return { status: 'ok', recipes: cached.recipes };
         }
 
-        if (cached && !forceRefresh) {
+        if (cached && cached.recipes.length > 0 && !forceRefresh) {
             setUserRecipes(cached.recipes);
             setUserRecipesError(null);
         } else {

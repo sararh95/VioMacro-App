@@ -46,8 +46,30 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
         let cancelled = false;
         const uid = user.uid;
         const startSession = getRecipeCacheSession();
-        const unsubscribe = subscribeRecipeCache(uid, (nextEntry) => {
-            if (cancelled || !nextEntry) return;
+        const unsubscribe = subscribeRecipeCache(uid, (nextEntry, reason) => {
+            if (cancelled) return;
+            if (reason === 'empty-partial') {
+                setReloadToken(token => token + 1);
+                return;
+            }
+            if (reason === 'invalidate') {
+                if (!nextEntry || nextEntry.recipes.length === 0) {
+                    setReloadToken(token => token + 1);
+                    return;
+                }
+                void loadCachedRecipes(uid, { forceRefresh: true, expectedSession: getRecipeCacheSession() })
+                    .then((result) => {
+                        if (cancelled) return;
+                        setRecipes(result.recipes);
+                        setLoadError(null);
+                    })
+                    .catch((err) => {
+                        if (cancelled || isRecipeCacheCancelledError(err)) return;
+                        console.warn('Picker revalidation after cache invalidation failed:', err);
+                    });
+                return;
+            }
+            if (!nextEntry) return;
             setRecipes(nextEntry.recipes);
             setLoadError(null);
             setLoading(false);

@@ -9,6 +9,17 @@ export function createFavoriteTracker() {
     type RecipeQueue = { confirmed: boolean; writes: PendingWrite[] };
 
     const queues = new Map<string, RecipeQueue>();
+    const listeners = new Set<() => void>();
+
+    function notify(): void {
+        for (const listener of [...listeners]) {
+            try {
+                listener();
+            } catch (error) {
+                console.error('Favorite tracker subscriber failed:', error);
+            }
+        }
+    }
 
     function computeValue(queue: RecipeQueue): boolean {
         return queue.writes.reduce(
@@ -45,6 +56,7 @@ export function createFavoriteTracker() {
                 if (targetQueue.writes.length === 0 && queues.get(recipeId) === targetQueue) {
                     queues.delete(recipeId);
                 }
+                notify();
                 return next;
             },
         };
@@ -59,9 +71,14 @@ export function createFavoriteTracker() {
         });
     }
 
+    function subscribe(listener: () => void): () => void {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+    }
+
     function clear(): void {
         queues.clear();
     }
 
-    return { start, apply, clear };
+    return { start, apply, subscribe, clear };
 }

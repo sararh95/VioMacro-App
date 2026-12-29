@@ -10,8 +10,10 @@ import {
     isRecipeCacheCancelledError,
     RecipeCacheCancelledError,
     type RecipeCacheEntry,
+    type RecipeCacheListener,
     type RecipeLoadResult,
 } from './lib/recipe-cache';
+import { createFavoriteTracker } from './lib/favorite-tracker';
 import { registerRecipeCacheClear } from './lib/recipe-cache-registry';
 
 export { buildRecipeAssetMetadata, isRecipeCacheCancelledError, RECIPE_ASSET_CACHE_CONTROL };
@@ -199,7 +201,11 @@ const sharedRecipeCache = createRecipeCache({
         return classifyRecipeSnapshotPage(confirmation);
     },
 });
-registerRecipeCacheClear(() => sharedRecipeCache.clear());
+const sharedFavoriteTracker = createFavoriteTracker();
+registerRecipeCacheClear(() => {
+    sharedRecipeCache.clear();
+    sharedFavoriteTracker.clear();
+});
 
 export function getCachedRecipes(userId: string): RecipeCacheEntry | null {
     return sharedRecipeCache.getCached(userId);
@@ -230,13 +236,30 @@ export function upsertCachedRecipe(userId: string, recipe: Recipe, expectedSessi
 
 export function clearRecipeCache(): void {
     sharedRecipeCache.clear();
+    sharedFavoriteTracker.clear();
 }
 
 export function subscribeRecipeCache(
     userId: string,
-    listener: (entry: RecipeCacheEntry | null) => void,
+    listener: RecipeCacheListener,
 ): () => void {
     return sharedRecipeCache.subscribe(userId, listener);
+}
+
+export function startOptimisticFavorite(
+    recipeId: string,
+    currentValue: boolean,
+    nextValue: boolean,
+): { value: boolean; settle: (accepted: boolean) => boolean } {
+    return sharedFavoriteTracker.start(recipeId, currentValue, nextValue);
+}
+
+export function applyOptimisticFavorites<T extends { id?: string; isFavorite?: boolean }>(recipes: T[]): T[] {
+    return sharedFavoriteTracker.apply(recipes);
+}
+
+export function subscribeOptimisticFavorites(listener: () => void): () => void {
+    return sharedFavoriteTracker.subscribe(listener);
 }
 
 export async function getRecipe(userId: string, recipeId: string): Promise<Recipe | null> {
