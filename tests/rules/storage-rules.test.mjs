@@ -12,6 +12,7 @@ import {
   connectStorageEmulator,
   deleteObject,
   getBytes,
+  getMetadata,
   getStorage,
   ref,
   uploadString,
@@ -65,9 +66,13 @@ describe('Storage rules: recipe assets', () => {
     const owner = await signInNewUser('owner');
     const imageRef = ref(owner.storage, `users/${owner.uid}/recipes/${randomUUID()}.png`);
 
-    await uploadString(imageRef, 'hello-image', 'raw', { contentType: 'image/png' });
-    const bytes = await getBytes(imageRef);
+    await uploadString(imageRef, 'hello-image', 'raw', {
+      contentType: 'image/png',
+      cacheControl: 'private, max-age=3600',
+    });
+    const [bytes, metadata] = await Promise.all([getBytes(imageRef), getMetadata(imageRef)]);
     assert.equal(Buffer.from(bytes).toString('utf8'), 'hello-image');
+    assert.equal(metadata.cacheControl, 'private, max-age=3600');
     await deleteObject(imageRef);
   });
 

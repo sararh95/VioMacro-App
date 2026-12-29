@@ -1,5 +1,13 @@
 # VioMacro QA Ledger
 
+## 2026-12-28 Speed PR 3: Lazy recipe grid photos, memoized recipe filtering, and Storage cache headers
+
+Speed Wave 1, PR 3 (Hosting only; no rules, indexes, existing Storage data or Functions changes).
+
+- **Cause:** `RecipeThumb` rendered every `<img>` eagerly in the 127-recipe `RecipeLibrary` grid and `RecipePicker` modal (pulling up to 46.7 MB of recipe photos on open), `RecipeLibrary` recomputed all folder counts and filtered arrays on every render with unmemoized cards, `RecipePicker` filtered even while closed, and `uploadRecipeAsset` uploaded Storage objects without `Cache-Control` metadata.
+- **Change:** Added opt-in `lazy?: boolean` (default `false` so `RecipeForm`, `RecipeDetail`, `GuidedCooking`, and `GapSolverModal` stay eager) and `fetchPriority?: 'high' | 'low' | 'auto'` plus `decoding="async"` to `RecipeThumb.tsx` with `loading` emitted before `src`. Extracted pure `countRecipesByFolder`, `filterLibraryRecipes`, and `filterPickerRecipes` helpers in `src/features/recipes/lib/recipe-grid-filter.ts`; memoized folder counts, filtered recipes (`useDeferredValue` + `useMemo`), and `React.memo` `RecipeLibraryCard` in `RecipeLibrary.tsx` (passing `lazy={index >= 6}` and `fetchPriority={index < 4 ? 'high' : undefined}`, keeping all cards in the DOM with zero virtualization); skipped closed-modal filtering and added `lazy={index >= 6}` in `RecipePicker.tsx`; added `buildRecipeAssetMetadata` (`cacheControl: 'private, max-age=3600'` while preserving non-empty `contentType`) in `recipeService.ts`.
+- **Green:** `tests/unit/recipe-performance.test.ts`, `recipe-tint.test.ts`, `recipe-images.test.ts`, `tests/rules/storage-rules.test.mjs`, `eslint`, and `npm run build` verified locally; full CI (`check`, `rules`, `browser-public`, `browser-emulator 1..3`, `CodeQL`) runs on PR #43.
+
 ## 2026-12-28 Speed PR 2: Remove startup Recharts preload and add active-route preloading
 
 Speed Wave 1, PR 2 (Hosting only; no rules, indexes, Storage or Functions changes).

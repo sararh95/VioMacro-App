@@ -1,9 +1,8 @@
 import { getDoc, getDocs, addDoc, updateDoc, deleteDoc, query, where, orderBy, Timestamp, limit, startAfter, type QueryDocumentSnapshot } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { ref, uploadBytes, getDownloadURL, deleteObject, type StorageReference, type UploadMetadata } from 'firebase/storage';
 import { db, storage } from '../../services/firebase/firebase';
 import { recipeAssetStoragePath, recipeDoc, recipesCollection } from '../../services/firebase/paths';
 import { getDocsFromServer } from 'firebase/firestore';
-import type { StorageReference } from 'firebase/storage';
 
 export interface Ingredient {
     item: string;
@@ -298,6 +297,15 @@ async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: (
     await recordDeleted;
 }
 
+export const RECIPE_ASSET_CACHE_CONTROL = 'private, max-age=3600';
+
+export function buildRecipeAssetMetadata(file: Pick<File, 'type'>): UploadMetadata {
+    const contentType = file.type?.trim();
+    return contentType
+        ? { contentType, cacheControl: RECIPE_ASSET_CACHE_CONTROL }
+        : { cacheControl: RECIPE_ASSET_CACHE_CONTROL };
+}
+
 // Upload Asset (Image or PDF)
 export async function uploadRecipeAsset(
     userId: string,
@@ -309,7 +317,7 @@ export async function uploadRecipeAsset(
         : recipeAssetStoragePath(userId, file.name);
     const storageRef = ref(storage, storagePath);
 
-    await uploadBytes(storageRef, file);
+    await uploadBytes(storageRef, file, buildRecipeAssetMetadata(file));
     namedUpload?.onUploaded(storagePath);
     const url = await getDownloadURL(storageRef);
 

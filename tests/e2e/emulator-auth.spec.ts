@@ -35,6 +35,7 @@ import {
 import {
   connectStorageEmulator,
   getDownloadURL,
+  getMetadata,
   getStorage,
   listAll,
   ref,
@@ -11970,5 +11971,106 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await inApp(page, '/plan');
     await settlePlanner(page);
     await showsGoals(page, { '2026-10-27': 2400, '2026-10-28': 1800, '2026-10-29': 1800 });
+  });
+});
+
+test.describe('Speed PR 3 lazy recipe photos and upload metadata', () => {
+  test('RecipeLibrary marks below-the-fold cards lazy, keeps detail eager, filters cleanly, and uploads photos with private 1h cacheControl', async ({ page }) => {
+    const { client, uid } = await g4Account(page, 1280, 'pr3-lazy-grid');
+    const failures = collectConsoleFailures(page);
+
+    const baseTime = Date.UTC(2026, 10, 1, 12, 0, 0);
+    for (let i = 0; i < 10; i++) {
+      const label = String(i).padStart(2, '0');
+      await setDoc(doc(client.db, 'users', uid, 'recipes', `pr3-recipe-${label}`), {
+        title: `PR3 Recipe ${label}`,
+        mealType: 'dinner',
+        calories: 450,
+        protein: 35,
+        carbs: 40,
+        fat: 14,
+        cookTime: 20,
+        servings: 2,
+        imageUrl: '/vite.svg',
+        tags: ['High Protein'],
+        folders: ['meal-prep'],
+        isFavorite: false,
+        source: 'created',
+        ingredients: [{ item: 'Chicken', quantity: '1', unit: 'lb' }],
+        instructions: [{ step: 'Cook until done.', timer: 0 }],
+        // Descending createdAt so PR3 Recipe 00..09 appear in ascending numeric order.
+        createdAt: Timestamp.fromMillis(baseTime - i * 1000),
+      });
+    }
+
+    await page.locator('aside a[href="/recipes"]').nth(1).click();
+    await expect(page).toHaveURL(/\/recipes$/);
+    await expect(page.getByRole('heading', { name: 'My Kitchen' })).toBeVisible();
+
+    const gridImgs = page.locator('[data-testid="recipe-library-page"] img[alt^="PR3 Recipe "]');
+    await expect(gridImgs).toHaveCount(10);
+
+    const attrs = await gridImgs.evaluateAll((nodes) =>
+      nodes.map((node) => ({
+        alt: node.getAttribute('alt'),
+        loading: node.getAttribute('loading'),
+        decoding: node.getAttribute('decoding'),
+        fetchPriority: node.getAttribute('fetchpriority'),
+      })),
+    );
+    expect(attrs).toHaveLength(10);
+    for (let i = 0; i < 10; i++) {
+      expect(attrs[i].alt).toBe(`PR3 Recipe ${String(i).padStart(2, '0')}`);
+      expect(attrs[i].decoding).toBe('async');
+      if (i < 6) {
+        expect(attrs[i].loading).toBeNull();
+      } else {
+        expect(attrs[i].loading).toBe('lazy');
+      }
+      if (i < 4) {
+        expect(attrs[i].fetchPriority).toBe('high');
+      } else {
+        expect(attrs[i].fetchPriority).toBeNull();
+      }
+    }
+
+    // Live search narrows the memoized grid cleanly and clears back to all 10 cards.
+    const searchInput = page.getByPlaceholder('Search recipes, ingredients...');
+    await searchInput.fill('PR3 Recipe 09');
+    await expect(gridImgs).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: 'PR3 Recipe 09' })).toBeVisible();
+
+    // Opening RecipeDetail renders an eager (non-lazy) photo.
+    await page.getByRole('heading', { name: 'PR3 Recipe 09' }).click();
+    const detailImg = page.locator('div.fixed img[alt="PR3 Recipe 09"]');
+    await expect(detailImg).toBeVisible();
+    expect(await detailImg.getAttribute('loading')).toBeNull();
+    await page.getByRole('button', { name: 'Close recipe details', exact: true }).click();
+
+    await searchInput.fill('');
+    await expect(gridImgs).toHaveCount(10);
+
+    // Uploading a recipe photo through RecipeForm sets private 1-hour Cache-Control metadata in Storage.
+    await page.getByRole('button', { name: 'New Recipe', exact: true }).click();
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    await page.locator('form input[type="file"][accept="image/*"]').setInputFiles({
+      name: 'pr3-cache-test.png',
+      mimeType: 'image/png',
+      buffer: tinyPng,
+    });
+    const previewImg = page.locator('form img').first();
+    await expect(previewImg).toBeVisible();
+    expect(await previewImg.getAttribute('loading')).toBeNull();
+
+    const uploaded = await listAll(ref(client.storage, `users/${uid}/recipes`));
+    expect(uploaded.items.length).toBeGreaterThanOrEqual(1);
+    const meta = await getMetadata(uploaded.items[0]);
+    expect(meta.contentType).toBe('image/png');
+    expect(meta.cacheControl).toBe('private, max-age=3600');
+
+    expect(failures).toEqual([]);
   });
 });
