@@ -235,7 +235,12 @@ export default function ShoppingList() {
 
                 {/* Categories */}
                 <div className="space-y-6">
-                    {items.length === 0 && isGroceryReady && (
+                    {items.length === 0 && isGroceryReady && storeLoading.grocery && (
+                        <div role="status" className="text-center py-12 text-text-secondary">
+                            Refreshing your grocery list…
+                        </div>
+                    )}
+                    {items.length === 0 && isGroceryReady && !storeLoading.grocery && (
                         <div className="text-center py-12 text-text-secondary">
                             <span className="material-symbols-outlined text-4xl mb-2">shopping_basket</span>
                             <p>Your grocery list is empty. Add items to get started!</p>

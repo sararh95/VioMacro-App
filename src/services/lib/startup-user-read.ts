@@ -32,6 +32,7 @@ export function createStartupUserDocHandoff<TResult = Record<string, unknown> | 
         sessionId: number;
         promise: Promise<TResult>;
         settledAt: number | null;
+        failed: boolean;
     } | null = null;
 
     function getSession(): number {
@@ -58,13 +59,16 @@ export function createStartupUserDocHandoff<TResult = Record<string, unknown> | 
             sessionId: startSession,
             promise,
             settledAt: null as number | null,
+            failed: false,
         };
         handoff = entry;
 
-        // Expiry applies only after settlement so a slow in-flight initialization
-        // (including its fallback transaction) never expires while still owning
-        // the authoritative settings result. Rejections clear immediately so
-        // Retry Saved Data always reads fresh.
+        // Expiry applies only after successful settlement so a slow in-flight
+        // initialization never expires while owning authoritative settings.
+        // A rejected initialization stays available for one-shot consumption
+        // by a delayed `getUserSettings` call (preventing an independent read
+        // from publishing onboarding defaults after init failure) and is
+        // immediately cleared once consumed or replaced by a retry.
         void promise.then(
             () => {
                 if (handoff === entry) {
@@ -73,7 +77,8 @@ export function createStartupUserDocHandoff<TResult = Record<string, unknown> | 
             },
             () => {
                 if (handoff === entry) {
-                    handoff = null;
+                    entry.failed = true;
+                    entry.settledAt = now();
                 }
             },
         );
@@ -87,7 +92,7 @@ export function createStartupUserDocHandoff<TResult = Record<string, unknown> | 
             current &&
             current.uid === uid &&
             current.sessionId === sessionId &&
-            (current.settledAt === null || now() - current.settledAt < ttlMs)
+            (current.failed || current.settledAt === null || now() - current.settledAt < ttlMs)
         ) {
             handoff = null;
             return current.promise;

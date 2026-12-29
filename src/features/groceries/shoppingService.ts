@@ -168,11 +168,11 @@ export async function replaceGeneratedGroceryItems(
 
     const groceryRef = groceryItemsCollection(db, userId);
     // Retain the existing refresh scope: generated items from all weeks only.
-    // Manual and legacy items without a source are never part of replacement.
+    // Always verify against the server so neither confirmed nor unconfirmed
+    // replacements can act on a stale/partial cache snapshot and leave another
+    // week's generated items behind.
     const generatedQuery = query(groceryRef, where('source', '==', 'generated'));
-    const existing = options?.allowReplaceOtherWeeks === false
-        ? await getDocsFromServer(generatedQuery)
-        : await getDocs(generatedQuery);
+    const existing = await getDocsFromServer(generatedQuery);
     if (
         options?.allowReplaceOtherWeeks === false &&
         existing.docs.some(snapshot => snapshot.data().mealPlanId !== options.currentPlanId)

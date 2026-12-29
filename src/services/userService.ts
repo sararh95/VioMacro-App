@@ -1,4 +1,4 @@
-import { getDoc, setDoc, Timestamp, query, orderBy, getDocs, runTransaction, increment, limit, writeBatch } from 'firebase/firestore';
+import { getDoc, getDocFromServer, setDoc, Timestamp, query, orderBy, getDocs, runTransaction, increment, limit, writeBatch } from 'firebase/firestore';
 import { db } from './firebase/firebase';
 import { toLocalDateKey } from '../shared/date-utils';
 import { dailyMetricDoc, userDoc, weightHistoryCollection } from './firebase/paths';
@@ -101,7 +101,10 @@ export async function getUserSettings(userId: string): Promise<UserSettings | nu
     const settings = await startupUserDocHandoff.consumeOrReadForSettings(
         userId,
         async () => {
-            const snapshot = await getDoc(settingsRef);
+            let snapshot = await getDoc(settingsRef);
+            if (snapshot.metadata?.fromCache) {
+                snapshot = await getDocFromServer(settingsRef);
+            }
             if (!snapshot.exists()) return null;
             const rawSettings = snapshot.data()?.settings;
             return isSettingsRecord(rawSettings) ? rawSettings : null;
@@ -260,10 +263,15 @@ export async function initializeUser(userId: string, email: string | null): Prom
     // transaction) with a single application deadline so a stalled transaction
     // can never trap SavedDataGate on Loading forever or expose onboarding defaults.
     await startupUserDocHandoff.beginInitRead(userId, () => withInitReadTimeout((async () => {
-        // Fast path for returning accounts: read once and share the authoritative
-        // settings with `getUserSettings` so startup avoids a duplicate user-doc
-        // read AND skips an unnecessary transaction when settings already exist.
-        const existing = await getDoc(userRef);
+        // Fast path for returning accounts: read once and verify against the
+        // server if Firestore returned a cache-only snapshot, then share the
+        // authoritative settings with `getUserSettings` so startup avoids a
+        // duplicate user-doc read AND skips an unnecessary transaction when
+        // server-backed settings already exist.
+        let existing = await getDoc(userRef);
+        if (existing.metadata?.fromCache) {
+            existing = await getDocFromServer(userRef);
+        }
         if (existing.exists() && isSettingsRecord(existing.data()?.settings)) {
             return existing.data()!.settings as Record<string, unknown>;
         }

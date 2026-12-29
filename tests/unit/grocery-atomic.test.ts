@@ -744,7 +744,17 @@ test('PR 5 GA3: server-verified replacement scope catches hidden item #501 after
     assert.deepEqual(hCrossTab.snapshot(), beforeCrossTab);
     assert.deepEqual(hCrossTab.state.commits, []);
 
-    // 4. Confirmed replacement (allowReplaceOtherWeeks: true) proceeds cleanly.
+    // 4. Confirmed replacement (allowReplaceOtherWeeks: true) also requires a server-backed
+    //    generated-item snapshot so partial cache cannot leave an older week's item behind.
+    hCrossTab.state.failServerRead = true;
+    await assert.rejects(
+        hCrossTab.generate(plan(), { allowReplaceOtherWeeks: true }),
+        /server grocery read failed/,
+    );
+    assert.deepEqual(hCrossTab.snapshot(), beforeCrossTab);
+    assert.deepEqual(hCrossTab.state.commits, []);
+
+    hCrossTab.state.failServerRead = false;
     const confirmed = await hCrossTab.generate(plan(), { allowReplaceOtherWeeks: true });
     assert.equal(confirmed.success, true);
     assert.equal(hCrossTab.state.records.has('other-tab-gen'), false);

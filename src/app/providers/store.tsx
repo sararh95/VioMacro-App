@@ -284,11 +284,14 @@ type OwnPlanVersion = VerifiedPlan & {
 
 // --- Provider ---
 export function AppProvider({ children }: { children: ReactNode }) {
-    const { user } = useAuth();
+    const { user, initError, initRecoveryVersion } = useAuth();
     const [state, dispatch] = useReducer(appReducer, initialState);
     const [loadAttempt, setLoadAttempt] = useState(0);
     const sessionRef = useRef(user);
     sessionRef.current = user;
+    const initErrorRef = useRef(initError);
+    initErrorRef.current = initError;
+    const prevRecoveryVersionRef = useRef(initRecoveryVersion ?? 0);
     const storeSessionRef = useRef(0);
     const planReadSeqRef = useRef(0);
     const groceryReadSeqRef = useRef(0);
@@ -536,10 +539,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         // 1. User Settings unlocks SavedDataGate as soon as it resolves without
         //    waiting for activePlan or groceryItems. Every dispatch checks `cancelled`
-        //    independently (AUD-015) and failed reads never synthesize onboarding defaults.
+        //    independently (AUD-015) and failed reads (or missing reads while
+        //    account initialization failed) never synthesize onboarding defaults.
         void withTimeout(userService.getUserSettings(uid), 'Settings load')
             .then((settings) => {
                 if (cancelled || storeSessionRef.current !== startSession) return;
+                if (!settings && initErrorRef.current) {
+                    reportPartialLoadError();
+                    dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+                    return;
+                }
                 dispatch({
                     type: 'SET_USER_SETTINGS',
                     payload: settings ?? userService.createDefaultUserSettings(),
@@ -610,6 +619,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
         };
     }, [user, loadAttempt]);
+
+    // When `Retry setup` recovers after an initialization error, reconcile the
+    // store's userSettings from the authoritative initialization result so a
+    // returning account can never stay on missing/default settings.
+    useEffect(() => {
+        const nextVersion = initRecoveryVersion ?? 0;
+        if (nextVersion === prevRecoveryVersionRef.current) return;
+        prevRecoveryVersionRef.current = nextVersion;
+        if (!user) return;
+
+        let cancelled = false;
+        const uid = user.uid;
+        const startSession = storeSessionRef.current;
+        void withTimeout(userService.getUserSettings(uid), 'Settings load')
+            .then((settings) => {
+                if (cancelled || storeSessionRef.current !== startSession) return;
+                if (settings) {
+                    dispatch({ type: 'SET_USER_SETTINGS', payload: settings });
+                }
+                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            })
+            .catch((error) => {
+                if (cancelled || storeSessionRef.current !== startSession) return;
+                console.error('Failed to reconcile settings after setup recovery', error);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [initRecoveryVersion, user]);
 
     // Actions
     // AUD-017: this refused to run without an existing plan and refetched by
@@ -843,6 +882,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         try {
             await trackSave(shoppingService.addGroceryItem(user.uid, item));
+            if (sessionRef.current === user) {
+                // Mark unverified until the post-write refresh returns so
+                // ShoppingList never shows a false empty state and GA3 waits.
+                dispatch({ type: 'SET_GROCERY_UNVERIFIED' });
+            }
             await refreshGrocery();
             return true;
         } catch (err) {
@@ -887,6 +931,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         try {
             await trackSave(shoppingService.clearCheckedItems(user.uid));
+            if (sessionRef.current === user) {
+                dispatch({ type: 'SET_GROCERY_UNVERIFIED' });
+            }
             await refreshGrocery();
             return true;
         } catch (err) {

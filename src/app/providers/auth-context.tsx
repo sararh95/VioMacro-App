@@ -21,6 +21,8 @@ interface AuthContextType {
     initializing: boolean;
     /** AUD-012: set when account setup failed, so the app can say so. */
     initError: string | null;
+    /** Bumped whenever `retryInitialize` succeeds so `AppProvider` reconciles settings. */
+    initRecoveryVersion: number;
     retryInitialize: (options?: { blockOutlet?: boolean }) => Promise<void>;
     signInWithGoogle: () => Promise<void>;
     signInWithEmail: (email: string, pass: string) => Promise<void>;
@@ -38,6 +40,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [loading, setLoading] = useState(true);
     const [initializing, setInitializing] = useState(false);
     const [initError, setInitError] = useState<string | null>(null);
+    const [initRecoveryVersion, setInitRecoveryVersion] = useState(0);
     const authSeqRef = useRef(0);
     const initOpSeqRef = useRef(0);
     const inFlightInitRef = useRef<{ seq: number; uid: string; opSeq: number; promise: Promise<void> } | null>(null);
@@ -56,7 +59,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const runAccountInitialization = useCallback((
         targetUser: User,
         startSeq: number,
-        options: { blockOutlet: boolean; failureMessage: string },
+        options: { blockOutlet: boolean; failureMessage: string; isRetry?: boolean },
     ): Promise<void> => {
         const targetUid = targetUser.uid;
         if (options.blockOutlet) {
@@ -77,6 +80,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 await initializeUser(targetUid, targetUser.email);
                 if (authSeqRef.current === startSeq && initOpSeqRef.current === opSeq) {
                     setInitError(null);
+                    if (options.isRetry) {
+                        setInitRecoveryVersion((version) => version + 1);
+                    }
                 }
             } catch (error) {
                 console.error('Error initializing user:', error);
@@ -156,6 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await runAccountInitialization(current, authSeqRef.current, {
             blockOutlet: options?.blockOutlet === true,
             failureMessage: 'Setup is still failing. Check your connection and try again.',
+            isRetry: true,
         });
     }, [runAccountInitialization]);
 
@@ -177,6 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         initializing,
         initError,
+        initRecoveryVersion,
         retryInitialize,
         signInWithGoogle,
         signInWithEmail,
@@ -191,6 +199,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         initializing,
         initError,
+        initRecoveryVersion,
         profileVersion,
         retryInitialize,
         signInWithGoogle,

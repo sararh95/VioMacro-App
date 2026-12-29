@@ -214,8 +214,11 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
     const txGate = deferred<void>();
     const harnessState = {
         getDocReads: 0,
+        serverDocReads: 0,
         transactions: 0,
-        preliminarySnapshot: { exists: () => true, data: () => ({ settings: { dailyCalorieTarget: 2100, onboardingCompleted: true } }) } as { exists: () => boolean; data: () => Record<string, unknown> | undefined },
+        preliminarySnapshot: { exists: () => true, metadata: { fromCache: false }, data: () => ({ settings: { dailyCalorieTarget: 2100, onboardingCompleted: true } }) } as { exists: () => boolean; metadata?: { fromCache: boolean }; data: () => Record<string, unknown> | undefined },
+        serverSnapshot: { exists: () => true, metadata: { fromCache: false }, data: () => ({ settings: { dailyCalorieTarget: 2250, onboardingCompleted: true } }) } as { exists: () => boolean; metadata?: { fromCache: boolean }; data: () => Record<string, unknown> | undefined },
+        failServerDoc: false,
         txSnapshot: { exists: () => true, data: () => ({ settings: { dailyCalorieTarget: 2250, onboardingCompleted: true } }) } as { exists: () => boolean; data: () => Record<string, unknown> | undefined },
         txWrites: [] as unknown[],
         waitForTxGate: false,
@@ -227,6 +230,11 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
         const s = globalThis[${JSON.stringify(key)}];
         export const Timestamp = { now: () => ({ seconds: 1, nanoseconds: 0 }) };
         export async function getDoc() { s.getDocReads += 1; return s.preliminarySnapshot; }
+        export async function getDocFromServer() {
+            s.serverDocReads += 1;
+            if (s.failServerDoc) throw new Error('offline user server read failed');
+            return s.serverSnapshot;
+        }
         export async function setDoc() {}
         export async function getDocs() { return { docs: [] }; }
         export const query = (...args) => args;
@@ -257,13 +265,40 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
 
     const { initializeUser, getUserSettings } = await import(userServiceMod);
 
-    // 1. Returning account fast path: 1 getDoc, 0 transactions.
+    // 1. Returning account fast path (server-backed): 1 getDoc, 0 getDocFromServer, 0 transactions.
     const fastInit = initializeUser('user-returning', 'r@example.com');
     const fastSettings = getUserSettings('user-returning');
     await fastInit;
     assert.deepEqual(await fastSettings, { dailyCalorieTarget: 2100, onboardingCompleted: true });
     assert.equal(harnessState.getDocReads, 1);
+    assert.equal(harnessState.serverDocReads, 0);
     assert.equal(harnessState.transactions, 0);
+
+    // 1b. Finding 2 (R5): Cache-only user settings (fromCache: true) MUST be verified via
+    //     getDocFromServer before accepting initialization, and reject if server is unreachable.
+    harnessState.preliminarySnapshot = {
+        exists: () => true,
+        metadata: { fromCache: true },
+        data: () => ({ settings: { dailyCalorieTarget: 0, onboardingCompleted: false } }),
+    };
+    harnessState.serverSnapshot = {
+        exists: () => true,
+        metadata: { fromCache: false },
+        data: () => ({ settings: { dailyCalorieTarget: 2250, onboardingCompleted: true } }),
+    };
+    const cachedInit = initializeUser('user-cached', 'c@example.com');
+    const cachedSettings = await getUserSettings('user-cached');
+    await cachedInit;
+    assert.deepEqual(cachedSettings, { dailyCalorieTarget: 2250, onboardingCompleted: true });
+    assert.equal(harnessState.serverDocReads, 1);
+
+    harnessState.failServerDoc = true;
+    await assert.rejects(initializeUser('user-cached-offline', 'co@example.com'), /offline user server read failed/);
+    // Finding 1 (R5): A delayed getUserSettings call after failed initialization consumes
+    // the failed handoff once and rejects instead of reading independently and returning null.
+    await assert.rejects(getUserSettings('user-cached-offline'), /offline user server read failed/);
+    harnessState.failServerDoc = false;
+    harnessState.preliminarySnapshot = { exists: () => false, metadata: { fromCache: false }, data: () => undefined };
 
     // 2. Preliminary getDoc reports missing, while runTransaction discovers an existing
     //    completed 2,250-kcal profile. getUserSettings MUST wait for the transaction
@@ -341,6 +376,29 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
         await freshInit;
         assert.deepEqual(freshSettings, { dailyCalorieTarget: 2400, onboardingCompleted: true });
         stalledTx.resolve();
+
+        // 5. Finding 1 (R5): If initializeUser times out BEFORE getUserSettings is even invoked,
+        //    the delayed getUserSettings consumes the failed handoff once and rejects (never
+        //    issuing a competing read that could publish onboarding defaults), and a subsequent
+        //    retry reads fresh.
+        const delayedTx = deferred<void>();
+        harnessState.waitForTxGate = true;
+        harnessState.txGate = delayedTx;
+        const delayedInit = initializeUser('user-delayed-consumer', 'dc@example.com');
+        await new Promise((r) => origSetTimeout(r, 15));
+        scheduled[scheduled.length - 1]();
+        await assert.rejects(delayedInit, /Account setup timed out/);
+
+        // Delayed store effect arrives AFTER init already failed: must receive the rejection.
+        await assert.rejects(getUserSettings('user-delayed-consumer'), /Account setup timed out/);
+
+        // Now user retries -> reads fresh and succeeds with authoritative 2,400-kcal settings.
+        harnessState.waitForTxGate = false;
+        const afterRetryInit = initializeUser('user-delayed-consumer', 'dc@example.com');
+        const afterRetrySettings = await getUserSettings('user-delayed-consumer');
+        await afterRetryInit;
+        assert.deepEqual(afterRetrySettings, { dailyCalorieTarget: 2400, onboardingCompleted: true });
+        delayedTx.resolve();
     } finally {
         Object.assign(globalThis, { setTimeout: origSetTimeout, clearTimeout: origClearTimeout });
     }
@@ -889,6 +947,18 @@ test('behavioral (Finding 4 & Grocery header): ShoppingList stays usable on unve
     assert.match(failedRefreshEmptyHtml, /Could not load your grocery list/);
     assert.match(failedRefreshEmptyHtml, /Retry Grocery List/);
     assert.doesNotMatch(failedRefreshEmptyHtml, /Your grocery list is empty/);
+
+    // 3b. Finding 4 (R5): Pending post-write refresh on an empty list MUST suppress
+    //     the definitive empty-list message while refreshing.
+    storeState.groceryLoadedOnce = true;
+    storeState.groceryReady = true;
+    storeState.groceryError = null;
+    storeState.loading = { initial: false, plan: false, grocery: true };
+    storeState.groceryItems = [];
+    const pendingRefreshEmptyHtml = render();
+    assert.match(pendingRefreshEmptyHtml, /Refreshing your grocery list/);
+    assert.doesNotMatch(pendingRefreshEmptyHtml, /Your grocery list is empty/);
+    storeState.loading = { initial: false, plan: false, grocery: false };
 
     // 4. Failed plan refresh while an older activePlan exists: shows Weekly plan unavailable
     //    and NEVER renders "0 meals planned".
