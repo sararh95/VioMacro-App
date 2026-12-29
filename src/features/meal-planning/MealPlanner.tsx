@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
-import { getCachedRecipes, getRecipe, isRecipeCacheCancelledError, isRecipeCacheFresh, loadCachedRecipes, type Recipe } from '../recipes/recipeService';
+import { getCachedRecipes, getRecipe, getRecipeCacheSession, isRecipeCacheCancelledError, isRecipeCacheFresh, loadCachedRecipes, subscribeRecipeCache, type Recipe } from '../recipes/recipeService';
 import { batchBehavior } from '../recipes/card-view/portions';
 import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
 import { createEmptyPlan } from './lib/plan-generator';
@@ -450,7 +450,13 @@ function MealPlannerScreen() {
         setUserRecipes(cached ? cached.recipes : []);
         setLoadingUserRecipes(false);
         setUserRecipesError(null);
+        const unsubscribe = subscribeRecipeCache(user.uid, (nextEntry) => {
+            if (!nextEntry || activeRecipeUidRef.current !== user.uid) return;
+            setUserRecipes(nextEntry.recipes);
+            setUserRecipesError(null);
+        });
         return () => {
+            unsubscribe();
             recipeSessionRef.current += 1;
             activeRecipeUidRef.current = null;
             isGeneratingPlanRef.current = false;
@@ -483,8 +489,12 @@ function MealPlannerScreen() {
             setUserRecipesError(null);
         }
 
+        const cacheSession = getRecipeCacheSession();
         try {
-            const { recipes } = await loadCachedRecipes(uid, { forceRefresh: forceRefresh || Boolean(cached) });
+            const { recipes } = await loadCachedRecipes(uid, {
+                forceRefresh: forceRefresh || Boolean(cached),
+                expectedSession: cacheSession,
+            });
             if (!isCurrentSession()) return { status: 'cancelled' };
             setUserRecipes(recipes);
             setUserRecipesError(null);

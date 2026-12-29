@@ -8,6 +8,7 @@ import {
     classifyRecipeSnapshotPage,
     createRecipeCache,
     isRecipeCacheCancelledError,
+    RecipeCacheCancelledError,
     type RecipeCacheEntry,
     type RecipeLoadResult,
 } from './lib/recipe-cache';
@@ -231,6 +232,13 @@ export function clearRecipeCache(): void {
     sharedRecipeCache.clear();
 }
 
+export function subscribeRecipeCache(
+    userId: string,
+    listener: (entry: RecipeCacheEntry | null) => void,
+): () => void {
+    return sharedRecipeCache.subscribe(userId, listener);
+}
+
 export async function getRecipe(userId: string, recipeId: string): Promise<Recipe | null> {
     const recipeRef = recipeDoc(db, userId, recipeId);
     const snapshot = await getDoc(recipeRef);
@@ -348,6 +356,7 @@ async function usedByAnotherRecipe(userId: string, recipeId: string, file: Stora
  * delete had not started yet, it never does, and every file is kept.
  */
 export async function deleteRecipe(userId: string, recipeId: string): Promise<void> {
+    const startSession = sharedRecipeCache.getSession();
     let gaveUp = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
@@ -356,10 +365,15 @@ export async function deleteRecipe(userId: string, recipeId: string): Promise<vo
             reject(new Error('The server did not confirm the recipe delete in time.'));
         }, DELETE_CONFIRM_TIMEOUT_MS);
     });
-    await Promise.race([deleteRecordThenFiles(userId, recipeId, () => gaveUp), deadline]).finally(() => clearTimeout(timer));
+    await Promise.race([deleteRecordThenFiles(userId, recipeId, () => gaveUp, startSession), deadline]).finally(() => clearTimeout(timer));
 }
 
-async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: () => boolean): Promise<void> {
+async function deleteRecordThenFiles(
+    userId: string,
+    recipeId: string,
+    gaveUp: () => boolean,
+    startSession: number,
+): Promise<void> {
     const recipeRef = recipeDoc(db, userId, recipeId);
     const data = (await getDoc(recipeRef)).data() ?? {};
 
@@ -378,15 +392,17 @@ async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: (
         if (!(await usedByAnotherRecipe(userId, recipeId, file, urls))) unshared.push(file);
     }
 
-    // 2. If the deadline has passed, the user was already told the delete is
-    //    unconfirmed. Delete nothing; the record and every file stay.
+    // 2. If the deadline has passed or the user switched accounts while checks
+    //    were running, abandon the delete before touching the cache or Firestore.
     if (gaveUp()) return;
+    if (sharedRecipeCache.getSession() !== startSession) {
+        throw new RecipeCacheCancelledError('Your sign-in changed before the recipe delete started.');
+    }
 
     // 3. Delete the record first. Files deleted before it could not be brought
     //    back when the record delete then failed. Track the unacknowledged delete
     //    in the cache so a concurrent query omitting the doc cannot treat the
     //    collection as complete before Firestore confirms or rejects the delete.
-    const startSession = sharedRecipeCache.getSession();
     const finishDelete = sharedRecipeCache.beginDelete(userId, recipeId, startSession);
     const recordDeleted = deleteDoc(recipeRef);
 

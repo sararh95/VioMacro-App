@@ -16,11 +16,13 @@ import {
     isRecipeCacheCancelledError,
     isRecipeCacheFresh,
     loadCachedRecipes,
+    subscribeRecipeCache,
     updateRecipe,
     deleteRecipe,
     uploadRecipeAsset,
     type Recipe,
 } from './recipeService';
+import { createFavoriteTracker } from './lib/favorite-tracker';
 import { countRecipesByFolder, filterLibraryRecipes } from './lib/recipe-grid-filter';
 import { batchBehavior } from './card-view/portions';
 import RecipeForm from './components/RecipeForm';
@@ -186,17 +188,11 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const [loadAttempt, setLoadAttempt] = useState(0);
     const lastHandledLoadAttemptRef = useRef(0);
     const activeUidRef = useRef<string | null>(user?.uid ?? null);
-    const activeSessionRef = useRef<number>(getRecipeCacheSession());
-    const pendingFavoritesRef = useRef<Map<string, { value: boolean; seq: number }>>(new Map());
-    const favoriteSeqRef = useRef(0);
-    const applyPendingFavorites = useCallback((list: Recipe[]): Recipe[] => {
-        if (pendingFavoritesRef.current.size === 0) return list;
-        return list.map((recipe) => {
-            if (!recipe.id) return recipe;
-            const pending = pendingFavoritesRef.current.get(recipe.id);
-            return pending ? { ...recipe, isFavorite: pending.value } : recipe;
-        });
-    }, []);
+    const favoriteTrackerRef = useRef(createFavoriteTracker());
+    const applyPendingFavorites = useCallback(
+        (list: Recipe[]): Recipe[] => favoriteTrackerRef.current.apply(list),
+        [],
+    );
     const [isCardImportOpen, setIsCardImportOpen] = useState(false);
     const [wasCardImportOpened, setWasCardImportOpened] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
@@ -441,8 +437,8 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         // get canonical server ordering and immediately update other views.
         if (!user) return;
         const uid = user.uid;
+        if (uid !== activeUidRef.current) return;
         const startSession = getRecipeCacheSession();
-        if (uid !== activeUidRef.current || startSession !== activeSessionRef.current) return;
         const cachedBeforeRefresh = getCachedRecipes(uid);
         if (cachedBeforeRefresh) {
             setRecipes(applyPendingFavorites(cachedBeforeRefresh.recipes));
@@ -519,6 +515,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             setIsDeleteModalOpen(false);
             setRecipeToDelete(null);
         } catch (error) {
+            if (isRecipeCacheCancelledError(error)) return;
             console.error('Failed to delete recipe:', error);
             // G-A: a delete the server never confirmed may still land later, so
             // this says what is known rather than claiming it failed.
@@ -558,15 +555,16 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     // Effect to trigger keyword search when AI search is off
     // Existing loading logic...
 
-    // Load recipes through the shared account-scoped memory cache.
+    // Load recipes through the shared account-scoped memory cache and subscribe
+    // to cache updates so acknowledged offline creates/edits/deletes reconcile
+    // immediately even after navigating away and remounting within the TTL window.
     // AUD-050 / AUD-015: reset state on account change and ignore cancelled reads.
     useEffect(() => {
         const nextUid = user?.uid ?? null;
         if (nextUid !== activeUidRef.current) {
-            pendingFavoritesRef.current.clear();
+            favoriteTrackerRef.current.clear();
         }
         activeUidRef.current = nextUid;
-        activeSessionRef.current = getRecipeCacheSession();
         if (!user) {
             setRecipes([]);
             setLoading(false);
@@ -575,7 +573,13 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         }
         let cancelled = false;
         const uid = user.uid;
-        const startSession = activeSessionRef.current;
+        const startSession = getRecipeCacheSession();
+        const unsubscribe = subscribeRecipeCache(uid, (nextEntry) => {
+            if (cancelled || !nextEntry) return;
+            setRecipes(applyPendingFavorites(nextEntry.recipes));
+            setLoadError(false);
+            setLoading(false);
+        });
         const cached = getCachedRecipes(uid);
         const freshCache = isRecipeCacheFresh(uid);
         const forceRefresh = loadAttempt !== lastHandledLoadAttemptRef.current;
@@ -587,7 +591,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             setLoading(false);
 
             if (freshCache) {
-                return () => { cancelled = true; };
+                return () => {
+                    cancelled = true;
+                    unsubscribe();
+                };
             }
 
             // Stale or partial populated cache: show cached list immediately and refresh quietly.
@@ -602,7 +609,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                     if (cancelled || isRecipeCacheCancelledError(error)) return;
                     console.warn('Background recipe refresh failed; keeping cached library:', error);
                 });
-            return () => { cancelled = true; };
+            return () => {
+                cancelled = true;
+                unsubscribe();
+            };
         }
 
         const hasPopulatedCache = Boolean(cached && cached.recipes.length > 0);
@@ -639,7 +649,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         }
         void loadRecipes();
 
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            unsubscribe();
+        };
     }, [user, loadAttempt, applyPendingFavorites]);
 
     const toggleFavorite = useCallback(async (recipe: Recipe) => {
@@ -647,16 +660,15 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         const uid = user.uid;
         const startSession = getRecipeCacheSession();
         const recipeId = recipe.id;
-        const previousFavorite = recipe.isFavorite;
-        const newFavoriteStatus = !previousFavorite;
-        const seq = ++favoriteSeqRef.current;
-        const applyFavorite = (value: boolean | undefined) => {
+        const currentFavorite = Boolean(recipe.isFavorite);
+        const newFavoriteStatus = !currentFavorite;
+        const applyFavorite = (value: boolean) => {
             setRecipes(prev => prev.map(r => (r.id === recipeId ? { ...r, isFavorite: value } : r)));
             setAiResults(prev => prev ? prev.map(r => (r.id === recipeId ? { ...r, isFavorite: value } : r)) : prev);
         };
 
-        pendingFavoritesRef.current.set(recipeId, { value: newFavoriteStatus, seq });
-        applyFavorite(newFavoriteStatus);
+        const tracked = favoriteTrackerRef.current.start(recipeId, currentFavorite, newFavoriteStatus);
+        applyFavorite(tracked.value);
 
         // AUD-075: this used to consult the demo recipe list to decide whether
         // to persist. Every recipe in the library is now a real one.
@@ -665,20 +677,16 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         // unhandled rejection surfaced as a raw console error.
         try {
             await trackSave(updateRecipe(uid, recipeId, { isFavorite: newFavoriteStatus }));
-            if (pendingFavoritesRef.current.get(recipeId)?.seq === seq) {
-                pendingFavoritesRef.current.delete(recipeId);
-                if (uid === activeUidRef.current && getRecipeCacheSession() === startSession) {
-                    applyFavorite(newFavoriteStatus);
-                }
+            const nextValue = tracked.settle(true);
+            if (uid === activeUidRef.current && getRecipeCacheSession() === startSession) {
+                applyFavorite(nextValue);
             }
         } catch (error) {
             console.error('Failed to update favourite', error);
-            if (pendingFavoritesRef.current.get(recipeId)?.seq === seq) {
-                pendingFavoritesRef.current.delete(recipeId);
-                if (uid === activeUidRef.current && getRecipeCacheSession() === startSession) {
-                    applyFavorite(previousFavorite);
-                    setActionError('Could not save that favourite. Please try again.');
-                }
+            const rolledBack = tracked.settle(false);
+            if (uid === activeUidRef.current && getRecipeCacheSession() === startSession) {
+                applyFavorite(rolledBack);
+                setActionError('Could not save that favourite. Please try again.');
             }
         }
     }, [user]);

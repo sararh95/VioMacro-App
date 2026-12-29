@@ -116,6 +116,8 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
     const confirmedRecords = new Map<string, Recipe>();
     /** Unacknowledged deleteDoc operations for the current session; prevents premature authoritative replacement. */
     const pendingDeletes = new Map<string, number>();
+    /** Account-scoped subscribers notified whenever cached entries are updated or mutated. */
+    const subscribers = new Map<string, Set<(entry: RecipeCacheEntry | null) => void>>();
     let generation = 0;
     let inFlight: {
         uid: string;
@@ -123,6 +125,38 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         generation: number;
         promise: Promise<RecipeLoadResult>;
     } | null = null;
+
+    function notifySubscribers(uid: string): void {
+        const listeners = subscribers.get(uid);
+        if (!listeners || listeners.size === 0) return;
+        const snapshot = getCached(uid);
+        for (const listener of [...listeners]) {
+            try {
+                listener(snapshot);
+            } catch (error) {
+                console.error('Recipe cache subscriber failed:', error);
+            }
+        }
+    }
+
+    function subscribe(
+        uid: string,
+        listener: (entry: RecipeCacheEntry | null) => void,
+    ): () => void {
+        if (!uid) return () => {};
+        let listeners = subscribers.get(uid);
+        if (!listeners) {
+            listeners = new Set();
+            subscribers.set(uid, listeners);
+        }
+        listeners.add(listener);
+        return () => {
+            const set = subscribers.get(uid);
+            if (!set) return;
+            set.delete(listener);
+            if (set.size === 0) subscribers.delete(uid);
+        };
+    }
 
     function getCached(uid: string): RecipeCacheEntry | null {
         if (!uid || !entry || entry.uid !== uid) return null;
@@ -184,6 +218,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             recipes: changed ? nextRecipes : entry.recipes,
             generation,
         };
+        if (changed) notifySubscribers(uid);
     }
 
     function removeRecipe(uid: string, recipeId: string, expectedSession?: number): void {
@@ -201,6 +236,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             recipes: entry.recipes.filter((recipe) => recipe.id !== recipeId),
             generation,
         };
+        notifySubscribers(uid);
     }
 
     /**
@@ -275,6 +311,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 generation,
                 updatedAt: 0,
             };
+            notifySubscribers(uid);
             return;
         }
         const exists = entry.recipes.some((existing) => existing.id === recipe.id);
@@ -287,6 +324,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             stale: true,
             generation,
         };
+        notifySubscribers(uid);
     }
 
     async function loadAttempt(
@@ -454,7 +492,8 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 if (retriesRemaining > 0) {
                     return loadAttempt(uid, true, retriesRemaining - 1, startSession);
                 }
-                throw new RecipeCacheCancelledError('Recipe cache read was superseded by newer local changes.');
+                // Retry exhaustion is a retryable sync error, NOT an auth cancellation.
+                throw new Error('Could not finish loading recipes after concurrent updates. Please try again.');
             }
 
             // Never perform authoritative replacement while any delete is unacknowledged.
@@ -476,6 +515,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                     generation: startGeneration,
                     updatedAt: now(),
                 };
+                notifySubscribers(uid);
                 return { recipes, completeness: 'complete', fromCache: false };
             }
 
@@ -529,9 +569,10 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 }
             }
 
-            // Pending-only cold read (e.g. offline snapshot containing only an uncommitted creation):
+            // Pending-only read with no usable cached recipes (cold OR stale empty cache):
             // never report an unconfirmed empty library to consumers; verify against the server or fail.
-            if (merged.length === 0 && !(entry && entry.uid === uid)) {
+            const hasUsableCachedRecipes = Boolean(entry && entry.uid === uid && entry.recipes.length > 0);
+            if (merged.length === 0 && !hasUsableCachedRecipes) {
                 if (confirmedEmptyAttempted) {
                     throw new Error('Could not confirm recipe library from server.');
                 }
@@ -550,7 +591,8 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                     if (retriesRemaining > 0) {
                         return loadAttempt(uid, true, retriesRemaining - 1, startSession);
                     }
-                    throw new RecipeCacheCancelledError('Recipe cache read was superseded by newer local changes.');
+                    // Retry exhaustion is a retryable sync error, NOT an auth cancellation.
+                    throw new Error('Could not finish loading recipes after concurrent updates. Please try again.');
                 }
                 const checkDocs = Array.isArray(rawServerCheck) ? rawServerCheck : rawServerCheck.recipes;
                 const checkFromCache = !Array.isArray(rawServerCheck) && rawServerCheck.fromCache === true;
@@ -585,7 +627,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                     ? 'complete'
                     : 'partial';
 
-            if (merged.length > 0 || (entry && entry.uid === uid)) {
+            if (merged.length > 0 || hasUsableCachedRecipes) {
                 entry = {
                     uid,
                     recipes: merged,
@@ -594,6 +636,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                     generation: startGeneration,
                     updatedAt: entry && entry.uid === uid ? entry.updatedAt : now(),
                 };
+                notifySubscribers(uid);
             }
 
             return {
@@ -631,6 +674,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         getSession,
         isFresh,
         load,
+        subscribe,
         invalidate,
         clear,
         patchRecipe,

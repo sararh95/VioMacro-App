@@ -4,9 +4,11 @@ import { Link } from 'react-router-dom';
 import {
     type Recipe,
     getCachedRecipes,
+    getRecipeCacheSession,
     isRecipeCacheCancelledError,
     isRecipeCacheFresh,
     loadCachedRecipes,
+    subscribeRecipeCache,
 } from '../recipeService';
 import { filterPickerRecipes } from '../lib/recipe-grid-filter';
 import { useAuth } from '../../../app/providers/auth-context';
@@ -43,6 +45,13 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
         if (!isOpen) return;
         let cancelled = false;
         const uid = user.uid;
+        const startSession = getRecipeCacheSession();
+        const unsubscribe = subscribeRecipeCache(uid, (nextEntry) => {
+            if (cancelled || !nextEntry) return;
+            setRecipes(nextEntry.recipes);
+            setLoadError(null);
+            setLoading(false);
+        });
         const cached = getCachedRecipes(uid);
         const freshCache = isRecipeCacheFresh(uid);
         const forceRefresh = reloadToken !== lastHandledReloadTokenRef.current;
@@ -54,10 +63,13 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
             setLoading(false);
 
             if (freshCache) {
-                return () => { cancelled = true; };
+                return () => {
+                    cancelled = true;
+                    unsubscribe();
+                };
             }
 
-            void loadCachedRecipes(uid, { forceRefresh: true })
+            void loadCachedRecipes(uid, { forceRefresh: true, expectedSession: startSession })
                 .then((result) => {
                     if (cancelled) return;
                     setRecipes(result.recipes);
@@ -67,27 +79,42 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
                     if (cancelled || isRecipeCacheCancelledError(err)) return;
                     console.warn('Background picker recipe refresh failed; keeping cached list:', err);
                 });
-            return () => { cancelled = true; };
+            return () => {
+                cancelled = true;
+                unsubscribe();
+            };
         }
 
         async function load() {
             setLoading(true);
             setLoadError(null);
             try {
-                const { recipes: all } = await loadCachedRecipes(uid, { forceRefresh: forceRefresh || Boolean(cached) });
+                const { recipes: all } = await loadCachedRecipes(uid, {
+                    forceRefresh: forceRefresh || Boolean(cached),
+                    expectedSession: startSession,
+                });
                 if (cancelled) return;
                 setRecipes(all);
             } catch (err) {
                 if (cancelled || isRecipeCacheCancelledError(err)) return;
                 console.error('Failed to load recipes for picker', err);
-                setRecipes([]);
-                setLoadError('We could not load your recipes. Please try again.');
+                const latestCached = getCachedRecipes(uid);
+                if (latestCached && latestCached.recipes.length > 0) {
+                    setRecipes(latestCached.recipes);
+                    setLoadError(null);
+                } else {
+                    setRecipes([]);
+                    setLoadError('We could not load your recipes. Please try again.');
+                }
             } finally {
                 if (!cancelled) setLoading(false);
             }
         }
         void load();
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            unsubscribe();
+        };
     }, [isOpen, user, reloadToken]);
 
     const deferredSearchTerm = useDeferredValue(searchTerm);

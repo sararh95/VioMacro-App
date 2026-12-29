@@ -8,6 +8,7 @@ import {
     DEFAULT_RECIPE_CACHE_TTL_MS,
     isRecipeCacheCancelledError,
 } from '../../src/features/recipes/lib/recipe-cache.ts';
+import { createFavoriteTracker } from '../../src/features/recipes/lib/favorite-tracker.ts';
 import type { Recipe } from '../../src/features/recipes/recipeService.ts';
 
 function makeRecipe(id: string, title: string, overrides: Partial<Recipe> = {}): Recipe {
@@ -496,6 +497,91 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.equal(serverCheckCalls, 1, 'pending-only cold read must verify against server before reporting empty');
     assert.equal(pendingOnlyOfflineCache.getCached('user-a'), null);
 
+    // 5m. Stale/expired empty cache + offline pending-only snapshot MUST STILL verify against server and reject.
+    let staleEmptyMode: 'server-empty' | 'offline-pending-only' = 'server-empty';
+    let staleEmptyServerChecks = 0;
+    const staleEmptyPendingCache = createRecipeCache({
+        fetchAll: async () => {
+            if (staleEmptyMode === 'server-empty') {
+                return { recipes: [], fromCache: false };
+            }
+            return classifyRecipeSnapshotPage({
+                metadata: { fromCache: true, hasPendingWrites: true },
+                docs: [
+                    { id: 'pending-only', metadata: { hasPendingWrites: true }, data: () => ({ ...makeRecipe('pending-only', 'Pending Only') }) },
+                ],
+            });
+        },
+        confirmEmptyFromServer: async () => {
+            staleEmptyServerChecks += 1;
+            if (staleEmptyMode === 'server-empty') return [];
+            throw new Error('offline server confirmation failed');
+        },
+    });
+    const initialConfirmedEmpty = await staleEmptyPendingCache.load('user-a');
+    assert.deepEqual(initialConfirmedEmpty.recipes, []);
+    assert.equal(staleEmptyServerChecks, 1);
+    staleEmptyPendingCache.invalidate('user-a');
+    staleEmptyMode = 'offline-pending-only';
+    await assert.rejects(
+        staleEmptyPendingCache.load('user-a'),
+        /offline server confirmation failed/,
+        'stale empty cache must not bypass server confirmation on a pending-only offline snapshot',
+    );
+    assert.equal(staleEmptyServerChecks, 2);
+
+    // 5n. Account-scoped subscription notifies remounted consumers of acknowledged offline creates/edits/deletes
+    //     without leaking across accounts.
+    const subCache = createRecipeCache({
+        fetchAll: async () => ({ recipes: [makeRecipe('old', 'Old Recipe')], fromCache: false }),
+        confirmEmptyFromServer: async () => [],
+    });
+    await subCache.load('user-a');
+    const seenA: string[][] = [];
+    const seenB: string[][] = [];
+    const unsubA = subCache.subscribe('user-a', (e) => { if (e) seenA.push(e.recipes.map(r => r.id!)); });
+    const unsubB = subCache.subscribe('user-b', (e) => { if (e) seenB.push(e.recipes.map(r => r.id!)); });
+    subCache.upsertRecipe('user-a', makeRecipe('new-offline', 'Late Created'), subCache.getSession());
+    subCache.patchRecipe('user-a', 'old', { isFavorite: true }, subCache.getSession());
+    subCache.removeRecipe('user-a', 'old', subCache.getSession());
+    assert.deepEqual(seenA, [['new-offline', 'old'], ['new-offline', 'old'], ['new-offline']]);
+    assert.deepEqual(seenB, [], 'account B subscriber must never receive account A updates');
+    unsubA();
+    unsubB();
+
+    // 5o. Delayed delete from Account A after A->B switch cannot taint activeUid or break Account B's session.
+    const delayedDelCache = createRecipeCache({
+        fetchAll: async (uid) => ({ recipes: [makeRecipe(`${uid}-1`, `${uid} Dish`)], fromCache: false }),
+        confirmEmptyFromServer: async () => [],
+    });
+    const delSessionA = delayedDelCache.getSession();
+    delayedDelCache.clear(); // A -> B auth switch
+    const sessionBAfterSwitch = delayedDelCache.getSession();
+    const noopFinish = delayedDelCache.beginDelete('user-a', 'a-1', delSessionA);
+    noopFinish(false);
+    await delayedDelCache.load('user-b', { expectedSession: sessionBAfterSwitch });
+    assert.equal(delayedDelCache.getSession(), sessionBAfterSwitch, 'Account B session must not be bumped by stale A delete');
+    assert.deepEqual(delayedDelCache.getCached('user-b')?.recipes.map(r => r.id), ['user-b-1']);
+
+    // 5p. Exhausted mutation retries throw a retryable Error (NOT RecipeCacheCancelledError).
+    let exhaustFetches = 0;
+    const exhaustCache = createRecipeCache({
+        fetchAll: async () => {
+            exhaustFetches += 1;
+            const res = { recipes: [makeRecipe('r1', 'Saved Dish')], fromCache: false };
+            // Simulate concurrent mutation invalidating the cache during every attempt.
+            exhaustCache.invalidate('user-a');
+            return res;
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    await assert.rejects(
+        exhaustCache.load('user-a'),
+        (err) => err instanceof Error && !isRecipeCacheCancelledError(err),
+        'retry exhaustion must surface a retryable error instead of masquerading as auth cancellation',
+    );
+    assert.equal(exhaustFetches, 3, 'initial attempt + 2 retries');
+
     // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
     let serverEmptyConfirm: Recipe[] = [];
     let cacheRetryDocs: Recipe[] = [];
@@ -645,12 +731,47 @@ test('stale reads never return deleted/edited recipes to callers and cold accoun
     assert.equal(DEFAULT_RECIPE_CACHE_TTL_MS, 30_000);
 });
 
+test('favorite tracker preserves confirmed state across rapid multi-click rejections and background refreshes', () => {
+    const tracker = createFavoriteTracker();
+
+    // 1. Confirmed false -> click 1 (true) -> click 2 (false) -> BOTH reject -> returns confirmed false (never true!).
+    const w1 = tracker.start('r1', false, true);
+    assert.equal(w1.value, true);
+    const w2 = tracker.start('r1', true, false);
+    assert.equal(w2.value, false);
+    assert.equal(w1.settle(false), false);
+    assert.equal(w2.settle(false), false);
+
+    // 2. Out-of-order rejection: click 2 rejects before click 1, then click 1 rejects -> returns confirmed false.
+    const o1 = tracker.start('r1', false, true);
+    const o2 = tracker.start('r1', true, false);
+    assert.equal(o2.settle(false), true, 'while click 1 is still pending, its optimistic true stands');
+    assert.equal(o1.settle(false), false, 'once click 1 also rejects, returns confirmed false');
+
+    // 3. Click 1 succeeds, click 2 rejects -> settles to confirmed true.
+    const m1 = tracker.start('r1', false, true);
+    const m2 = tracker.start('r1', true, false);
+    assert.equal(m1.settle(true), false);
+    assert.equal(m2.settle(false), true);
+
+    // 4. Background refresh arriving while favorite toggle is pending preserves optimistic true.
+    const bg = tracker.start('r1', false, true);
+    const refreshed = tracker.apply([makeRecipe('r1', 'Pasta', { isFavorite: false }), makeRecipe('r2', 'Soup', { isFavorite: false })]);
+    assert.equal(refreshed[0].isFavorite, true);
+    assert.equal(refreshed[1].isFavorite, false);
+    assert.equal(bg.settle(true), true);
+    // After settling, tracker no longer overrides subsequent server snapshots.
+    const afterSettle = tracker.apply([makeRecipe('r1', 'Pasta', { isFavorite: false })]);
+    assert.equal(afterSettle[0].isFavorite, false);
+});
+
 test('recipe mutations and auth changes wire cache invalidation and cleanup without touching MealPlanner mount', () => {
     const authSrc = readFileSync(resolve('src/app/providers/auth-context.tsx'), 'utf8');
     const serviceSrc = readFileSync(resolve('src/features/recipes/recipeService.ts'), 'utf8');
     const importSrc = readFileSync(resolve('src/features/recipes/import/recipeImportService.ts'), 'utf8');
     const formSrc = readFileSync(resolve('src/features/recipes/components/RecipeForm.tsx'), 'utf8');
     const librarySrc = readFileSync(resolve('src/features/recipes/RecipeLibrary.tsx'), 'utf8');
+    const pickerSrc = readFileSync(resolve('src/features/recipes/components/RecipePicker.tsx'), 'utf8');
     const plannerSrc = readFileSync(resolve('src/features/meal-planning/MealPlanner.tsx'), 'utf8');
 
     assert.match(authSrc, /clearAllRecipeCaches\(\)/);
@@ -662,11 +783,15 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     assert.match(serviceSrc, /sharedRecipeCache\.invalidate\(userId,\s*startSession\)/);
     assert.match(serviceSrc, /sharedRecipeCache\.patchRecipe\(userId,\s*recipeId,\s*updateData,\s*startSession\)/);
     assert.match(serviceSrc, /sharedRecipeCache\.beginDelete\(userId,\s*recipeId,\s*startSession\)/);
+    assert.match(serviceSrc, /subscribeRecipeCache\(/);
     assert.match(importSrc, /getRecipeCacheSession\(\)/);
     assert.match(importSrc, /upsertCachedRecipe\(uid,/);
     assert.match(importSrc, /invalidateRecipeCache\(uid,\s*startSession\)/);
     assert.match(formSrc, /getRecipeCacheSession\(\)/, 'RecipeForm must guard late onSaved callbacks by session');
-    assert.match(librarySrc, /pendingFavoritesRef/, 'RecipeLibrary must preserve optimistic favorites across background refresh');
+    assert.match(librarySrc, /createFavoriteTracker\(/, 'RecipeLibrary must use ordered favorite tracker');
+    assert.match(librarySrc, /subscribeRecipeCache\(/, 'RecipeLibrary must subscribe to account-scoped cache updates');
+    assert.match(pickerSrc, /subscribeRecipeCache\(/, 'RecipePicker must subscribe to account-scoped cache updates');
+    assert.match(plannerSrc, /subscribeRecipeCache\(/, 'MealPlanner must subscribe to account-scoped cache updates');
     assert.doesNotMatch(plannerSrc, /\bgetRecipes\(/, 'MealPlanner must not call uncached getRecipes eagerly on mount');
     assert.match(plannerSrc, /recipeSessionRef/);
     assert.match(plannerSrc, /isGeneratingPlanRef/);
