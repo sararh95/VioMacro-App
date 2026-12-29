@@ -80,6 +80,21 @@ const initialState: AppState = {
     planSaveRevision: 0,
 };
 
+function isIncompleteReplacementSettings(previous: UserSettings | null, next: UserSettings): boolean {
+    if (!previous) return false;
+    if (previous.onboardingCompleted === true && typeof next.onboardingCompleted !== 'boolean') {
+        return true;
+    }
+    if (
+        typeof previous.dailyCalorieTarget === 'number' &&
+        previous.dailyCalorieTarget > 0 &&
+        typeof next.dailyCalorieTarget !== 'number'
+    ) {
+        return true;
+    }
+    return false;
+}
+
 const INITIAL_DATA_TIMEOUT_MS = 10000;
 
 function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
@@ -580,9 +595,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             .then((settings) => {
                 if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
                 if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
-                if (!settings && initErrorRef.current) {
+                if (!settings && (initErrorRef.current || needsCrossSessionSettingsReconcileRef.current)) {
+                    dispatch({
+                        type: 'SET_SETTINGS_ERROR',
+                        payload: 'We could not verify your latest saved settings. Retry to sync your account.',
+                    });
                     reportPartialLoadError();
-                    dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
                     return;
                 }
                 needsCrossSessionSettingsReconcileRef.current = false;
@@ -715,15 +733,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
             .then((settings) => {
                 if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
                 if (!isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
-                if (settings) {
+                if (settings && !isIncompleteReplacementSettings(stateRef.current.userSettings, settings)) {
                     needsCrossSessionSettingsReconcileRef.current = false;
                     dispatch({ type: 'SET_USER_SETTINGS', payload: settings });
                     dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
                     return;
                 }
                 // Never synthesize onboarding defaults from a missing settings record
-                // during cross-session reconciliation; preserve existing settings and
-                // keep recovery visible until authoritative verification succeeds.
+                // or replace a previously verified profile with a partial map recreated
+                // by an unrelated merge; preserve existing settings and keep recovery
+                // visible until authoritative verification succeeds.
                 dispatch({
                     type: 'SET_SETTINGS_ERROR',
                     payload: 'We could not verify your latest saved settings. Retry to sync your account.',

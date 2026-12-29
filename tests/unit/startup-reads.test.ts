@@ -2,9 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createElement } from 'react';
+import { createElement, Fragment } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import ts from 'typescript';
 import {
     applyGroceryErrorReadiness,
@@ -1632,7 +1634,19 @@ test('behavioral (R9 P2-1 & P2-2): failed cross-session reconciliation releases 
         assert.equal(inst!.latestValue.loading.initial, false, 'failed reconciliation during init must release loading.initial');
         assert.equal(inst!.latestValue.userSettings, null);
         assert.ok(inst!.latestValue.settingsError, 'failed reconciliation during init must surface recoverable settingsError');
-        // Retry Saved Data recovers cleanly to 2,444 kcal and clears settingsError.
+
+        // R11 P2-2: Clicking Retry Saved Data while server still lacks `settings` MUST NOT
+        // publish default onboarding settings; it must remain on Retry Saved Data.
+        harnessState.forceCacheRead = true;
+        harnessState.returnMissingSettingsOnServer = true;
+        inst!.latestValue.retrySavedData();
+        await drain();
+        harnessState.forceCacheRead = false;
+        harnessState.returnMissingSettingsOnServer = false;
+        assert.equal(inst!.latestValue.userSettings, null, 'Retry Saved Data while missing settings must not publish onboarding defaults');
+        assert.ok(inst!.latestValue.settingsError);
+
+        // Once server settings are available, Retry Saved Data recovers cleanly to 2,444 kcal.
         inst!.latestValue.retrySavedData();
         await drain();
         assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2444);
@@ -1719,6 +1733,37 @@ test('behavioral (R9 P2-1 & P2-2): failed cross-session reconciliation releases 
         assert.equal(inst!.latestValue.userSettings?.onboardingCompleted, true, 'missing settings on reconciliation must never reopen onboarding');
         assert.ok(inst!.latestValue.settingsError);
         assert.match(renderSavedDataGate(), /Retry Settings Sync/);
+
+        // R11 P2-3: Partial saves (both bottleSize and saveCheckIn) against a genuinely
+        // missing settings map must NOT let the resulting partial document replace the
+        // previously verified profile or clear the recovery warning.
+        const missingServerDoc = {
+            exists: () => true,
+            data: () => ({}),
+            metadata: { fromCache: false, hasPendingWrites: false },
+        };
+        harnessState.committedDocs.set('u-missing', missingServerDoc);
+        harnessState.docs.set('u-missing', missingServerDoc);
+        await inst!.latestValue.updateSettings({ bottleSize: 600 });
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2100, 'bottleSize merge onto missing doc must preserve verified calorie target');
+        assert.equal(inst!.latestValue.userSettings?.onboardingCompleted, true, 'bottleSize merge onto missing doc must preserve onboardingCompleted');
+        assert.equal(inst!.latestValue.userSettings?.bottleSize, 600);
+        assert.ok(inst!.latestValue.settingsError, 'recovery banner must stay visible while server profile is incomplete');
+
+        harnessState.committedDocs.set('u-missing', missingServerDoc);
+        harnessState.docs.set('u-missing', missingServerDoc);
+        await inst!.latestValue.saveCheckIn({ weight: 74, date: '2026-12-29' });
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2100, 'weight check-in onto missing doc must preserve verified calorie target');
+        assert.equal(inst!.latestValue.userSettings?.onboardingCompleted, true, 'weight check-in onto missing doc must preserve onboardingCompleted');
+        assert.equal(inst!.latestValue.userSettings?.currentWeight, 74);
+        assert.ok(inst!.latestValue.settingsError, 'recovery banner must stay visible after check-in onto missing doc');
+
+        // Restore complete server profile -> Retry Settings Sync clears the warning and syncs 2,444 kcal.
+        const restoredComplete = snap({ dailyCalorieTarget: 2444, onboardingCompleted: true, bottleSize: 600, currentWeight: 74 });
+        harnessState.committedDocs.set('u-missing', restoredComplete);
+        harnessState.docs.set('u-missing', restoredComplete);
         inst!.latestValue.retrySettingsReconcile();
         await drain();
         assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2444);
@@ -1898,6 +1943,145 @@ test('behavioral (Finding 4 & Grocery header): ShoppingList stays usable on unve
     const unavailablePlanHtml = render();
     assert.match(unavailablePlanHtml, /Weekly plan unavailable/);
     assert.doesNotMatch(unavailablePlanHtml, /0 meals planned/);
+
+    // R11 P2-1: Mounted SavedDataGate + ShoppingList must keep <Outlet /> at a stable
+    // React tree position so showing and clearing settingsError NEVER unmounts the route
+    // or discards unsaved input drafts.
+    const appLines = readFileSync(resolve('src/app/App.tsx'), 'utf8').split('\n');
+    const gateStart = appLines.findIndex(l => l.startsWith('function SavedDataGate()'));
+    const gateEnd = appLines.findIndex((l, idx) => idx > gateStart && l.startsWith('function AppRoutes()'));
+    const gateCompiled = ts.transpileModule(appLines.slice(gateStart, gateEnd).join('\n'), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React },
+        fileName: 'SavedDataGate.tsx',
+    }).outputText;
+
+    let gateSettingsError: string | null = null;
+    const SavedDataGate = new Function(
+        'React', 'Outlet', 'useAuth', 'useAppStore',
+        `${gateCompiled}; return SavedDataGate;`,
+    )(
+        { createElement, Fragment },
+        Outlet,
+        () => ({ initializing: false, initError: null, retryInitialize: async () => {} }),
+        () => ({
+            userSettings: { onboardingCompleted: true, dailyCalorieTarget: 2100 },
+            settingsError: gateSettingsError,
+            loading: { initial: false, plan: false, grocery: false },
+            retrySavedData: () => {},
+            retrySettingsReconcile: () => {},
+        }),
+    );
+
+    class FakeEl {
+        tagName: string;
+        nodeName: string;
+        nodeType = 1;
+        ownerDocument: unknown;
+        style: Record<string, unknown> = {};
+        childNodes: FakeEl[] = [];
+        parentNode: FakeEl | null = null;
+        namespaceURI = 'http://www.w3.org/1999/xhtml';
+        value = '';
+        [prop: string]: unknown;
+        constructor(tag: string, ownerDoc: unknown) {
+            this.tagName = tag.toUpperCase();
+            this.nodeName = tag.toUpperCase();
+            this.ownerDocument = ownerDoc;
+        }
+        addEventListener() {}
+        removeEventListener() {}
+        setAttribute(k: string, v: unknown) { this[k] = v; }
+        removeAttribute(k: string) { delete this[k]; }
+        appendChild(c: FakeEl) { this.childNodes.push(c); c.parentNode = this; return c; }
+        insertBefore(c: FakeEl, b: FakeEl | null) {
+            const idx = b ? this.childNodes.indexOf(b) : -1;
+            if (idx >= 0) this.childNodes.splice(idx, 0, c);
+            else this.childNodes.push(c);
+            c.parentNode = this;
+            return c;
+        }
+        removeChild(c: FakeEl) {
+            const idx = this.childNodes.indexOf(c);
+            if (idx >= 0) this.childNodes.splice(idx, 1);
+            c.parentNode = null;
+            return c;
+        }
+    }
+
+    const fakeDoc: Record<string, unknown> = {
+        nodeType: 9,
+        createElement: (tag: string) => new FakeEl(tag, fakeDoc),
+        createTextNode: (text: string) => ({ nodeType: 3, nodeValue: text, parentNode: null }),
+        addEventListener() {},
+        removeEventListener() {},
+    };
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    const fakeWindow = {
+        document: fakeDoc,
+        HTMLIFrameElement: class {},
+        addEventListener() {},
+        removeEventListener() {},
+        location: { protocol: 'http:' },
+    };
+    fakeDoc.defaultView = fakeWindow;
+    Object.assign(globalThis, { window: fakeWindow, document: fakeDoc });
+
+    try {
+        storeState.groceryReady = true;
+        storeState.groceryLoadedOnce = true;
+        storeState.groceryError = null;
+        storeState.planReady = true;
+        storeState.planError = null;
+        const container = new FakeEl('div', fakeDoc);
+        const root = createRoot(container as unknown as Element);
+        const renderTree = () => flushSync(() => {
+            root.render(
+                createElement(MemoryRouter, null,
+                    createElement(Routes, null,
+                        createElement(Route, { element: createElement(SavedDataGate) },
+                            createElement(Route, { path: '/', element: createElement(ShoppingList) }),
+                        ),
+                    ),
+                ),
+            );
+        });
+        const walk = (n: FakeEl): FakeEl[] => [n, ...(n.childNodes ?? []).flatMap(walk)];
+        const findInput = () => walk(container).find((n) => n.tagName === 'INPUT')!;
+        const typeDraft = (text: string) => flushSync(() => {
+            const el = findInput();
+            const propsKey = Object.keys(el).find((k) => k.startsWith('__reactProps'))!;
+            (el[propsKey] as { onChange: (ev: { target: { value: string } }) => void }).onChange({ target: { value: text } });
+        });
+
+        renderTree();
+        typeDraft('2 avocados');
+        const inputBeforeError = findInput();
+        assert.equal(inputBeforeError.value, '2 avocados');
+
+        // Normal -> settingsError banner shown: input instance AND unsaved draft MUST survive!
+        gateSettingsError = 'We could not refresh your latest saved settings.';
+        renderTree();
+        const inputDuringError = findInput();
+        assert.equal(inputDuringError, inputBeforeError, 'showing settingsError banner must not remount Outlet');
+        assert.equal(inputDuringError.value, '2 avocados', 'unsaved Quick Add draft must survive settingsError banner appearing');
+
+        // settingsError banner cleared -> recovered: input instance AND unsaved draft MUST survive!
+        gateSettingsError = null;
+        renderTree();
+        const inputAfterRecovery = findInput();
+        assert.equal(inputAfterRecovery, inputBeforeError, 'clearing settingsError banner must not remount Outlet');
+        assert.equal(inputAfterRecovery.value, '2 avocados', 'unsaved Quick Add draft must survive settingsError banner clearing');
+
+        flushSync(() => root.unmount());
+        // Allow React 19's post-unmount scheduler tick to settle before removing fake window/document.
+        await new Promise((r) => setTimeout(r, 20));
+    } finally {
+        if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+        else Object.assign(globalThis, { window: prevWindow });
+        if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+        else Object.assign(globalThis, { document: prevDocument });
+    }
 });
 
 test('PR 5 wires decoupled startup readiness across auth, store, Dashboard, ShoppingList, and MealPlanner GA3', () => {
