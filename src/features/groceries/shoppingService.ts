@@ -69,9 +69,9 @@ export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
     // rendered nowhere. getPantryItems sorts in memory for the same reason.
     const q = query(groceryRef, limit(MAX_GROCERY_ITEMS));
     let snapshot = await getDocs(q);
-    if (snapshot.empty && snapshot.metadata.fromCache) {
-        // An empty cache-only snapshot cannot prove another week's generated
-        // grocery items are absent (GA3); confirm against the server.
+    if (snapshot.metadata.fromCache) {
+        // A cache-only snapshot (empty or partial) cannot prove another week's
+        // generated grocery items are absent (GA3); verify against the server.
         snapshot = await getDocsFromServer(q);
     }
     if (delay > 0) {

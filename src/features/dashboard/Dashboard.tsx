@@ -883,6 +883,18 @@ export default function Dashboard() {
         )
       ) : (
         <div className="bg-surface-dark border border-surface-border rounded-xl overflow-hidden">
+          {planError && (
+            <div role="alert" className="px-6 py-3 border-b border-red-500/30 bg-red-500/10 flex items-center justify-between gap-3 text-sm text-red-100">
+              <span>{planError}</span>
+              <button
+                type="button"
+                onClick={() => void refreshPlan()}
+                className="rounded-lg bg-red-500/20 px-3 py-1 font-bold text-red-50 hover:bg-red-500/30 transition-colors"
+              >
+                Retry Weekly Plan
+              </button>
+            </div>
+          )}
           <div className="p-6 border-b border-surface-border flex justify-between items-center">
             <h3 className="text-lg font-semibold text-white flex items-center gap-2">
               <span className="material-symbols-outlined text-primary">calendar_month</span>

@@ -15,7 +15,9 @@ interface CheckInModalProps {
 
 export default function CheckInModal({ isOpen, onClose, mode = 'full', onSaveFailed }: CheckInModalProps) {
     const { user } = useAuth();
-    const { userSettings, saveCheckIn, activePlan } = useAppStore();
+    const { userSettings, saveCheckIn, activePlan, planReady, planError } = useAppStore();
+    const isPlanReady = planReady ?? true;
+    const planUnresolved = !activePlan && !isPlanReady;
     // AUD-122: the stored weight is in the user's own unit, so only the label changes.
     const weightUnitLabel = weightSuffix(userSettings?.measurementUnit ?? 'metric');
 
@@ -134,17 +136,21 @@ export default function CheckInModal({ isOpen, onClose, mode = 'full', onSaveFai
                     {step === 0 && (
                         <div className="space-y-6 text-center">
                             <div className="w-20 h-20 rounded-full bg-surface-border mx-auto flex items-center justify-center relative">
-                                <span className="text-3xl font-black text-white">{adherenceStats.percentage}%</span>
+                                <span className="text-3xl font-black text-white">{planUnresolved ? '—' : `${adherenceStats.percentage}%`}</span>
                                 <svg className="absolute inset-0 w-full h-full -rotate-90">
                                     <circle cx="40" cy="40" r="38" stroke="currentColor" strokeWidth="4" fill="none" className="text-surface-border" />
-                                    <circle cx="40" cy="40" r="38" stroke="currentColor" strokeWidth="4" fill="none" className="text-primary" strokeDasharray={`${adherenceStats.percentage * 2.38} 251`} strokeLinecap="round" />
+                                    <circle cx="40" cy="40" r="38" stroke="currentColor" strokeWidth="4" fill="none" className="text-primary" strokeDasharray={`${(planUnresolved ? 0 : adherenceStats.percentage) * 2.38} 251`} strokeLinecap="round" />
                                 </svg>
                             </div>
 
                             <div>
                                 <h3 className="text-white font-bold text-lg mb-2">Meal Adherence</h3>
                                 <p className="text-text-secondary">
-                                    You tracked <strong className="text-white">{adherenceStats.eaten}</strong> out of <strong className="text-white">{adherenceStats.total}</strong> planned meals this week.
+                                    {planUnresolved ? (
+                                        planError ? 'Weekly meal plan is unavailable right now.' : 'Loading your weekly meal adherence…'
+                                    ) : (
+                                        <>You tracked <strong className="text-white">{adherenceStats.eaten}</strong> out of <strong className="text-white">{adherenceStats.total}</strong> planned meals this week.</>
+                                    )}
                                 </p>
                             </div>
 

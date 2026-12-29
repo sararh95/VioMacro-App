@@ -234,14 +234,32 @@ export async function getWeightHistory(
         .reverse();
 }
 
+const INITIAL_USER_READ_TIMEOUT_MS = 10_000;
+
+function withInitReadTimeout<T>(promise: Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            reject(new Error('Account setup timed out. Please check your connection and try again.'));
+        }, INITIAL_USER_READ_TIMEOUT_MS);
+        promise.then(
+            (value) => { clearTimeout(timer); resolve(value); },
+            (error) => { clearTimeout(timer); reject(error); },
+        );
+    });
+}
+
 export async function initializeUser(userId: string, email: string | null): Promise<void> {
     const userRef = userDoc(db, userId);
     const delayAfterRead = consumeDevDelay('initializeUserAfterRead');
 
-    // Fast path for returning accounts: read once and share the snapshot with
-    // `getUserSettings` so startup avoids a duplicate user-doc read AND skips
-    // an unnecessary Firestore transaction round-trip when settings already exist.
-    const existing = await startupUserDocHandoff.beginInitRead(userId, () => getDoc(userRef));
+    // Fast path for returning accounts: read once (bounded by a 10s deadline so
+    // a stalled Listen stream cannot trap SavedDataGate on Loading forever) and
+    // share the snapshot with `getUserSettings` so startup avoids a duplicate
+    // user-doc read AND skips an unnecessary transaction when settings exist.
+    const existing = await startupUserDocHandoff.beginInitRead(
+        userId,
+        () => withInitReadTimeout(getDoc(userRef)),
+    );
     if (existing.exists() && isSettingsRecord(existing.data()?.settings)) {
         return;
     }

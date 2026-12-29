@@ -199,10 +199,14 @@ test('PR 5 wires decoupled startup readiness across auth, store, Dashboard, Shop
     assert.match(storeSrc, /START_INITIAL_DATA_LOAD/, 'store must reset readiness flags on initial/retry loads');
     assert.match(storeSrc, /planReadSeqRef/, 'store must guard plan reads against delayed overwrites');
     assert.match(storeSrc, /groceryReadSeqRef/, 'store must guard grocery reads against delayed overwrites');
-    assert.match(shopServiceSrc, /snapshot\.empty && snapshot\.metadata\.fromCache/, 'getGroceryList must verify cache-only empty snapshots against server');
+    assert.match(shopServiceSrc, /if \(snapshot\.metadata\.fromCache\)/, 'getGroceryList must verify cache-only snapshots against server');
+    assert.match(userSrc, /withInitReadTimeout/, 'initializeUser must bound its shared user-doc read timeout');
+    assert.match(storeSrc, /if \(!user \|\| sessionRef\.current !== user\) return/, 'refreshPlan/refreshGrocery must reject obsolete account closures');
+    assert.match(storeSrc, /SET_GROCERY_UNVERIFIED/, 'grocery mutations superseding an in-flight refresh must mark readiness unverified and reconcile');
+    assert.match(storeSrc, /supersededPlanRead/, 'current-week meal ticks must supersede and reconcile delayed startup plan reads');
     assert.match(dashSrc, /!isPlanReady\s*\?/, 'Dashboard must gate empty-week card on planReady');
     assert.match(dashSrc, /const planUnresolved = !activePlan && !isPlanReady/, 'Dashboard macro cards must guard unresolved plan state');
     assert.match(shopSrc, /if \(!isGroceryReady\)/, 'ShoppingList must gate empty list on groceryReady');
     assert.match(shopSrc, /planSubtitle/, 'ShoppingList header must guard unresolved plan label');
-    assert.match(plannerSrc, /if \(!\(groceryReady \?\? true\)\)[\s\S]*?refreshGrocery\(\{\s*reuseInFlight:\s*true\s*\}\)/, 'GA3 Add to List must ensure grocery list is loaded before deciding whether to confirm');
+    assert.match(plannerSrc, /if \(!\(groceryReady \?\? true\) \|\| storeLoading\?\.grocery\)[\s\S]*?refreshGrocery\(\{\s*reuseInFlight:\s*true\s*\}\)/, 'GA3 Add to List must ensure grocery list is loaded before deciding whether to confirm');
 });

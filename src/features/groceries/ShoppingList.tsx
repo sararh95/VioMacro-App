@@ -30,19 +30,20 @@ export default function ShoppingList() {
     const clearingRef = useRef(false);
     const [clearing, setClearing] = useState(false);
     const tickedCount = items.filter(item => item.isChecked).length;
-    const plannedMealsCount = activePlan?.days.reduce((sum, day) => sum + day.meals.length, 0) || 0;
+    const isPlanReady = planReady ?? true;
+    const isGroceryReady = groceryReady ?? true;
+    const verifiedActivePlan = isPlanReady ? activePlan : null;
+    const plannedMealsCount = verifiedActivePlan?.days.reduce((sum, day) => sum + day.meals.length, 0) || 0;
     const today = toLocalDateKey(new Date());
-    const dailyTarget = activePlan && goalOn(userSettings, activePlan, activePlan.days.find(day => day.date === today) ?? { date: today })?.calories;
+    const dailyTarget = verifiedActivePlan && goalOn(userSettings, verifiedActivePlan, verifiedActivePlan.days.find(day => day.date === today) ?? { date: today })?.calories;
     // GA3: this is one list for all weeks. Its labels come from the plan its
     // generated items were made from, not always from this week's plan.
     const listPlanIds = new Set(items.filter(item => item.source === 'generated').map(item => item.mealPlanId));
     const listPlanId = listPlanIds.size === 1 ? [...listPlanIds][0] : undefined;
     // No generated items, or all of them from the active plan: as before.
-    const listIsActivePlans = listPlanIds.size === 0 || (!!listPlanId && listPlanId === activePlan?.id);
+    const listIsActivePlans = listPlanIds.size === 0 || (!!listPlanId && listPlanId === verifiedActivePlan?.id);
     // A new week's plan is saved under its week start, so a date key names the week.
-    const isPlanReady = planReady ?? true;
-    const isGroceryReady = groceryReady ?? true;
-    const listWeek = listIsActivePlans ? activePlan?.weekStart : tryParseLocalDateKey(listPlanId) ? listPlanId : undefined;
+    const listWeek = listIsActivePlans ? verifiedActivePlan?.weekStart : tryParseLocalDateKey(listPlanId) ? listPlanId : undefined;
     const listWeekDate = listWeek && formatDateKey(listWeek, { month: 'short', day: 'numeric' }, 'en-US');
     const weekLabel = listWeekDate
         ? `Week of ${listWeekDate}`
@@ -51,8 +52,8 @@ export default function ShoppingList() {
             : 'Shopping list';
     const planSubtitle = !listIsActivePlans
         ? 'From your meal plan'
-        : activePlan
-            ? activePlan.goal || 'Manual grocery list'
+        : verifiedActivePlan
+            ? verifiedActivePlan.goal || 'Manual grocery list'
             : isPlanReady
                 ? 'Manual grocery list'
                 : planError

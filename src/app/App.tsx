@@ -80,7 +80,7 @@ function Protected() {
 }
 
 function SavedDataGate() {
-  const { initializing } = useAuth();
+  const { initializing, initError, retryInitialize } = useAuth();
   const { userSettings, loading, retrySavedData } = useAppStore();
   if (initializing || loading.initial) return (
     <div className="p-8 text-text-secondary" role="status">Loading your saved data…</div>
@@ -89,7 +89,13 @@ function SavedDataGate() {
   return (
     <div className="p-8 space-y-4">
       <p role="alert" className="text-white">We could not load your saved settings. Retry to continue with your account.</p>
-      <button onClick={retrySavedData} className="rounded-lg bg-primary px-5 py-3 font-bold text-white">
+      <button
+        onClick={() => {
+          if (initError) void retryInitialize();
+          retrySavedData();
+        }}
+        className="rounded-lg bg-primary px-5 py-3 font-bold text-white"
+      >
         Retry Saved Data
       </button>
     </div>

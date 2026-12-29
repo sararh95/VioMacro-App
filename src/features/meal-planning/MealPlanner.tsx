@@ -181,7 +181,8 @@ function MealPlannerScreen() {
         refreshPlan,
         refreshGrocery,
         groceryItems,
-        groceryReady
+        groceryReady,
+        loading: storeLoading
     } = useAppStore();
 
     // Navigation & View State
@@ -279,6 +280,7 @@ function MealPlannerScreen() {
     const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
     const activeRecipeUidRef = useRef<string | null>(null);
     const recipeSessionRef = useRef(0);
+    const confirmRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     // Manual Planning State
     const [pickerOpen, setPickerOpen] = useState(false);
@@ -489,6 +491,10 @@ function MealPlannerScreen() {
         });
         return () => {
             unsubscribe();
+            if (confirmRefreshTimerRef.current !== null) {
+                clearTimeout(confirmRefreshTimerRef.current);
+                confirmRefreshTimerRef.current = null;
+            }
             recipeSessionRef.current += 1;
             generationCancelSeqRef.current += 1;
             activeGenerationIdRef.current = null;
@@ -921,7 +927,11 @@ function MealPlannerScreen() {
             setConflict(null);
             setSaved(true);
             setFetchedPlan(savedPlan);
-            setTimeout(() => {
+            if (confirmRefreshTimerRef.current !== null) {
+                clearTimeout(confirmRefreshTimerRef.current);
+            }
+            confirmRefreshTimerRef.current = setTimeout(() => {
+                confirmRefreshTimerRef.current = null;
                 setSaved(false);
                 refreshPlan?.();
             }, 1000);
@@ -1167,7 +1177,7 @@ function MealPlannerScreen() {
             // generated item. Never treat an unloaded or failed grocery read as an
             // empty list; wait for/fetch the real list before deciding whether to ask.
             let currentGroceries = groceryItems;
-            if (!(groceryReady ?? true)) {
+            if (!(groceryReady ?? true) || storeLoading?.grocery) {
                 const loaded = await refreshGrocery({ reuseInFlight: true });
                 if (activeRecipeUidRef.current !== startUid || viewWeekRef.current !== startWeek) return;
                 if (loaded === null) {
