@@ -1,7 +1,8 @@
 import RecipeThumb from './RecipeThumb';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import { Link } from 'react-router-dom';
 import { type Recipe, getRecipes } from '../recipeService';
+import { filterPickerRecipes } from '../lib/recipe-grid-filter';
 import { useAuth } from '../../../app/providers/auth-context';
 
 interface RecipePickerProps {
@@ -48,11 +49,16 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
         return () => { cancelled = true; };
     }, [isOpen, user, reloadToken]);
 
-    const filteredRecipes = recipes.filter(r => {
-        const matchesSearch = r.title.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesType = filterMealType ? r.mealType === filterMealType : true;
-        return matchesSearch && matchesType && (!hideBase || r.card?.batchKind !== 'base');
-    });
+    const deferredSearchTerm = useDeferredValue(searchTerm);
+    const filteredRecipes = useMemo(
+        () => filterPickerRecipes(recipes, {
+            isOpen,
+            searchTerm: deferredSearchTerm,
+            filterMealType,
+            hideBase,
+        }),
+        [recipes, isOpen, deferredSearchTerm, filterMealType, hideBase],
+    );
 
     if (!isOpen) return null;
 
@@ -129,7 +135,7 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
                             No recipes match that search.
                         </div>
                     ) : (
-                        filteredRecipes.map(recipe => (
+                        filteredRecipes.map((recipe, index) => (
                             <div
                                 key={recipe.id}
                                 onClick={() => onSelect(recipe)}
@@ -140,6 +146,8 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
                                         title={recipe.title}
                                         imageUrl={recipe.imageUrl}
                                         macros={recipe}
+                                        lazy={index >= 6}
+                                        fetchPriority={index < 4 ? 'high' : undefined}
                                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                                     />
                                     <div className="absolute inset-0 bg-gradient-to-t from-surface-dark via-transparent to-transparent opacity-60"></div>

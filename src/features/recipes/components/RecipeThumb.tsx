@@ -8,6 +8,10 @@ interface RecipeThumbProps {
     className?: string;
     /** Font size for the fallback initial. */
     initialClassName?: string;
+    /** Opt-in native lazy loading for long grids (RecipeLibrary, RecipePicker). */
+    lazy?: boolean;
+    /** Optional fetchPriority hint for above-the-fold recipe photos. */
+    fetchPriority?: 'high' | 'low' | 'auto';
 }
 
 /**
@@ -25,11 +29,21 @@ export default function RecipeThumb({
     macros = {},
     className = '',
     initialClassName = 'text-3xl',
+    lazy = false,
+    fetchPriority,
 }: RecipeThumbProps) {
     return (
         <RecipeImage imageUrl={imageUrl}>
             {(source, onError) => source ? (
-                <img src={source} alt={title} className={className} onError={onError} />
+                <img
+                    loading={lazy ? 'lazy' : undefined}
+                    decoding="async"
+                    fetchPriority={fetchPriority}
+                    src={source}
+                    alt={title}
+                    className={className}
+                    onError={onError}
+                />
             ) : (
                 <div
                     role="img"

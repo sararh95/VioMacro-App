@@ -1,9 +1,11 @@
 import { getDoc, getDocs, addDoc, updateDoc, deleteDoc, query, where, orderBy, Timestamp, limit, startAfter, type QueryDocumentSnapshot } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { ref, uploadBytes, getDownloadURL, deleteObject, type StorageReference } from 'firebase/storage';
 import { db, storage } from '../../services/firebase/firebase';
 import { recipeAssetStoragePath, recipeDoc, recipesCollection } from '../../services/firebase/paths';
 import { getDocsFromServer } from 'firebase/firestore';
-import type { StorageReference } from 'firebase/storage';
+import { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL } from './lib/recipe-grid-filter';
+
+export { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL };
 
 export interface Ingredient {
     item: string;
@@ -309,7 +311,7 @@ export async function uploadRecipeAsset(
         : recipeAssetStoragePath(userId, file.name);
     const storageRef = ref(storage, storagePath);
 
-    await uploadBytes(storageRef, file);
+    await uploadBytes(storageRef, file, buildRecipeAssetMetadata(file));
     namedUpload?.onUploaded(storagePath);
     const url = await getDownloadURL(storageRef);
 

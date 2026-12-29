@@ -1,5 +1,5 @@
 import RecipeThumb from './components/RecipeThumb';
-import { useState, useEffect, useRef } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { httpsCallable } from 'firebase/functions';
 import { getDocsFromServer, query, orderBy, limit } from 'firebase/firestore';
@@ -12,6 +12,7 @@ import { useAppStore } from '../../app/providers/store';
 import { createAiCallableRequestId } from '../../services/aiSpendService';
 import { plannedMealCount } from '../meal-planning/lib/cook-day';
 import { deleteRecipeAsset, getRecipes, updateRecipe, deleteRecipe, uploadRecipeAsset, RECIPE_PAGE_SIZE, type Recipe } from './recipeService';
+import { countRecipesByFolder, filterLibraryRecipes } from './lib/recipe-grid-filter';
 import { batchBehavior } from './card-view/portions';
 import RecipeForm from './components/RecipeForm';
 import RecipeDetail from './components/RecipeDetail';
@@ -64,6 +65,109 @@ const categoryTabs = [
     { id: 'collections', label: 'Collections', icon: 'folder' },
 ];
 
+interface RecipeLibraryCardProps {
+    recipe: Recipe;
+    lazy: boolean;
+    fetchPriority?: 'high' | 'low' | 'auto';
+    onOpen: (recipe: Recipe) => void;
+    onToggleFavorite: (recipe: Recipe) => void;
+    onEdit: (recipe: Recipe) => void;
+    onDelete: (recipe: Recipe) => void;
+}
+
+const RecipeLibraryCard = memo(function RecipeLibraryCard({
+    recipe,
+    lazy,
+    fetchPriority,
+    onOpen,
+    onToggleFavorite,
+    onEdit,
+    onDelete,
+}: RecipeLibraryCardProps) {
+    return (
+        <div onClick={() => onOpen(recipe)} className="group flex flex-col rounded-xl bg-surface-dark border border-surface-border overflow-hidden hover:border-primary/50 hover:shadow-[0_0_20px_rgba(167,139,250,0.1)] transition-all duration-300 cursor-pointer">
+            {/* Image */}
+            <div className="relative aspect-[4/3] w-full overflow-hidden bg-gray-800">
+                {Number.isFinite(recipe.cookTime) && recipe.cookTime >= 0 && (
+                    <div className="absolute right-3 top-3 z-10 flex gap-2">
+                        <div className="rounded-md bg-black/60 px-2 py-1 text-xs font-bold text-white backdrop-blur-md flex items-center gap-1">
+                            <span className="material-symbols-outlined text-primary" style={{ fontSize: '14px' }}>timer</span>
+                            {recipe.cookTime === 0 ? 'No cook' : `${recipe.cookTime}m`}
+                        </div>
+                    </div>
+                )}
+                <button
+                    onClick={(e) => { e.stopPropagation(); onToggleFavorite(recipe); }}
+                    aria-label={`${recipe.isFavorite ? 'Remove from favorites' : 'Add to favorites'}: ${recipe.title}`}
+                    className="absolute left-3 top-3 z-10 opacity-100"
+                >
+                    <div className={`rounded-full p-2 shadow-lg transition-colors ${recipe.isFavorite ? 'bg-primary/20 text-primary' : 'bg-surface-dark text-white hover:text-primary'}`}>
+                        <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>favorite</span>
+                    </div>
+                </button>
+                <button
+                    onClick={(e) => { e.stopPropagation(); onEdit(recipe); }}
+                    aria-label={`Edit recipe: ${recipe.title}`}
+                    className="absolute left-14 top-3 z-10 opacity-100"
+                >
+                    <div className="rounded-full p-2 shadow-lg bg-surface-dark text-white hover:text-primary transition-colors">
+                        <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>edit</span>
+                    </div>
+                </button>
+                <button
+                    onClick={(e) => { e.stopPropagation(); onDelete(recipe); }}
+                    aria-label={`Delete recipe: ${recipe.title}`}
+                    className="absolute left-[100px] top-3 z-10 opacity-100"
+                >
+                    <div className="rounded-full p-2 shadow-lg bg-surface-dark text-white hover:text-red-500 transition-colors">
+                        <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>delete</span>
+                    </div>
+                </button>
+                <RecipeThumb
+                    title={recipe.title}
+                    imageUrl={recipe.imageUrl}
+                    macros={recipe}
+                    lazy={lazy}
+                    fetchPriority={fetchPriority}
+                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-surface-dark via-transparent to-transparent opacity-60"></div>
+            </div>
+            {/* Content */}
+            <div className="flex flex-col gap-3 p-4 flex-1">
+                <div>
+                    <h3 className="text-lg font-bold text-white group-hover:text-primary transition-colors line-clamp-2 xl:text-base">{recipe.title}</h3>
+                    <p className="text-xs text-text-secondary mt-1 capitalize">
+                        {recipe.mealType}
+                        {recipe.tags?.[0] && recipe.tags[0].toLowerCase() !== recipe.mealType?.toLowerCase() && ((recipe.mealType ? ' • ' : '') + recipe.tags[0])}
+                    </p>
+                </div>
+                {/* Macros */}
+                <div className="mt-auto pt-3 border-t border-surface-border">
+                    <div className="grid grid-cols-4 divide-x divide-surface-border text-center">
+                        <div className="flex flex-col">
+                            <span className="text-xs font-bold text-white">{recipe.calories}</span>
+                            <span className="text-[10px] text-text-secondary uppercase">kcal</span>
+                        </div>
+                        <div className="flex flex-col">
+                            <span className="text-xs font-bold text-primary">{recipe.protein}g</span>
+                            <span className="text-[10px] text-text-secondary uppercase">P</span>
+                        </div>
+                        <div className="flex flex-col">
+                            <span className="text-xs font-bold text-white">{recipe.carbs}g</span>
+                            <span className="text-[10px] text-text-secondary uppercase">C</span>
+                        </div>
+                        <div className="flex flex-col">
+                            <span className="text-xs font-bold text-white">{recipe.fat}g</span>
+                            <span className="text-[10px] text-text-secondary uppercase">F</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+});
+
 export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const { user } = useAuth();
     const { activePlan, refreshPlan } = useAppStore();
@@ -92,10 +196,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
     const [showGuidedCooking, setShowGuidedCooking] = useState(false);
     const [cookingServings, setCookingServings] = useState<number | undefined>();
-    const openRecipe = (recipe: Recipe) => {
+    const openRecipe = useCallback((recipe: Recipe) => {
         setSelectedRecipe(recipe);
         if (recipe.card && batchBehavior(recipe) !== 'scales') void refreshPlan();
-    };
+    }, [refreshPlan]);
 
     // Vision Import State
     const [isDragging, setIsDragging] = useState(false);
@@ -121,13 +225,13 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
 
     const failedEditFields = useRef(new WeakMap<Recipe, readonly (keyof Recipe)[]>());
     const [recoveredEdit, setRecoveredEdit] = useState<{ draft: Recipe; fields: readonly (keyof Recipe)[] } | null>(null);
-    const openEditRecipe = (recipe: Recipe, recovering = false) => {
+    const openEditRecipe = useCallback((recipe: Recipe, recovering = false) => {
         setRecoveredEdit(recovering && recipe.id
             ? { draft: recipe, fields: failedEditFields.current.get(recipe) ?? [] }
             : null);
         setEditingRecipe(recipe);
         setIsFormOpen(true);
-    };
+    }, []);
 
     const handleDragOver = (e: React.DragEvent) => {
         e.preventDefault();
@@ -355,10 +459,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         }
     };
 
-    const confirmDelete = (recipe: Recipe) => {
+    const confirmDelete = useCallback((recipe: Recipe) => {
         setRecipeToDelete(recipe);
         setIsDeleteModalOpen(true);
-    };
+    }, []);
 
     const handleDeleteRecipe = async () => {
         if (!user || !recipeToDelete || !recipeToDelete.id || isDeleting) return;
@@ -454,34 +558,31 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         return () => { cancelled = true; };
     }, [user, loadAttempt]);
 
-    const toggleFavorite = async (recipeId: string) => {
-        if (!user) return;
-        const recipe = recipes.find(r => r.id === recipeId);
-        if (!recipe) return;
+    const toggleFavorite = useCallback(async (recipe: Recipe) => {
+        if (!user || !recipe.id) return;
+        const recipeId = recipe.id;
+        const previousFavorite = recipe.isFavorite;
+        const newFavoriteStatus = !previousFavorite;
+        const applyFavorite = (value: boolean | undefined) => {
+            setRecipes(prev => prev.map(r => (r.id === recipeId ? { ...r, isFavorite: value } : r)));
+            setAiResults(prev => prev ? prev.map(r => (r.id === recipeId ? { ...r, isFavorite: value } : r)) : prev);
+        };
 
-        const newFavoriteStatus = !recipe.isFavorite;
-        const revert = () => setRecipes(prev => prev.map(r =>
-            r.id === recipeId ? { ...r, isFavorite: recipe.isFavorite } : r
-        ));
-
-        setRecipes(prev => prev.map(r =>
-            r.id === recipeId ? { ...r, isFavorite: newFavoriteStatus } : r
-        ));
+        applyFavorite(newFavoriteStatus);
 
         // AUD-075: this used to consult the demo recipe list to decide whether
         // to persist. Every recipe in the library is now a real one.
         // AUD-074: and it had no try/catch, so a failed write left the heart
         // filled while nothing was saved -- it only vanished on reload, and the
         // unhandled rejection surfaced as a raw console error.
-        if (!recipe.id) return;
         try {
             await trackSave(updateRecipe(user.uid, recipeId, { isFavorite: newFavoriteStatus }));
         } catch (error) {
             console.error('Failed to update favourite', error);
-            revert();
+            applyFavorite(previousFavorite);
             setActionError('Could not save that favourite. Please try again.');
         }
-    };
+    }, [user]);
 
     const toggleFilter = (filterId: string) => {
         setActiveFilters(prev =>
@@ -491,41 +592,20 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         );
     };
 
-    const getRecipeCountForFolder = (folderId: string) => {
-        return recipes.filter(r => r.folders.includes(folderId)).length;
-    };
+    const folderCounts = useMemo(() => countRecipesByFolder(recipes), [recipes]);
+    const getRecipeCountForFolder = (folderId: string) => folderCounts.get(folderId) ?? 0;
 
-    const recipesToDisplay = aiResults || recipes;
-
-    const filteredRecipes = recipesToDisplay.filter(r => {
-        // If it's AI search, we already have the filtered results from the backend
-        if (aiResults) return true;
-
-        const matchesSearch = r.title.toLowerCase().includes(searchTerm.toLowerCase());
-        const normalizedTags = (r.tags || []).map(tag => tag.toLowerCase());
-        const normalizedFolders = (r.folders || []).map(folder => folder.toLowerCase());
-        const matchesActiveFilters = activeFilters.every(filterId => {
-            switch (filterId) {
-                case 'high-protein':
-                    return normalizedTags.includes('high protein') || r.protein >= 20;
-                case 'low-carb':
-                    return normalizedTags.includes('low carb') || (r.carbs > 0 && r.carbs < 50);
-                case 'under-30m':
-                    return r.cookTime <= 30;
-                case 'meal-prep':
-                    return normalizedTags.includes('meal prep') || normalizedFolders.includes('meal-prep');
-                default:
-                    return true;
-            }
-        });
-        const matchesTab =
-            activeTab === 'all' ? true :
-                activeTab === 'favorites' ? r.isFavorite :
-                    activeTab === 'my-creations' ? r.source === 'created' :
-                        activeTab === 'imported' ? r.source === 'imported' :
-                            activeTab === 'collections' && selectedFolder ? r.folders.includes(selectedFolder) : true;
-        return matchesSearch && matchesTab && matchesActiveFilters;
-    });
+    const deferredSearchTerm = useDeferredValue(searchTerm);
+    const filteredRecipes = useMemo(
+        () => filterLibraryRecipes(recipes, {
+            aiResults,
+            searchTerm: deferredSearchTerm,
+            activeFilters,
+            activeTab,
+            selectedFolder,
+        }),
+        [recipes, aiResults, deferredSearchTerm, activeFilters, activeTab, selectedFolder],
+    );
 
     const getFolderColor = (color: string) => {
         const colors: Record<string, string> = {
@@ -883,85 +963,17 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                                {filteredRecipes.map((recipe) => (
-                                    <div key={recipe.id} onClick={() => openRecipe(recipe)} className="group flex flex-col rounded-xl bg-surface-dark border border-surface-border overflow-hidden hover:border-primary/50 hover:shadow-[0_0_20px_rgba(167,139,250,0.1)] transition-all duration-300 cursor-pointer">
-                                        {/* Image */}
-                                        <div className="relative aspect-[4/3] w-full overflow-hidden bg-gray-800">
-                                            {Number.isFinite(recipe.cookTime) && recipe.cookTime >= 0 && (
-                                                <div className="absolute right-3 top-3 z-10 flex gap-2">
-                                                    <div className="rounded-md bg-black/60 px-2 py-1 text-xs font-bold text-white backdrop-blur-md flex items-center gap-1">
-                                                        <span className="material-symbols-outlined text-primary" style={{ fontSize: '14px' }}>timer</span>
-                                                        {recipe.cookTime === 0 ? 'No cook' : `${recipe.cookTime}m`}
-                                                    </div>
-                                                </div>
-                                            )}
-                                            <button
-                                                onClick={(e) => { e.stopPropagation(); if (recipe.id) void toggleFavorite(recipe.id); }}
-                                                aria-label={`${recipe.isFavorite ? 'Remove from favorites' : 'Add to favorites'}: ${recipe.title}`}
-                                                className="absolute left-3 top-3 z-10 opacity-100"
-                                            >
-                                                <div className={`rounded-full p-2 shadow-lg transition-colors ${recipe.isFavorite ? 'bg-primary/20 text-primary' : 'bg-surface-dark text-white hover:text-primary'}`}>
-                                                    <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>favorite</span>
-                                                </div>
-                                            </button>
-                                            <button
-                                                onClick={(e) => { e.stopPropagation(); openEditRecipe(recipe); }}
-                                                aria-label={`Edit recipe: ${recipe.title}`}
-                                                className="absolute left-14 top-3 z-10 opacity-100"
-                                            >
-                                                <div className="rounded-full p-2 shadow-lg bg-surface-dark text-white hover:text-primary transition-colors">
-                                                    <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>edit</span>
-                                                </div>
-                                            </button>
-                                            <button
-                                                onClick={(e) => { e.stopPropagation(); confirmDelete(recipe); }}
-                                                aria-label={`Delete recipe: ${recipe.title}`}
-                                                className="absolute left-[100px] top-3 z-10 opacity-100"
-                                            >
-                                                <div className="rounded-full p-2 shadow-lg bg-surface-dark text-white hover:text-red-500 transition-colors">
-                                                    <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>delete</span>
-                                                </div>
-                                            </button>
-                                            <RecipeThumb
-                                                title={recipe.title}
-                                                imageUrl={recipe.imageUrl}
-                                                macros={recipe}
-                                                className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
-                                            />
-                                            <div className="absolute inset-0 bg-gradient-to-t from-surface-dark via-transparent to-transparent opacity-60"></div>
-                                        </div>
-                                        {/* Content */}
-                                        <div className="flex flex-col gap-3 p-4 flex-1">
-                                            <div>
-                                                <h3 className="text-lg font-bold text-white group-hover:text-primary transition-colors line-clamp-2 xl:text-base">{recipe.title}</h3>
-                                                <p className="text-xs text-text-secondary mt-1 capitalize">
-                                                    {recipe.mealType}
-                                                    {recipe.tags?.[0] && recipe.tags[0].toLowerCase() !== recipe.mealType?.toLowerCase() && ((recipe.mealType ? ' • ' : '') + recipe.tags[0])}
-                                                </p>
-                                            </div>
-                                            {/* Macros */}
-                                            <div className="mt-auto pt-3 border-t border-surface-border">
-                                                <div className="grid grid-cols-4 divide-x divide-surface-border text-center">
-                                                    <div className="flex flex-col">
-                                                        <span className="text-xs font-bold text-white">{recipe.calories}</span>
-                                                        <span className="text-[10px] text-text-secondary uppercase">kcal</span>
-                                                    </div>
-                                                    <div className="flex flex-col">
-                                                        <span className="text-xs font-bold text-primary">{recipe.protein}g</span>
-                                                        <span className="text-[10px] text-text-secondary uppercase">P</span>
-                                                    </div>
-                                                    <div className="flex flex-col">
-                                                        <span className="text-xs font-bold text-white">{recipe.carbs}g</span>
-                                                        <span className="text-[10px] text-text-secondary uppercase">C</span>
-                                                    </div>
-                                                    <div className="flex flex-col">
-                                                        <span className="text-xs font-bold text-white">{recipe.fat}g</span>
-                                                        <span className="text-[10px] text-text-secondary uppercase">F</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
+                                {filteredRecipes.map((recipe, index) => (
+                                    <RecipeLibraryCard
+                                        key={recipe.id}
+                                        recipe={recipe}
+                                        lazy={index >= 6}
+                                        fetchPriority={index < 4 ? 'high' : undefined}
+                                        onOpen={openRecipe}
+                                        onToggleFavorite={toggleFavorite}
+                                        onEdit={openEditRecipe}
+                                        onDelete={confirmDelete}
+                                    />
                                 ))}
                                 {/* Add New Recipe Card */}
                                 <button
