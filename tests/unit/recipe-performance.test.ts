@@ -8,9 +8,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import {
+    buildRecipeAssetMetadata,
     countRecipesByFolder,
     filterLibraryRecipes,
     filterPickerRecipes,
+    RECIPE_ASSET_CACHE_CONTROL,
 } from '../../src/features/recipes/lib/recipe-grid-filter.ts';
 import type { Recipe } from '../../src/features/recipes/recipeService.ts';
 
@@ -42,6 +44,7 @@ function makeRecipe(overrides: Partial<Recipe>): Recipe {
         fat: 14,
         cookTime: 25,
         servings: 2,
+        imageUrl: '',
         tags: [],
         folders: [],
         isFavorite: false,
@@ -102,7 +105,7 @@ test('countRecipesByFolder and filterLibraryRecipes preserve all tab, search, ch
             carbs: 10,
             cookTime: 20,
             tags: ['High Protein', 'Low Carb'],
-            folders: ['meal-prep', 'favorites'],
+            folders: ['meal-prep', 'meal-prep', 'favorites'],
             isFavorite: true,
             source: 'created',
         }),
@@ -131,7 +134,7 @@ test('countRecipesByFolder and filterLibraryRecipes preserve all tab, search, ch
     ];
 
     const counts = countRecipesByFolder(recipes);
-    assert.equal(counts.get('meal-prep'), 1);
+    assert.equal(counts.get('meal-prep'), 1, 'duplicate folder IDs on one recipe must count once');
     assert.equal(counts.get('favorites'), 1);
     assert.equal(counts.get('soups'), 1);
     assert.equal(counts.get('missing'), undefined);
@@ -203,17 +206,19 @@ test('countRecipesByFolder and filterLibraryRecipes preserve all tab, search, ch
         ['2'],
     );
 
-    const aiOverride = [recipes[2]];
-    assert.equal(
-        filterLibraryRecipes(recipes, {
-            aiResults: aiOverride,
-            searchTerm: 'ignored-when-ai-results-present',
-            activeFilters: ['under-30m'],
-            activeTab: 'favorites',
-            selectedFolder: null,
-        }),
-        aiOverride,
-    );
+    // AI search results preserve AI ordering while resolving authoritative library state (e.g. live isFavorite).
+    const staleAiResult = { ...recipes[0], isFavorite: false };
+    const aiOnlyResult = makeRecipe({ id: 'ai-only', title: 'External AI Result' });
+    const resolvedAi = filterLibraryRecipes(recipes, {
+        aiResults: [staleAiResult, aiOnlyResult],
+        searchTerm: 'ignored-when-ai-results-present',
+        activeFilters: ['under-30m'],
+        activeTab: 'favorites',
+        selectedFolder: null,
+    });
+    assert.deepEqual(resolvedAi.map(r => r.id), ['1', 'ai-only']);
+    assert.equal(resolvedAi[0].isFavorite, true, 'AI results must reflect live library favorite state');
+    assert.equal(resolvedAi[1], aiOnlyResult);
 });
 
 test('filterPickerRecipes skips all work when closed and filters by search, mealType, and hideBase when open', () => {
@@ -261,31 +266,21 @@ test('filterPickerRecipes skips all work when closed and filters by search, meal
 
 test('recipeService sets private 1-hour cacheControl metadata on uploaded recipe assets and preserves contentType', () => {
     const source = readFileSync(resolve('src/features/recipes/recipeService.ts'), 'utf8');
-    assert.match(source, /RECIPE_ASSET_CACHE_CONTROL\s*=\s*['"]private, max-age=3600['"]/);
+    assert.equal(RECIPE_ASSET_CACHE_CONTROL, 'private, max-age=3600');
     assert.match(source, /uploadBytes\(\s*storageRef\s*,\s*file\s*,\s*buildRecipeAssetMetadata\(file\)\s*\)/);
 
-    // Transpile and execute buildRecipeAssetMetadata directly without initializing Firebase.
-    const match = source.match(/export const RECIPE_ASSET_CACHE_CONTROL[\s\S]*?export function buildRecipeAssetMetadata[\s\S]*?\n\}/);
-    assert.ok(match, 'buildRecipeAssetMetadata helper must exist in recipeService.ts');
-    const js = ts.transpileModule(match[0], {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText;
-    const exportsObj: Record<string, unknown> = {};
-    new Function('exports', js)(exportsObj);
-    const buildMeta = exportsObj.buildRecipeAssetMetadata as (f: { type: string }) => Record<string, unknown>;
-
-    assert.deepEqual(buildMeta({ type: 'image/jpeg' }), {
+    assert.deepEqual(buildRecipeAssetMetadata({ type: 'image/jpeg' }), {
         contentType: 'image/jpeg',
         cacheControl: 'private, max-age=3600',
     });
-    assert.deepEqual(buildMeta({ type: 'application/pdf' }), {
+    assert.deepEqual(buildRecipeAssetMetadata({ type: 'application/pdf' }), {
         contentType: 'application/pdf',
         cacheControl: 'private, max-age=3600',
     });
-    assert.deepEqual(buildMeta({ type: '' }), {
+    assert.deepEqual(buildRecipeAssetMetadata({ type: '' }), {
         cacheControl: 'private, max-age=3600',
     });
-    assert.deepEqual(buildMeta({ type: '   ' }), {
+    assert.deepEqual(buildRecipeAssetMetadata({ type: '   ' }), {
         cacheControl: 'private, max-age=3600',
     });
 

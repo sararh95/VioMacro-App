@@ -11980,6 +11980,7 @@ test.describe('Speed PR 3 lazy recipe photos and upload metadata', () => {
     const failures = collectConsoleFailures(page);
 
     const baseTime = Date.UTC(2026, 10, 1, 12, 0, 0);
+    const localPhotoUrl = new URL('/vite.svg', page.url()).href;
     for (let i = 0; i < 10; i++) {
       const label = String(i).padStart(2, '0');
       await setDoc(doc(client.db, 'users', uid, 'recipes', `pr3-recipe-${label}`), {
@@ -11991,7 +11992,7 @@ test.describe('Speed PR 3 lazy recipe photos and upload metadata', () => {
         fat: 14,
         cookTime: 20,
         servings: 2,
-        imageUrl: '/vite.svg',
+        imageUrl: localPhotoUrl,
         tags: ['High Protein'],
         folders: ['meal-prep'],
         isFavorite: false,
@@ -12070,6 +12071,67 @@ test.describe('Speed PR 3 lazy recipe photos and upload metadata', () => {
     const meta = await getMetadata(uploaded.items[0]);
     expect(meta.contentType).toBe('image/png');
     expect(meta.cacheControl).toBe('private, max-age=3600');
+
+    expect(failures).toEqual([]);
+  });
+
+  test('toggling favorite twice inside AI search results persists true then false', async ({ page }) => {
+    await enableMockAi(page);
+    const { client, uid } = await g4Account(page, 1280, 'pr3-ai-fav');
+    const failures = collectConsoleFailures(page);
+    const aiRecipeTitle = 'PR3 AI Favorite Chicken';
+    const aiRecipeId = await seedRecipe(client.db, uid, aiRecipeTitle, { isFavorite: false });
+
+    await page.route('**/semanticSearchRecipes', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          result: {
+            recipes: [
+              {
+                id: aiRecipeId,
+                title: aiRecipeTitle,
+                mealType: 'dinner',
+                tags: ['High Protein'],
+                folders: ['dinner'],
+                ingredients: [],
+                instructions: [],
+                imageUrl: '',
+                description: 'Mock AI result',
+                cookTime: 30,
+                servings: 4,
+                calories: 520,
+                protein: 42,
+                carbs: 55,
+                fat: 14,
+                isFavorite: false,
+                source: 'created',
+              },
+            ],
+          },
+        }),
+      });
+    });
+
+    await page.goto('/recipes');
+    await expect(page.getByText(aiRecipeTitle)).toBeVisible();
+
+    await page.getByRole('button', { name: /AI Search/ }).click();
+    await page.getByPlaceholder(/Describe what you want/).fill('chicken');
+    await page.getByRole('button', { name: 'Run AI recipe search' }).click();
+
+    const addFav = page.getByRole('button', { name: `Add to favorites: ${aiRecipeTitle}`, exact: true });
+    const removeFav = page.getByRole('button', { name: `Remove from favorites: ${aiRecipeTitle}`, exact: true });
+
+    await expect(addFav).toBeVisible();
+    await addFav.click();
+    await expect(removeFav).toBeVisible();
+    await expect.poll(async () => (await getDoc(doc(client.db, 'users', uid, 'recipes', aiRecipeId))).data()?.isFavorite).toBe(true);
+
+    await removeFav.click();
+    await expect(addFav).toBeVisible();
+    await expect.poll(async () => (await getDoc(doc(client.db, 'users', uid, 'recipes', aiRecipeId))).data()?.isFavorite).toBe(false);
 
     expect(failures).toEqual([]);
   });

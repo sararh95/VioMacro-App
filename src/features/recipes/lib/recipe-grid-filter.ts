@@ -1,5 +1,14 @@
 import type { Recipe } from '../recipeService';
 
+export const RECIPE_ASSET_CACHE_CONTROL = 'private, max-age=3600';
+
+export function buildRecipeAssetMetadata(file: Pick<File, 'type'>): { contentType?: string; cacheControl: string } {
+    const contentType = file.type?.trim();
+    return contentType
+        ? { contentType, cacheControl: RECIPE_ASSET_CACHE_CONTROL }
+        : { cacheControl: RECIPE_ASSET_CACHE_CONTROL };
+}
+
 export interface LibraryFilterOptions {
     aiResults: Recipe[] | null;
     searchTerm: string;
@@ -18,7 +27,7 @@ export interface PickerFilterOptions {
 export function countRecipesByFolder(recipes: readonly Recipe[]): ReadonlyMap<string, number> {
     const counts = new Map<string, number>();
     for (const recipe of recipes) {
-        for (const folderId of recipe.folders ?? []) {
+        for (const folderId of new Set(recipe.folders ?? [])) {
             counts.set(folderId, (counts.get(folderId) ?? 0) + 1);
         }
     }
@@ -29,7 +38,13 @@ export function filterLibraryRecipes(
     recipes: readonly Recipe[],
     { aiResults, searchTerm, activeFilters, activeTab, selectedFolder }: LibraryFilterOptions,
 ): Recipe[] {
-    if (aiResults) return aiResults;
+    if (aiResults) {
+        const byId = new Map<string, Recipe>();
+        for (const recipe of recipes) {
+            if (recipe.id) byId.set(recipe.id, recipe);
+        }
+        return aiResults.map((result) => (result.id ? (byId.get(result.id) ?? result) : result));
+    }
 
     const normalizedSearch = searchTerm.toLowerCase();
     return recipes.filter((recipe) => {

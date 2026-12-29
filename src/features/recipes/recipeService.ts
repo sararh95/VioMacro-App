@@ -1,8 +1,11 @@
 import { getDoc, getDocs, addDoc, updateDoc, deleteDoc, query, where, orderBy, Timestamp, limit, startAfter, type QueryDocumentSnapshot } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL, deleteObject, type StorageReference, type UploadMetadata } from 'firebase/storage';
+import { ref, uploadBytes, getDownloadURL, deleteObject, type StorageReference } from 'firebase/storage';
 import { db, storage } from '../../services/firebase/firebase';
 import { recipeAssetStoragePath, recipeDoc, recipesCollection } from '../../services/firebase/paths';
 import { getDocsFromServer } from 'firebase/firestore';
+import { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL } from './lib/recipe-grid-filter';
+
+export { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL };
 
 export interface Ingredient {
     item: string;
@@ -295,15 +298,6 @@ async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: (
         () => { /* the record is still there, so its files stay */ },
     );
     await recordDeleted;
-}
-
-export const RECIPE_ASSET_CACHE_CONTROL = 'private, max-age=3600';
-
-export function buildRecipeAssetMetadata(file: Pick<File, 'type'>): UploadMetadata {
-    const contentType = file.type?.trim();
-    return contentType
-        ? { contentType, cacheControl: RECIPE_ASSET_CACHE_CONTROL }
-        : { cacheControl: RECIPE_ASSET_CACHE_CONTROL };
 }
 
 // Upload Asset (Image or PDF)

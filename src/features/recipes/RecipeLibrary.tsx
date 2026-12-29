@@ -563,13 +563,12 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         const recipeId = recipe.id;
         const previousFavorite = recipe.isFavorite;
         const newFavoriteStatus = !previousFavorite;
-        const revert = () => setRecipes(prev => prev.map(r =>
-            r.id === recipeId ? { ...r, isFavorite: previousFavorite } : r
-        ));
+        const applyFavorite = (value: boolean | undefined) => {
+            setRecipes(prev => prev.map(r => (r.id === recipeId ? { ...r, isFavorite: value } : r)));
+            setAiResults(prev => prev ? prev.map(r => (r.id === recipeId ? { ...r, isFavorite: value } : r)) : prev);
+        };
 
-        setRecipes(prev => prev.map(r =>
-            r.id === recipeId ? { ...r, isFavorite: newFavoriteStatus } : r
-        ));
+        applyFavorite(newFavoriteStatus);
 
         // AUD-075: this used to consult the demo recipe list to decide whether
         // to persist. Every recipe in the library is now a real one.
@@ -580,7 +579,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             await trackSave(updateRecipe(user.uid, recipeId, { isFavorite: newFavoriteStatus }));
         } catch (error) {
             console.error('Failed to update favourite', error);
-            revert();
+            applyFavorite(previousFavorite);
             setActionError('Could not save that favourite. Please try again.');
         }
     }, [user]);
