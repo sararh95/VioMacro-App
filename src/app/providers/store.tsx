@@ -152,7 +152,11 @@ function appReducer(state: AppState, action: Action): AppState {
         case 'SET_INITIAL_LOADING':
             return { ...state, loading: { ...state.loading, initial: action.payload } };
         case 'SET_USER_SETTINGS':
-            return { ...state, userSettings: action.payload };
+            return {
+                ...state,
+                userSettings: action.payload,
+                error: !state.planError && !state.groceryError ? null : state.error,
+            };
         case 'MERGE_USER_SETTINGS':
             return {
                 ...state,
@@ -306,6 +310,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const planReadSeqRef = useRef(0);
     const groceryReadSeqRef = useRef(0);
     const inFlightSettingsRef = useRef<{ uid: string; session: number; seq: number } | null>(null);
+    const needsCrossSessionSettingsReconcileRef = useRef(false);
     const inFlightPlanRef = useRef<{ uid: string; session: number; seq: number } | null>(null);
     const inFlightGroceryRef = useRef<{
         uid: string;
@@ -349,6 +354,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         planReadSeqRef.current += 1;
         groceryReadSeqRef.current += 1;
         inFlightSettingsRef.current = null;
+        needsCrossSessionSettingsReconcileRef.current = false;
         inFlightPlanRef.current = null;
         inFlightGroceryRef.current = null;
         dispatch({ type: 'RESET_FOR_NEW_USER' });
@@ -567,6 +573,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                     dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
                     return;
                 }
+                needsCrossSessionSettingsReconcileRef.current = false;
                 dispatch({
                     type: 'SET_USER_SETTINGS',
                     payload: settings ?? userService.createDefaultUserSettings(),
@@ -686,6 +693,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
     }, [initRecoveryVersion, user]);
 
+    const startCrossSessionSettingsReconcile = useCallback((uid: string, startSession: number) => {
+        if (storeSessionRef.current !== startSession) return;
+        needsCrossSessionSettingsReconcileRef.current = true;
+        const mySettingsSeq = ++settingsReadSeqRef.current;
+        const trackedSettings = { uid, session: startSession, seq: mySettingsSeq };
+        inFlightSettingsRef.current = trackedSettings;
+        void withTimeout(userService.getUserSettings(uid), 'Settings load')
+            .then((settings) => {
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (!isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                if (settings) {
+                    needsCrossSessionSettingsReconcileRef.current = false;
+                    dispatch({ type: 'SET_USER_SETTINGS', payload: settings });
+                    dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+                    return;
+                }
+                if (!initErrorRef.current) {
+                    needsCrossSessionSettingsReconcileRef.current = false;
+                    dispatch({ type: 'SET_USER_SETTINGS', payload: userService.createDefaultUserSettings() });
+                    dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+                    return;
+                }
+                dispatch({
+                    type: 'SET_ERROR',
+                    payload: "Some saved data did not load. You can keep using the app and retry from the affected page.",
+                });
+                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            })
+            .catch((error) => {
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (!isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                console.error('Failed to reconcile committed settings from prior session', error);
+                dispatch({
+                    type: 'SET_ERROR',
+                    payload: "Some saved data did not load. You can keep using the app and retry from the affected page.",
+                });
+                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            });
+    }, []);
+
     // Reconcile when a settings or weight check-in write started in a prior
     // session (e.g. `A -> pending save -> sign out -> A`) finishes committing
     // after the replacement session loaded the earlier committed document.
@@ -698,31 +745,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const unsubscribe = subscribeUserSettingsCommitted((committedUid, originSession) => {
             if (cancelled || committedUid !== uid) return;
             if (originSession === startSession) return;
-            if (storeSessionRef.current !== startSession) return;
-
-            const mySettingsSeq = ++settingsReadSeqRef.current;
-            const trackedSettings = { uid, session: startSession, seq: mySettingsSeq };
-            inFlightSettingsRef.current = trackedSettings;
-            void withTimeout(userService.getUserSettings(uid), 'Settings load')
-                .then((settings) => {
-                    if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
-                    if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
-                    if (settings) {
-                        dispatch({ type: 'SET_USER_SETTINGS', payload: settings });
-                        dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
-                    }
-                })
-                .catch((error) => {
-                    if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
-                    if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
-                    console.error('Failed to reconcile committed settings from prior session', error);
-                });
+            startCrossSessionSettingsReconcile(uid, startSession);
         });
         return () => {
             cancelled = true;
             unsubscribe();
         };
-    }, [user]);
+    }, [user, startCrossSessionSettingsReconcile]);
 
     // Actions
     // AUD-017: this refused to run without an existing plan and refetched by
@@ -1121,13 +1150,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const sent = withGoalStart(stateRef.current.userSettings, settings);
         await withSettingsWriteOrigin(originSession, () => userService.updateUserSettings(user!.uid, sent));
         assertSession();
+        const hadPendingCrossSessionReconcile = needsCrossSessionSettingsReconcileRef.current;
         // Supersede any earlier settings read/reconciliation so a late response
         // can never overwrite this committed edit or reopen completed onboarding.
         settingsReadSeqRef.current += 1;
         // Publishing completion early unmounts onboarding and destroys its
         // draft on rejection. Merge only the committed fields into current state.
         dispatch({ type: 'MERGE_USER_SETTINGS', payload: sent });
-    }, [user]);
+        if (hadPendingCrossSessionReconcile) {
+            // A partial save superseded an outstanding cross-session reconciliation;
+            // schedule a fresh authoritative read after this commit so unrelated
+            // fields from the earlier cross-session write also reach the store.
+            startCrossSessionSettingsReconcile(user!.uid, originSession);
+        }
+    }, [user, startCrossSessionSettingsReconcile]);
 
     const saveCheckIn = useCallback(async (data: userService.WeightCheckIn) => {
         if (!user || sessionRef.current !== user || auth.currentUser !== user) {
@@ -1138,9 +1174,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (sessionRef.current !== user || auth.currentUser !== user) {
             throw new Error('Your sign-in changed. Please retry from your current account.');
         }
+        const hadPendingCrossSessionReconcile = needsCrossSessionSettingsReconcileRef.current;
         settingsReadSeqRef.current += 1;
         dispatch({ type: 'MERGE_USER_SETTINGS', payload: { currentWeight: data.weight } });
-    }, [user]);
+        if (hadPendingCrossSessionReconcile) {
+            startCrossSessionSettingsReconcile(user.uid, originSession);
+        }
+    }, [user, startCrossSessionSettingsReconcile]);
 
     // AUD-014: every action above now has a stable identity, so this value only
     // changes when the state it exposes actually changes.

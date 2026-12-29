@@ -1391,6 +1391,360 @@ test('behavioral (R8): same-account reauth reconciles committed pending settings
     }
 });
 
+test('behavioral (R9 P2-1 & P2-2): failed cross-session reconciliation releases SavedDataGate with recovery, and partial saves/check-ins preserve prior committed fields', async () => {
+    const key = `startupR9Reconcile_${Math.random()}`;
+    const snap = (settings: Record<string, unknown>, pending = false, fromCache = false) => ({
+        exists: () => true,
+        data: () => ({ settings }),
+        metadata: { fromCache, hasPendingWrites: pending },
+    });
+    const authState = {
+        user: null as { uid: string } | null,
+        initError: null as string | null,
+        initRecoveryVersion: 0,
+    };
+    const harnessState = {
+        authState,
+        docs: new Map<string, ReturnType<typeof snap>>(),
+        committedDocs: new Map<string, ReturnType<typeof snap>>(),
+        pendingSaveGate: null as ReturnType<typeof deferred<void>> | null,
+        txGate: null as ReturnType<typeof deferred<void>> | null,
+        readGate: null as ReturnType<typeof deferred<void>> | null,
+        failServerRead: false,
+        forceCacheRead: false,
+    };
+    Object.assign(globalThis, { [key]: harnessState });
+
+    const firebaseFirestoreStub = dataModule(`
+        const s = globalThis[${JSON.stringify(key)}];
+        export class Timestamp { constructor(sec, ns) { this.seconds = sec; this.nanoseconds = ns; } static now() { return new Timestamp(1, 0); } }
+        export async function getDoc(uid) {
+            if (s.readGate) {
+                const gate = s.readGate;
+                s.readGate = null;
+                await gate.promise;
+            }
+            const cur = s.docs.get(uid);
+            if (!cur) return { exists: () => false, data: () => undefined, metadata: { fromCache: false, hasPendingWrites: false } };
+            if (s.forceCacheRead) return { ...cur, metadata: { fromCache: true, hasPendingWrites: false } };
+            return cur;
+        }
+        export async function getDocFromServer(uid) {
+            if (s.failServerRead) throw new Error('offline server settings read failed');
+            return s.committedDocs.get(uid) ?? { exists: () => false, data: () => undefined, metadata: { fromCache: false, hasPendingWrites: false } };
+        }
+        export async function setDoc(uid, payload) {
+            const base = s.committedDocs.get(uid)?.data()?.settings ?? {};
+            const next = { ...base, ...(payload?.settings ?? {}) };
+            s.docs.set(uid, { exists: () => true, data: () => ({ settings: next }), metadata: { fromCache: false, hasPendingWrites: true } });
+            const gate = s.pendingSaveGate;
+            s.pendingSaveGate = null;
+            try {
+                if (gate) await gate.promise;
+                const latestBase = s.committedDocs.get(uid)?.data()?.settings ?? {};
+                const merged = { ...latestBase, ...(payload?.settings ?? {}) };
+                const committed = { exists: () => true, data: () => ({ settings: merged }), metadata: { fromCache: false, hasPendingWrites: false } };
+                s.committedDocs.set(uid, committed);
+                s.docs.set(uid, committed);
+            } catch (err) {
+                const prev = s.committedDocs.get(uid);
+                if (prev) s.docs.set(uid, prev);
+                throw err;
+            }
+        }
+        export async function getDocs() { return { docs: [] }; }
+        export const query = (...args) => args;
+        export const orderBy = (...args) => args;
+        export const limit = (...args) => args;
+        export const increment = (v) => v;
+        export const writeBatch = () => {
+            let pendingSettings = null;
+            return {
+                set(uid, payload) { if (payload?.settings) pendingSettings = { uid, payload }; },
+                async commit() {
+                    if (pendingSettings) await setDoc(pendingSettings.uid, pendingSettings.payload);
+                },
+            };
+        };
+        export async function runTransaction(_db, fn) {
+            if (s.txGate) await s.txGate.promise;
+            const tx = {
+                get: async (uid) => s.committedDocs.get(uid) ?? { exists: () => false, data: () => undefined, metadata: { fromCache: false, hasPendingWrites: false } },
+                set: () => {},
+            };
+            return fn(tx);
+        }
+    `);
+
+    const reactStub = dataModule(`
+        let activeInstance = null;
+        export function createContext(defaultValue) {
+            return { _current: defaultValue, Provider({ value, children }) { this._current = value; if (activeInstance) activeInstance.latestValue = value; return children; } };
+        }
+        export function useContext(ctx) { return ctx._current; }
+        export function useRef(initial) {
+            const inst = activeInstance; const i = inst.cursor++;
+            if (!(i in inst.hooks)) inst.hooks[i] = { current: initial };
+            return inst.hooks[i];
+        }
+        export function useState(initial) {
+            const inst = activeInstance; const i = inst.cursor++;
+            if (!(i in inst.hooks)) inst.hooks[i] = typeof initial === 'function' ? initial() : initial;
+            const setState = (next) => { inst.hooks[i] = typeof next === 'function' ? next(inst.hooks[i]) : next; inst.scheduleRender(); };
+            return [inst.hooks[i], setState];
+        }
+        export function useReducer(reducer, initial) {
+            const inst = activeInstance; const i = inst.cursor++;
+            if (!(i in inst.hooks)) inst.hooks[i] = initial;
+            const dispatch = (action) => { inst.hooks[i] = reducer(inst.hooks[i], action); inst.scheduleRender(); };
+            return [inst.hooks[i], dispatch];
+        }
+        export function useCallback(fn, deps) {
+            const inst = activeInstance; const i = inst.cursor++; const prev = inst.hooks[i];
+            if (!prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]))) inst.hooks[i] = { fn, deps };
+            return inst.hooks[i].fn;
+        }
+        export function useMemo(fn, deps) {
+            const inst = activeInstance; const i = inst.cursor++; const prev = inst.hooks[i];
+            if (!prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]))) inst.hooks[i] = { value: fn(), deps };
+            return inst.hooks[i].value;
+        }
+        export function useEffect(fn, deps) {
+            const inst = activeInstance; const i = inst.cursor++; const prev = inst.effects[i];
+            const changed = !prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]));
+            if (changed) {
+                inst.effects[i] = { deps, cleanup: prev?.cleanup ?? null };
+                inst.pendingEffects.push(() => { prev?.cleanup?.(); const c = fn(); inst.effects[i] = { deps, cleanup: typeof c === 'function' ? c : null }; });
+            }
+        }
+        export function mountProvider(Component) {
+            const inst = {
+                hooks: {}, effects: {}, pendingEffects: [], cursor: 0, latestValue: null, rendering: false, dirty: false,
+                scheduleRender() { if (inst.rendering) { inst.dirty = true; return; } inst.render(); },
+                render() {
+                    inst.rendering = true;
+                    try {
+                        do {
+                            inst.dirty = false; activeInstance = inst; inst.cursor = 0;
+                            const el = Component({ children: null });
+                            if (el && el.props && 'value' in el.props) inst.latestValue = el.props.value;
+                            for (const run of inst.pendingEffects.splice(0)) run();
+                        } while (inst.dirty);
+                    } finally { inst.rendering = false; }
+                },
+            };
+            inst.render();
+            return inst;
+        }
+    `);
+    const jsxRuntimeStub = dataModule(`export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx;`);
+    const authStub = dataModule(`const s = globalThis[${JSON.stringify(key)}]; export const useAuth = () => s.authState;`);
+    const firebaseAppStub = dataModule(`const s = globalThis[${JSON.stringify(key)}]; export const db = {}; export const auth = { get currentUser() { return s.authState.user; } };`);
+    const startupReadMod = dataModule(compileTs('src/services/lib/startup-user-read.ts'));
+    const userServiceMod = dataModule(
+        compileTs('src/services/userService.ts')
+            .replace(/(['"])firebase\/firestore\1/g, JSON.stringify(firebaseFirestoreStub))
+            .replace(/(['"])\.\/firebase\/firebase\1/g, JSON.stringify(firebaseAppStub))
+            .replace(/(['"])\.\.\/shared\/date-utils\1/g, JSON.stringify(dataModule('export const toLocalDateKey = () => "2026-12-29";')))
+            .replace(/(['"])\.\/firebase\/paths\1/g, JSON.stringify(dataModule('export const userDoc = (_db, uid) => uid; export const dailyMetricDoc = () => "m"; export const weightHistoryCollection = () => "w";')))
+            .replace(/(['"])\.\/lib\/startup-user-read\1/g, JSON.stringify(startupReadMod))
+            .replaceAll('import.meta.env.DEV', 'false'),
+    );
+    const planServiceStub = dataModule(`export const getMealPlanByDate = async () => null; export const getMealPlan = async () => null; export const toggleMealStatus = async () => {}; export const updateMealPlan = async () => {}; export const saveMealPlan = async () => '2026-12-28';`);
+    const shoppingServiceStub = dataModule(`export const getGroceryList = async () => []; export const toggleGroceryItem = async () => {}; export const addGroceryItem = async () => 'g1'; export const deleteGroceryItem = async () => {}; export const clearCheckedItems = async () => {};`);
+    const dateUtilsStub = dataModule(`export const getWeekStartKey = () => '2026-12-28'; export const toLocalDateKey = () => '2026-12-29';`);
+    const mealStatusMod = dataModule(compileTs('src/features/meal-planning/lib/meal-status.ts'));
+    const planDraftsStub = dataModule(`export const readPlanDraftState = () => ({ drafts: {}, metadata: {}, warning: null }); export const patchPlanDraftWeek = () => ({ drafts: {}, metadata: {}, warning: null }); export const planDraftStorageKey = () => 'k'; export const getSavedPlanVersion = () => null; export const sameSavedPlanVersion = () => true; export const samePlanStructure = () => true; export const matchesOwnSavedTicks = () => false; export const draftBaseVersion = () => null; export const applyDraftTicks = (p) => p; export const planSaveInput = (p) => p;`);
+
+    const prevWindow = globalThis.window;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    Object.assign(globalThis, {
+        window: {
+            setTimeout: (fn: () => void, ms: number) => { const id = globalThis.setTimeout(fn, ms); timers.add(id); return id; },
+            clearTimeout: (id: ReturnType<typeof setTimeout>) => { timers.delete(id); globalThis.clearTimeout(id); },
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        },
+    });
+    try {
+        const storeSource = compileTs('src/app/providers/store.tsx', true)
+            .replace(/(['"])react\/jsx-runtime\1/g, JSON.stringify(jsxRuntimeStub))
+            .replace(/(['"])react\1/g, JSON.stringify(reactStub))
+            .replace(/(['"])firebase\/firestore\1/g, JSON.stringify(firebaseFirestoreStub))
+            .replace(/(['"])\.\.\/\.\.\/services\/firebase\/firebase\1/g, JSON.stringify(firebaseAppStub))
+            .replace(/(['"])\.\/auth-context\1/g, JSON.stringify(authStub))
+            .replace(/(['"])\.\.\/\.\.\/services\/userService\1/g, JSON.stringify(userServiceMod))
+            .replace(/(['"])\.\.\/\.\.\/services\/lib\/startup-user-read\1/g, JSON.stringify(startupReadMod))
+            .replace(/(['"])\.\.\/\.\.\/features\/meal-planning\/planService\1/g, JSON.stringify(planServiceStub))
+            .replace(/(['"])\.\.\/\.\.\/features\/groceries\/shoppingService\1/g, JSON.stringify(shoppingServiceStub))
+            .replace(/(['"])\.\.\/\.\.\/shared\/date-utils\1/g, JSON.stringify(dateUtilsStub))
+            .replace(/(['"])\.\.\/\.\.\/shared\/pending-saves\1/g, JSON.stringify(dataModule('export const trackSave = (p) => p;')))
+            .replace(/(['"])\.\.\/\.\.\/features\/meal-planning\/lib\/plan-goal\1/g, JSON.stringify(import.meta.resolve('../../src/features/meal-planning/lib/plan-goal.ts')))
+            .replace(/(['"])\.\.\/\.\.\/features\/meal-planning\/lib\/meal-status\1/g, JSON.stringify(mealStatusMod))
+            .replace(/(['"])\.\.\/\.\.\/features\/meal-planning\/plan-drafts\1/g, JSON.stringify(planDraftsStub));
+
+        const { AppProvider } = await import(dataModule(storeSource));
+        const { initializeUser } = await import(userServiceMod);
+        const { clearStartupUserRead } = await import(startupReadMod);
+        const { mountProvider } = await import(reactStub);
+        const drain = () => new Promise((r) => setTimeout(r, 15));
+
+        let inst: ReturnType<typeof mountProvider> | null = null;
+        const switchTo = (user: { uid: string } | null) => {
+            clearStartupUserRead();
+            authState.user = user;
+            if (user) void initializeUser(user.uid, null);
+            if (inst) inst.render();
+            else inst = mountProvider(AppProvider);
+        };
+
+        // 1. P2-1 during initialization: failed cross-session reconciliation MUST release
+        //    loading.initial and surface error so SavedDataGate renders Retry Saved Data.
+        const initialDuring = snap({ dailyCalorieTarget: 2100, onboardingCompleted: true });
+        harnessState.docs.set('u-during', initialDuring);
+        harnessState.committedDocs.set('u-during', initialDuring);
+        switchTo({ uid: 'u-during' });
+        await drain();
+        const gateDuring = deferred<void>();
+        harnessState.pendingSaveGate = gateDuring;
+        const writeDuring = inst!.latestValue.updateSettings({ dailyCalorieTarget: 2444 }).catch(() => {});
+        await drain();
+        switchTo(null);
+        await drain();
+        const txDuring = deferred<void>();
+        harnessState.txGate = txDuring;
+        switchTo({ uid: 'u-during' });
+        await drain();
+        harnessState.forceCacheRead = true;
+        harnessState.failServerRead = true;
+        gateDuring.resolve();
+        await writeDuring;
+        await drain();
+        harnessState.forceCacheRead = false;
+        harnessState.failServerRead = false;
+        txDuring.resolve();
+        harnessState.txGate = null;
+        await drain();
+        assert.equal(inst!.latestValue.loading.initial, false, 'failed reconciliation during init must release loading.initial');
+        assert.equal(inst!.latestValue.userSettings, null);
+        assert.ok(inst!.latestValue.error, 'failed reconciliation during init must surface recoverable store error');
+        // Retry Saved Data recovers cleanly to 2,444 kcal and clears error.
+        inst!.latestValue.retrySavedData();
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2444);
+        assert.equal(inst!.latestValue.error, null);
+
+        // 2. P2-1 after initialization: failed reconciliation surfaces recoverable error (non-null).
+        const initialAfter = snap({ dailyCalorieTarget: 2100, onboardingCompleted: true });
+        harnessState.docs.set('u-after', initialAfter);
+        harnessState.committedDocs.set('u-after', initialAfter);
+        switchTo({ uid: 'u-after' });
+        await drain();
+        const gateAfter = deferred<void>();
+        harnessState.pendingSaveGate = gateAfter;
+        const writeAfter = inst!.latestValue.updateSettings({ dailyCalorieTarget: 2444 }).catch(() => {});
+        await drain();
+        switchTo(null);
+        await drain();
+        switchTo({ uid: 'u-after' });
+        await drain();
+        harnessState.forceCacheRead = true;
+        harnessState.failServerRead = true;
+        gateAfter.resolve();
+        await writeAfter;
+        await drain();
+        harnessState.forceCacheRead = false;
+        harnessState.failServerRead = false;
+        assert.equal(inst!.latestValue.loading.initial, false);
+        assert.ok(inst!.latestValue.error, 'failed reconciliation after init must surface store error instead of staying silent');
+
+        // 3. P2-2 partial bottle-size save during pending cross-session reconciliation preserves
+        //    BOTH the earlier committed 2,444-kcal target (+ goalHistory) AND bottleSize: 600.
+        const initialPartial = snap({ dailyCalorieTarget: 2100, onboardingCompleted: true });
+        harnessState.docs.set('u-partial', initialPartial);
+        harnessState.committedDocs.set('u-partial', initialPartial);
+        switchTo({ uid: 'u-partial' });
+        await drain();
+        const gatePartial = deferred<void>();
+        harnessState.pendingSaveGate = gatePartial;
+        const writePartial = inst!.latestValue.updateSettings({ dailyCalorieTarget: 2444 }).catch(() => {});
+        await drain();
+        switchTo(null);
+        await drain();
+        switchTo({ uid: 'u-partial' });
+        await drain();
+        const heldRead = deferred<void>();
+        harnessState.readGate = heldRead;
+        gatePartial.resolve();
+        await writePartial;
+        await drain();
+
+        await inst!.latestValue.updateSettings({ bottleSize: 600 });
+        heldRead.resolve();
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2444, 'bottle-size save must not discard prior committed calorie target');
+        assert.equal(inst!.latestValue.userSettings?.bottleSize, 600);
+        assert.ok(inst!.latestValue.userSettings?.goalHistory, 'prior committed goalHistory must reach the store');
+
+        // 4. P2-2 weight check-in during pending cross-session reconciliation preserves BOTH
+        //    the prior committed calorie target AND the new weight check-in.
+        const initialCheckIn = snap({ dailyCalorieTarget: 2100, currentWeight: 72, onboardingCompleted: true });
+        harnessState.docs.set('u-checkin', initialCheckIn);
+        harnessState.committedDocs.set('u-checkin', initialCheckIn);
+        switchTo({ uid: 'u-checkin' });
+        await drain();
+        const gateCheckIn = deferred<void>();
+        harnessState.pendingSaveGate = gateCheckIn;
+        const writeCheckIn = inst!.latestValue.updateSettings({ dailyCalorieTarget: 2444 }).catch(() => {});
+        await drain();
+        switchTo(null);
+        await drain();
+        switchTo({ uid: 'u-checkin' });
+        await drain();
+        const heldCheckInRead = deferred<void>();
+        harnessState.readGate = heldCheckInRead;
+        gateCheckIn.resolve();
+        await writeCheckIn;
+        await drain();
+
+        await inst!.latestValue.saveCheckIn({ weight: 74, date: '2026-12-29' });
+        heldCheckInRead.resolve();
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2444, 'weight check-in must not discard prior committed calorie target');
+        assert.equal(inst!.latestValue.userSettings?.currentWeight, 74);
+
+        // 5. P2-2 overlapping edit of the SAME field (2,600 kcal) still wins over older 2,444 kcal.
+        const initialSame = snap({ dailyCalorieTarget: 2100, onboardingCompleted: true });
+        harnessState.docs.set('u-samefield', initialSame);
+        harnessState.committedDocs.set('u-samefield', initialSame);
+        switchTo({ uid: 'u-samefield' });
+        await drain();
+        const gateSame = deferred<void>();
+        harnessState.pendingSaveGate = gateSame;
+        const writeSame = inst!.latestValue.updateSettings({ dailyCalorieTarget: 2444 }).catch(() => {});
+        await drain();
+        switchTo(null);
+        await drain();
+        switchTo({ uid: 'u-samefield' });
+        await drain();
+        const heldSameRead = deferred<void>();
+        harnessState.readGate = heldSameRead;
+        gateSame.resolve();
+        await writeSame;
+        await drain();
+
+        await inst!.latestValue.updateSettings({ dailyCalorieTarget: 2600 });
+        heldSameRead.resolve();
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2600, 'newer same-field edit must win over older cross-session reconciliation');
+    } finally {
+        for (const id of timers) globalThis.clearTimeout(id);
+        timers.clear();
+        if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+        else Object.assign(globalThis, { window: prevWindow });
+    }
+});
+
 test('behavioral (Finding 4 & Grocery header): ShoppingList stays usable on unverified refresh and hides 0 meals planned when plan is unavailable', async () => {
     const key = `shoppingListUi_${Math.random()}`;
     const storeState = {
