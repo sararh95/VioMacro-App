@@ -13,6 +13,7 @@ import {
 } from './lib/planner-week';
 import { generateAiMealPlan } from '../../services/aiService';
 import { generateGroceryList } from '../groceries/shopping-generator';
+import { getGeneratedGroceryPlanIds } from '../groceries/shoppingService';
 import RecipeDetail from '../recipes/components/RecipeDetail';
 import RecipePicker from '../recipes/components/RecipePicker';
 import GuidedCooking from '../recipes/components/GuidedCooking';
@@ -180,7 +181,9 @@ function MealPlannerScreen() {
         toggleMealCompletion,
         refreshPlan,
         refreshGrocery,
-        groceryItems
+        groceryItems,
+        groceryReady,
+        loading: storeLoading
     } = useAppStore();
 
     // Navigation & View State
@@ -259,6 +262,7 @@ function MealPlannerScreen() {
     const saving = !!confirmingPlanWeeks[getWeekStartKey(viewDate)];
     const [conflict, setConflict] = useState<{ week: string; version: SavedPlanVersion | null } | null>(null);
     const [addingToList, setAddingToList] = useState(false);
+    const addingToListRef = useRef(false);
     const [saved, setSaved] = useState(false);
     const isDirty = !!planDrafts[getWeekStartKey(viewDate)];
     const [plannerNotice, setPlannerNotice] = useState<PlannerNotice>(null);
@@ -277,6 +281,7 @@ function MealPlannerScreen() {
     const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
     const activeRecipeUidRef = useRef<string | null>(null);
     const recipeSessionRef = useRef(0);
+    const confirmRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     // Manual Planning State
     const [pickerOpen, setPickerOpen] = useState(false);
@@ -487,6 +492,10 @@ function MealPlannerScreen() {
         });
         return () => {
             unsubscribe();
+            if (confirmRefreshTimerRef.current !== null) {
+                clearTimeout(confirmRefreshTimerRef.current);
+                confirmRefreshTimerRef.current = null;
+            }
             recipeSessionRef.current += 1;
             generationCancelSeqRef.current += 1;
             activeGenerationIdRef.current = null;
@@ -919,7 +928,11 @@ function MealPlannerScreen() {
             setConflict(null);
             setSaved(true);
             setFetchedPlan(savedPlan);
-            setTimeout(() => {
+            if (confirmRefreshTimerRef.current !== null) {
+                clearTimeout(confirmRefreshTimerRef.current);
+            }
+            confirmRefreshTimerRef.current = setTimeout(() => {
+                confirmRefreshTimerRef.current = null;
                 setSaved(false);
                 refreshPlan?.();
             }, 1000);
@@ -1151,19 +1164,51 @@ function MealPlannerScreen() {
     };
 
     const handleAddToShoppingList = async () => {
-        if (!user || addingToList || !displayPlan) return;
-        // GA3 (D9): this is one list for all weeks, and a refresh replaces every
-        // generated item. Ask before the items of another plan go. Manual items
-        // and items with no source are never replaced, so they never ask.
-        const listPlanId = displayPlan.id ?? displayPlan.weekStart;
-        if (groceryItems.some(item => item.source === 'generated' && item.mealPlanId !== listPlanId)
-            && !window.confirm(`Replace your shopping list with the week of ${formatDateKey(displayPlan.weekStart, { month: 'short', day: 'numeric' }, 'en-US')}? The items from another week's plan will be removed.`)) return;
+        if (!user || addingToList || addingToListRef.current || !displayPlan) return;
+        const startUid = user.uid;
+        const targetPlan = displayPlan;
+        const startWeek = targetPlan.weekStart;
         // AUD-085: this used to share the `saving` flag with Save Plan, so each
         // reported the other's progress.
+        addingToListRef.current = true;
         setAddingToList(true);
         setPlannerNotice(null);
         try {
-            const result = await generateGroceryList(user.uid, displayPlan);
+            // GA3 (D9): this is one list for all weeks, and a refresh replaces every
+            // generated item. Never treat an unloaded or failed grocery read as an
+            // empty list; wait for/fetch the real list before deciding whether to ask.
+            let currentGroceries = groceryItems;
+            if (!(groceryReady ?? true) || storeLoading?.grocery) {
+                const loaded = await refreshGrocery({ reuseInFlight: true });
+                if (activeRecipeUidRef.current !== startUid || viewWeekRef.current !== startWeek) return;
+                if (loaded === null) {
+                    setPlannerNotice({
+                        tone: 'error',
+                        message: 'Could not check your existing shopping list. Please try again.',
+                    });
+                    return;
+                }
+                currentGroceries = loaded;
+            }
+            const listPlanId = targetPlan.id ?? targetPlan.weekStart;
+            let hasOtherWeekGenerated = currentGroceries.some(
+                item => item.source === 'generated' && item.mealPlanId !== listPlanId,
+            );
+            // Always verify the exact server-side generated-item replacement scope
+            // before skipping confirmation, so items past the 500-item display limit
+            // (even after deleting a visible item) or items added in another tab can
+            // never be deleted without asking.
+            if (!hasOtherWeekGenerated) {
+                const generatedPlanIds = await getGeneratedGroceryPlanIds(startUid);
+                if (activeRecipeUidRef.current !== startUid || viewWeekRef.current !== startWeek) return;
+                hasOtherWeekGenerated = generatedPlanIds.some(planId => planId !== listPlanId);
+            }
+            if (hasOtherWeekGenerated
+                && !window.confirm(`Replace your shopping list with the week of ${formatDateKey(targetPlan.weekStart, { month: 'short', day: 'numeric' }, 'en-US')}? The items from another week's plan will be removed.`)) return;
+
+            const result = await generateGroceryList(startUid, targetPlan, {
+                allowReplaceOtherWeeks: hasOtherWeekGenerated,
+            });
             // N6: meals whose recipe was deleted add nothing to the list. Say how
             // many, on success and also when nothing could be added.
             const leftOut = !result.missingRecipeMeals ? ''
@@ -1202,6 +1247,7 @@ function MealPlannerScreen() {
                 message: 'Could not update your shopping list. Please try again.',
             });
         } finally {
+            addingToListRef.current = false;
             setAddingToList(false);
         }
     };

@@ -21,7 +21,8 @@ const MAX_DAILY_WATER_ML = 10000;
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const { activePlan, userSettings, updateSettings, saveCheckIn, loading } = useAppStore(); // Destructure updateSettings
+  const { activePlan, userSettings, updateSettings, saveCheckIn, loading, planReady, planError, refreshPlan } = useAppStore(); // Destructure updateSettings
+  const isPlanReady = planReady ?? true;
   const [isCheckInOpen, setIsCheckInOpen] = useState(false);
   const [checkInMode, setCheckInMode] = useState<'full' | 'quick'>('full');
   const [isSleepModalOpen, setIsSleepModalOpen] = useState(false);
@@ -491,42 +492,54 @@ export default function Dashboard() {
 
       {/* Macro Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <MacroCard
-          label="Daily Calories"
-          value={dashboardTargets.calories.toString()}
-          unit="kcal"
-          consumed={`${dashboardConsumed.calories}`}
-          progress={pct(dashboardConsumed.calories, dashboardTargets.calories)}
-          icon="local_fire_department"
-          color="white"
-        />
-        <MacroCard
-          label="Protein"
-          value={dashboardTargets.protein.toString()}
-          unit="g"
-          consumed={`${dashboardConsumed.protein}g`}
-          progress={pct(dashboardConsumed.protein, dashboardTargets.protein)}
-          icon="egg_alt"
-          color="primary"
-        />
-        <MacroCard
-          label="Carbs"
-          value={dashboardTargets.carbs.toString()}
-          unit="g"
-          consumed={`${dashboardConsumed.carbs}g`}
-          progress={pct(dashboardConsumed.carbs, dashboardTargets.carbs)}
-          icon="bakery_dining"
-          color="blue-400"
-        />
-        <MacroCard
-          label="Fat"
-          value={dashboardTargets.fat.toString()}
-          unit="g"
-          consumed={`${dashboardConsumed.fat}g`}
-          progress={pct(dashboardConsumed.fat, dashboardTargets.fat)}
-          icon="water_drop"
-          color="amber-400"
-        />
+        {(() => {
+          const planUnresolved = !activePlan && !isPlanReady;
+          const unresolvedLabel = planError ? 'Plan unavailable' : 'Loading plan…';
+          return (
+            <>
+              <MacroCard
+                label="Daily Calories"
+                value={planUnresolved ? '—' : dashboardTargets.calories.toString()}
+                unit={planUnresolved ? '' : 'kcal'}
+                consumed={`${dashboardConsumed.calories}`}
+                consumedText={planUnresolved ? unresolvedLabel : undefined}
+                progress={planUnresolved ? 0 : pct(dashboardConsumed.calories, dashboardTargets.calories)}
+                icon="local_fire_department"
+                color="white"
+              />
+              <MacroCard
+                label="Protein"
+                value={planUnresolved ? '—' : dashboardTargets.protein.toString()}
+                unit={planUnresolved ? '' : 'g'}
+                consumed={`${dashboardConsumed.protein}g`}
+                consumedText={planUnresolved ? unresolvedLabel : undefined}
+                progress={planUnresolved ? 0 : pct(dashboardConsumed.protein, dashboardTargets.protein)}
+                icon="egg_alt"
+                color="primary"
+              />
+              <MacroCard
+                label="Carbs"
+                value={planUnresolved ? '—' : dashboardTargets.carbs.toString()}
+                unit={planUnresolved ? '' : 'g'}
+                consumed={`${dashboardConsumed.carbs}g`}
+                consumedText={planUnresolved ? unresolvedLabel : undefined}
+                progress={planUnresolved ? 0 : pct(dashboardConsumed.carbs, dashboardTargets.carbs)}
+                icon="bakery_dining"
+                color="blue-400"
+              />
+              <MacroCard
+                label="Fat"
+                value={planUnresolved ? '—' : dashboardTargets.fat.toString()}
+                unit={planUnresolved ? '' : 'g'}
+                consumed={`${dashboardConsumed.fat}g`}
+                consumedText={planUnresolved ? unresolvedLabel : undefined}
+                progress={planUnresolved ? 0 : pct(dashboardConsumed.fat, dashboardTargets.fat)}
+                icon="water_drop"
+                color="amber-400"
+              />
+            </>
+          );
+        })()}
       </div>
 
       {/* Main Content Grid */}
@@ -834,21 +847,66 @@ export default function Dashboard() {
 
       {/* Weekly Planner Preview */}
       {!activePlan ? (
-        <div className="bg-surface-dark border border-surface-border rounded-xl p-12 text-center">
-          <div className="w-16 h-16 bg-surface-border/50 rounded-full flex items-center justify-center mx-auto mb-4">
-            <span className="material-symbols-outlined text-text-secondary" style={{ fontSize: '32px' }}>calendar_month</span>
+        !isPlanReady && planError ? (
+          <div role="alert" className="bg-surface-dark border border-red-500/40 rounded-xl p-12 text-center space-y-4">
+            <p className="text-red-100">{planError}</p>
+            <button
+              type="button"
+              onClick={() => void refreshPlan()}
+              className="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-bold px-5 py-2.5 rounded-lg transition-all"
+            >
+              <span className="material-symbols-outlined">refresh</span>
+              Retry Weekly Plan
+            </button>
           </div>
-          <h3 className="text-xl font-bold text-white mb-2">Ready to plan your week?</h3>
-          <p className="text-text-secondary mb-6 max-w-md mx-auto">
-            Generate a meal plan based on your calorie goals and recipe library.
-          </p>
-          <Link to="/plan" className="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-bold px-6 py-3 rounded-lg transition-all">
-            <span className="material-symbols-outlined">auto_awesome</span>
-            Create New Plan
-          </Link>
-        </div>
+        ) : !isPlanReady ? (
+          <div role="status" className="bg-surface-dark border border-surface-border rounded-xl p-12 text-center space-y-4">
+            <div className="inline-flex items-center gap-3 text-text-secondary">
+              <span className="material-symbols-outlined animate-spin">progress_activity</span>
+              <span>{loading.plan ? 'Loading your weekly plan…' : 'Syncing your weekly plan…'}</span>
+            </div>
+            {!loading.plan && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => void refreshPlan()}
+                  className="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-bold px-5 py-2.5 rounded-lg transition-all"
+                >
+                  <span className="material-symbols-outlined">refresh</span>
+                  Retry Weekly Plan
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="bg-surface-dark border border-surface-border rounded-xl p-12 text-center">
+            <div className="w-16 h-16 bg-surface-border/50 rounded-full flex items-center justify-center mx-auto mb-4">
+              <span className="material-symbols-outlined text-text-secondary" style={{ fontSize: '32px' }}>calendar_month</span>
+            </div>
+            <h3 className="text-xl font-bold text-white mb-2">Ready to plan your week?</h3>
+            <p className="text-text-secondary mb-6 max-w-md mx-auto">
+              Generate a meal plan based on your calorie goals and recipe library.
+            </p>
+            <Link to="/plan" className="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-bold px-6 py-3 rounded-lg transition-all">
+              <span className="material-symbols-outlined">auto_awesome</span>
+              Create New Plan
+            </Link>
+          </div>
+        )
       ) : (
         <div className="bg-surface-dark border border-surface-border rounded-xl overflow-hidden">
+          {planError && (
+            <div role="alert" className="px-6 py-3 border-b border-red-500/30 bg-red-500/10 flex items-center justify-between gap-3 text-sm text-red-100">
+              <span>{planError}</span>
+              <button
+                type="button"
+                onClick={() => void refreshPlan()}
+                className="rounded-lg bg-red-500/20 px-3 py-1 font-bold text-red-50 hover:bg-red-500/30 transition-colors"
+              >
+                Retry Weekly Plan
+              </button>
+            </div>
+          )}
           <div className="p-6 border-b border-surface-border flex justify-between items-center">
             <h3 className="text-lg font-semibold text-white flex items-center gap-2">
               <span className="material-symbols-outlined text-primary">calendar_month</span>
@@ -869,11 +927,12 @@ export default function Dashboard() {
   );
 }
 
-function MacroCard({ label, value, unit, consumed, progress, icon, color }: {
+function MacroCard({ label, value, unit, consumed, consumedText, progress, icon, color }: {
   label: string;
   value: string;
   unit: string;
   consumed: string;
+  consumedText?: string;
   progress: number;
   icon: string;
   color: string;
@@ -909,7 +968,7 @@ function MacroCard({ label, value, unit, consumed, progress, icon, color }: {
       <div className="w-full bg-surface-border rounded-full h-1.5 mt-2 z-10">
         <div className={`${getColorClass()} h-1.5 rounded-full ${getShadowClass()}`} style={{ width: `${Math.min(progress, 100)}%` }}></div>
       </div>
-      <p className="text-xs text-text-secondary mt-1 z-10">{consumed} consumed</p>
+      <p className="text-xs text-text-secondary mt-1 z-10">{consumedText ?? `${consumed} consumed`}</p>
       <div className={`absolute -right-4 -bottom-4 w-24 h-24 ${color === 'primary' ? 'bg-primary/5' : color === 'blue-400' ? 'bg-blue-400/5' : color === 'amber-400' ? 'bg-amber-400/5' : 'bg-white/5'} rounded-full blur-2xl group-hover:opacity-150 transition-all`}></div>
     </div>
   );

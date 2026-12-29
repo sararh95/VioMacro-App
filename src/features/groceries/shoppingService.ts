@@ -1,4 +1,4 @@
-import { getDocs, addDoc, updateDoc, deleteDoc, doc, writeBatch, query, where, limit, Timestamp, type DocumentReference } from 'firebase/firestore';
+import { getDocs, getDocsFromServer, addDoc, updateDoc, deleteDoc, doc, writeBatch, query, where, limit, Timestamp, type DocumentReference } from 'firebase/firestore';
 import { db } from '../../services/firebase/firebase';
 import { groceryItemDoc, groceryItemsCollection } from '../../services/firebase/paths';
 import { groceryIngredientKey } from '../../shared/ingredients';
@@ -35,6 +35,18 @@ function consumeDevFailure(key: string): boolean {
     return value === 'once' || value === 'always';
 }
 
+function consumeDevDelay(key: string): number {
+    if (!import.meta.env.DEV || typeof window === 'undefined') return 0;
+
+    const storageKey = `viomacro:e2e:delay:${key}`;
+    const value = window.sessionStorage.getItem(storageKey);
+    if (!value) return 0;
+
+    window.sessionStorage.removeItem(storageKey);
+    const delay = Number.parseInt(value, 10);
+    return Number.isFinite(delay) && delay > 0 ? delay : 0;
+}
+
 /**
  * AUD-029: a safety ceiling, not a page size. A real grocery list is tens of
  * items; this exists so a runaway generator cannot turn one page load into an
@@ -43,6 +55,7 @@ function consumeDevFailure(key: string): boolean {
 export const MAX_GROCERY_ITEMS = 500;
 
 export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
+    const delay = consumeDevDelay('getGroceryList');
     const groceryRef = groceryItemsCollection(db, userId);
 
     // AUD-027: this read had no order at all -- the old comment admitted the
@@ -54,7 +67,16 @@ export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
     // every item saved before this change has no createdAt. That is exactly the
     // regression AUD-095 caused in the pantry -- rows that saved fine and then
     // rendered nowhere. getPantryItems sorts in memory for the same reason.
-    const snapshot = await getDocs(query(groceryRef, limit(MAX_GROCERY_ITEMS)));
+    const q = query(groceryRef, limit(MAX_GROCERY_ITEMS));
+    let snapshot = await getDocs(q);
+    if (snapshot.metadata?.fromCache) {
+        // A cache-only snapshot (empty or partial) cannot prove another week's
+        // generated grocery items are absent (GA3); verify against the server.
+        snapshot = await getDocsFromServer(q);
+    }
+    if (delay > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+    }
     const items = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as GroceryItem));
 
     // GA7: one refresh gives every generated item the same createdAt, and a tie
@@ -71,6 +93,23 @@ export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
         if (aMs === undefined) return 1;
         if (bMs === undefined) return -1;
         return aMs - bMs || byName(a, b);
+    });
+}
+
+/**
+ * Returns the server-verified `mealPlanId` of every generated grocery item using
+ * the exact same unbounded query scope as `replaceGeneratedGroceryItems`. Used
+ * by GA3 before skipping cross-week replacement confirmation so items beyond the
+ * 500-item display limit (including after deleting a manual item) or items added
+ * in another tab can never be deleted without confirmation.
+ */
+export async function getGeneratedGroceryPlanIds(userId: string): Promise<Array<string | undefined>> {
+    const groceryRef = groceryItemsCollection(db, userId);
+    const q = query(groceryRef, where('source', '==', 'generated'));
+    const snapshot = await getDocsFromServer(q);
+    return snapshot.docs.map(doc => {
+        const mealPlanId = doc.data().mealPlanId;
+        return typeof mealPlanId === 'string' ? mealPlanId : undefined;
     });
 }
 
@@ -103,8 +142,19 @@ export async function deleteGroceryItem(userId: string, itemId: string): Promise
     await deleteDoc(itemRef);
 }
 
+export interface ReplaceGeneratedGroceryOptions {
+    /** Plan ID being generated; checked when `allowReplaceOtherWeeks` is false. */
+    currentPlanId?: string;
+    /** When false, abort before deleting if any server-verified generated item belongs to another plan. */
+    allowReplaceOtherWeeks?: boolean;
+}
+
 /** A refresh either replaces the entire generated list or leaves it intact. */
-export async function replaceGeneratedGroceryItems(userId: string, items: Omit<GroceryItem, 'id'>[]): Promise<void> {
+export async function replaceGeneratedGroceryItems(
+    userId: string,
+    items: Omit<GroceryItem, 'id'>[],
+    options?: ReplaceGeneratedGroceryOptions,
+): Promise<void> {
     if (items.length === 0) return;
 
     // Validate the complete replacement before reading or staging any deletion.
@@ -118,8 +168,17 @@ export async function replaceGeneratedGroceryItems(userId: string, items: Omit<G
 
     const groceryRef = groceryItemsCollection(db, userId);
     // Retain the existing refresh scope: generated items from all weeks only.
-    // Manual and legacy items without a source are never part of replacement.
-    const existing = await getDocs(query(groceryRef, where('source', '==', 'generated')));
+    // Always verify against the server so neither confirmed nor unconfirmed
+    // replacements can act on a stale/partial cache snapshot and leave another
+    // week's generated items behind.
+    const generatedQuery = query(groceryRef, where('source', '==', 'generated'));
+    const existing = await getDocsFromServer(generatedQuery);
+    if (
+        options?.allowReplaceOtherWeeks === false &&
+        existing.docs.some(snapshot => snapshot.data().mealPlanId !== options.currentPlanId)
+    ) {
+        throw new Error("Your shopping list now has items from another week's plan. Please click Add to List again to confirm replacing them.");
+    }
     if (existing.docs.length + items.length >= 500) {
         throw new Error('Grocery refresh is too large for one atomic batch (maximum 499 writes). Your grocery list has not changed.');
     }

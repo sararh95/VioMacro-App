@@ -14,6 +14,12 @@ export default function ShoppingList() {
         userSettings,
         groceryItems: items,
         loading: storeLoading,
+        planReady,
+        planError,
+        groceryReady,
+        groceryLoadedOnce,
+        groceryError,
+        refreshGrocery,
         addGroceryItem,
         toggleGroceryCheck,
         deleteGroceryItem,
@@ -25,19 +31,36 @@ export default function ShoppingList() {
     const clearingRef = useRef(false);
     const [clearing, setClearing] = useState(false);
     const tickedCount = items.filter(item => item.isChecked).length;
-    const plannedMealsCount = activePlan?.days.reduce((sum, day) => sum + day.meals.length, 0) || 0;
+    const isPlanReady = planReady ?? true;
+    const isGroceryReady = groceryReady ?? true;
+    const isGroceryLoadedOnce = groceryLoadedOnce ?? true;
+    const verifiedActivePlan = isPlanReady ? activePlan : null;
+    const plannedMealsCount = verifiedActivePlan?.days.reduce((sum, day) => sum + day.meals.length, 0) || 0;
     const today = toLocalDateKey(new Date());
-    const dailyTarget = activePlan && goalOn(userSettings, activePlan, activePlan.days.find(day => day.date === today) ?? { date: today })?.calories;
+    const dailyTarget = verifiedActivePlan && goalOn(userSettings, verifiedActivePlan, verifiedActivePlan.days.find(day => day.date === today) ?? { date: today })?.calories;
     // GA3: this is one list for all weeks. Its labels come from the plan its
     // generated items were made from, not always from this week's plan.
     const listPlanIds = new Set(items.filter(item => item.source === 'generated').map(item => item.mealPlanId));
     const listPlanId = listPlanIds.size === 1 ? [...listPlanIds][0] : undefined;
     // No generated items, or all of them from the active plan: as before.
-    const listIsActivePlans = listPlanIds.size === 0 || (!!listPlanId && listPlanId === activePlan?.id);
+    const listIsActivePlans = listPlanIds.size === 0 || (!!listPlanId && listPlanId === verifiedActivePlan?.id);
     // A new week's plan is saved under its week start, so a date key names the week.
-    const listWeek = listIsActivePlans ? activePlan?.weekStart : tryParseLocalDateKey(listPlanId) ? listPlanId : undefined;
+    const listWeek = listIsActivePlans ? verifiedActivePlan?.weekStart : tryParseLocalDateKey(listPlanId) ? listPlanId : undefined;
     const listWeekDate = listWeek && formatDateKey(listWeek, { month: 'short', day: 'numeric' }, 'en-US');
-    const weekLabel = listWeekDate ? `Week of ${listWeekDate}` : listIsActivePlans ? 'Manual list' : 'Shopping list';
+    const weekLabel = listWeekDate
+        ? `Week of ${listWeekDate}`
+        : listIsActivePlans && isPlanReady
+            ? 'Manual list'
+            : 'Shopping list';
+    const planSubtitle = !listIsActivePlans
+        ? 'From your meal plan'
+        : verifiedActivePlan
+            ? verifiedActivePlan.goal || 'Manual grocery list'
+            : isPlanReady
+                ? 'Manual grocery list'
+                : planError
+                    ? 'Weekly plan unavailable'
+                    : 'Loading weekly plan…';
 
     const handleQuickAdd = async () => {
         if (!user || addingRef.current) return;
@@ -108,7 +131,26 @@ export default function ShoppingList() {
         items.filter(item => item.aisle === category);
 
     if (storeLoading.initial) {
-        return <div className="p-8 text-white">Loading list...</div>;
+        return <div className="p-8 text-white" role="status">Loading list...</div>;
+    }
+
+    if (!isGroceryLoadedOnce && !isGroceryReady && groceryError) {
+        return (
+            <div className="p-8 space-y-4">
+                <p role="alert" className="text-red-100">{groceryError}</p>
+                <button
+                    type="button"
+                    onClick={() => void refreshGrocery()}
+                    className="rounded-lg bg-primary px-5 py-3 font-bold text-white hover:bg-primary-hover transition-colors"
+                >
+                    Retry Grocery List
+                </button>
+            </div>
+        );
+    }
+
+    if (!isGroceryLoadedOnce && !isGroceryReady) {
+        return <div className="p-8 text-white" role="status">Loading list...</div>;
     }
 
     return (
@@ -120,8 +162,8 @@ export default function ShoppingList() {
                     <div>
                         <h1 className="text-3xl font-bold text-white mb-2">Smart Grocery List</h1>
                         <p className="text-text-secondary">
-                            {weekLabel} - <span className="text-primary">{listIsActivePlans ? activePlan?.goal || 'Manual grocery list' : 'From your meal plan'}</span>
-                            {listIsActivePlans && activePlan && ` · ${plannedMealsCount} ${plannedMealsCount === 1 ? 'meal' : 'meals'} planned${dailyTarget ? ` · ${dailyTarget} kcal / day` : ''}`}
+                            {weekLabel} - <span className="text-primary">{planSubtitle}</span>
+                            {listIsActivePlans && verifiedActivePlan && ` · ${plannedMealsCount} ${plannedMealsCount === 1 ? 'meal' : 'meals'} planned${dailyTarget ? ` · ${dailyTarget} kcal / day` : ''}`}
                             {' · '}
                             <Link to="/plan" className="text-primary underline hover:no-underline">View plan</Link>
                         </p>
@@ -159,6 +201,32 @@ export default function ShoppingList() {
                     </button>
                 </div>
 
+                {!isGroceryReady && groceryError && (
+                    <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/50 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                        <span>{groceryError}</span>
+                        <button
+                            type="button"
+                            onClick={() => void refreshGrocery()}
+                            className="rounded-lg bg-red-500/20 px-3 py-1.5 text-xs font-bold text-red-50 transition-colors hover:bg-red-500/30"
+                        >
+                            Retry Grocery List
+                        </button>
+                    </div>
+                )}
+
+                {!isGroceryReady && !groceryError && (
+                    <div role="status" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+                        <span>{storeLoading.grocery ? 'Refreshing your grocery list…' : 'Syncing your latest grocery changes…'}</span>
+                        <button
+                            type="button"
+                            onClick={() => void refreshGrocery()}
+                            className="rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-50 transition-colors hover:bg-amber-500/30"
+                        >
+                            Retry Grocery List
+                        </button>
+                    </div>
+                )}
+
                 {listError && (
                     <div role="alert" className="mb-6 rounded-lg border border-red-500/50 bg-red-500/10 px-4 py-3 text-sm text-red-200">
                         {listError}
@@ -167,7 +235,12 @@ export default function ShoppingList() {
 
                 {/* Categories */}
                 <div className="space-y-6">
-                    {items.length === 0 && (
+                    {items.length === 0 && isGroceryReady && storeLoading.grocery && (
+                        <div role="status" className="text-center py-12 text-text-secondary">
+                            Refreshing your grocery list…
+                        </div>
+                    )}
+                    {items.length === 0 && isGroceryReady && !storeLoading.grocery && (
                         <div className="text-center py-12 text-text-secondary">
                             <span className="material-symbols-outlined text-4xl mb-2">shopping_basket</span>
                             <p>Your grocery list is empty. Add items to get started!</p>

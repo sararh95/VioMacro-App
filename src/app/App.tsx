@@ -80,15 +80,45 @@ function Protected() {
 }
 
 function SavedDataGate() {
-  const { userSettings, loading, retrySavedData } = useAppStore();
-  if (userSettings) return <Outlet />;
-  if (loading.initial) return (
+  const { initializing, initError, retryInitialize } = useAuth();
+  const { userSettings, settingsError, loading, retrySavedData, retrySettingsReconcile } = useAppStore();
+  if (initializing || loading.initial) return (
     <div className="p-8 text-text-secondary" role="status">Loading your saved data…</div>
   );
+  if (userSettings) {
+    // Keep <Outlet /> in a stable React tree position whether the recovery
+    // banner is visible or hidden so route-local form drafts never remount.
+    return (
+      <>
+        {settingsError && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 flex flex-col gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <span>{settingsError}</span>
+            <button
+              type="button"
+              onClick={() => retrySettingsReconcile()}
+              className="self-start rounded-lg bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-50 transition-colors hover:bg-amber-500/30 sm:self-auto"
+            >
+              Retry Settings Sync
+            </button>
+          </div>
+        )}
+        <Outlet />
+      </>
+    );
+  }
   return (
     <div className="p-8 space-y-4">
       <p role="alert" className="text-white">We could not load your saved settings. Retry to continue with your account.</p>
-      <button onClick={retrySavedData} className="rounded-lg bg-primary px-5 py-3 font-bold text-white">
+      <button
+        onClick={() => {
+          if (initError) void retryInitialize({ blockOutlet: true });
+          retrySavedData();
+        }}
+        className="rounded-lg bg-primary px-5 py-3 font-bold text-white"
+      >
         Retry Saved Data
       </button>
     </div>

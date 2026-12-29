@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
     type User,
     onAuthStateChanged,
@@ -11,14 +11,19 @@ import {
 } from 'firebase/auth';
 import { auth } from '../../services/firebase/firebase';
 import { initializeUser } from '../../services/userService';
+import { clearStartupUserRead } from '../../services/lib/startup-user-read';
 import { clearAllRecipeCaches } from '../../features/recipes/lib/recipe-cache-registry';
 
 interface AuthContextType {
     user: User | null;
     loading: boolean;
+    /** True while `initializeUser` is finishing account setup for the signed-in user (AUD-010). */
+    initializing: boolean;
     /** AUD-012: set when account setup failed, so the app can say so. */
     initError: string | null;
-    retryInitialize: () => Promise<void>;
+    /** Bumped whenever `retryInitialize` succeeds so `AppProvider` reconciles settings. */
+    initRecoveryVersion: number;
+    retryInitialize: (options?: { blockOutlet?: boolean }) => Promise<void>;
     signInWithGoogle: () => Promise<void>;
     signInWithEmail: (email: string, pass: string) => Promise<void>;
     registerWithEmail: (email: string, pass: string) => Promise<void>;
@@ -33,7 +38,12 @@ const AuthContext = createContext<AuthContextType | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [loading, setLoading] = useState(true);
+    const [initializing, setInitializing] = useState(false);
     const [initError, setInitError] = useState<string | null>(null);
+    const [initRecoveryVersion, setInitRecoveryVersion] = useState(0);
+    const authSeqRef = useRef(0);
+    const initOpSeqRef = useRef(0);
+    const inFlightInitRef = useRef<{ seq: number; uid: string; opSeq: number; promise: Promise<void> } | null>(null);
     /**
      * AUD-011: `setUser({ ...auth.currentUser })` used to force a re-render after
      * a profile edit. The Firebase `User` is a class instance, so object spread
@@ -46,40 +56,90 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
      */
     const [profileVersion, setProfileVersion] = useState(0);
 
+    const runAccountInitialization = useCallback((
+        targetUser: User,
+        startSeq: number,
+        options: { blockOutlet: boolean; failureMessage: string; isRetry?: boolean },
+    ): Promise<void> => {
+        const targetUid = targetUser.uid;
+        if (options.blockOutlet) {
+            setInitializing(true);
+        }
+
+        // Coordinate initial auth setup, SavedDataGate "Retry Saved Data", and
+        // AppLayout "Retry setup" through one account-scoped operation so
+        // overlapping clicks can never supersede ownership and strand `initializing`.
+        const active = inFlightInitRef.current;
+        if (active && active.seq === startSeq && active.uid === targetUid) {
+            return active.promise;
+        }
+
+        const opSeq = ++initOpSeqRef.current;
+        const promise = (async () => {
+            try {
+                await initializeUser(targetUid, targetUser.email);
+                if (authSeqRef.current === startSeq && initOpSeqRef.current === opSeq) {
+                    setInitError(null);
+                    if (options.isRetry) {
+                        setInitRecoveryVersion((version) => version + 1);
+                    }
+                }
+            } catch (error) {
+                console.error('Error initializing user:', error);
+                if (authSeqRef.current === startSeq && initOpSeqRef.current === opSeq) {
+                    setInitError(options.failureMessage);
+                }
+            } finally {
+                if (inFlightInitRef.current?.opSeq === opSeq) {
+                    inFlightInitRef.current = null;
+                }
+                if (authSeqRef.current === startSeq && initOpSeqRef.current === opSeq) {
+                    setInitializing(false);
+                }
+            }
+        })();
+
+        inFlightInitRef.current = { seq: startSeq, uid: targetUid, opSeq, promise };
+        return promise;
+    }, []);
+
     useEffect(() => {
         let lastUid: string | null = null;
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
+            const seq = ++authSeqRef.current;
+            inFlightInitRef.current = null;
             const nextUid = user?.uid ?? null;
             if (nextUid !== lastUid) {
                 clearAllRecipeCaches();
+                clearStartupUserRead();
                 lastUid = nextUid;
             }
             setUser(user);
+            // Auth identity is now known; unlock the shell so SavedDataGate can
+            // display "Loading your saved data…" and active-route preloading can
+            // overlap Firestore reads, while `initializing` keeps <Outlet /> gated
+            // until initializeUser settles (preserving AUD-010).
+            setLoading(false);
 
             if (user) {
-                try {
-                    // AUD-010: setLoading(false) used to run BEFORE this await, so
-                    // the app rendered while the user document might not exist yet.
-                    // Onboarding could then save real settings, and initializeUser
-                    // -- still holding a transaction that saw no document -- would
-                    // write createDefaultUserSettings() over the top of them.
-                    await initializeUser(user.uid, user.email);
-                    setInitError(null);
-                } catch (error) {
-                    // AUD-012: this was swallowed to console, so a failed setup
-                    // left the user on a working-looking app with no settings
-                    // document -- and every later save failed confusingly.
-                    console.error('Error initializing user:', error);
-                    setInitError('We could not finish setting up your account. Some settings may not save until you retry.');
-                }
+                await runAccountInitialization(user, seq, {
+                    blockOutlet: true,
+                    // AUD-012: surface failed account setup so the user knows to retry.
+                    failureMessage: 'We could not finish setting up your account. Some settings may not save until you retry.',
+                });
             } else {
+                initOpSeqRef.current += 1;
+                setInitializing(false);
                 setInitError(null);
             }
-
-            setLoading(false);
         });
-        return unsubscribe;
-    }, []);
+        return () => {
+            authSeqRef.current += 1;
+            initOpSeqRef.current += 1;
+            inFlightInitRef.current = null;
+            unsubscribe();
+        };
+    }, [runAccountInitialization]);
 
     // AUD-013: these were rebuilt on every render, and so was the context value
     // below, so every useAuth() consumer re-rendered whenever this provider did.
@@ -96,16 +156,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await createUserWithEmailAndPassword(auth, email, pass);
     }, []);
 
-    const retryInitialize = useCallback(async () => {
-        if (!auth.currentUser) return;
-        try {
-            await initializeUser(auth.currentUser.uid, auth.currentUser.email);
-            setInitError(null);
-        } catch (error) {
-            console.error('Retry of user initialization failed:', error);
-            setInitError('Setup is still failing. Check your connection and try again.');
-        }
-    }, []);
+    const retryInitialize = useCallback(async (options?: { blockOutlet?: boolean }) => {
+        const current = auth.currentUser;
+        if (!current) return;
+        await runAccountInitialization(current, authSeqRef.current, {
+            blockOutlet: options?.blockOutlet === true,
+            failureMessage: 'Setup is still failing. Check your connection and try again.',
+            isRetry: true,
+        });
+    }, [runAccountInitialization]);
 
     const logout = useCallback(async () => {
         await signOut(auth);
@@ -123,7 +182,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const value = useMemo(() => ({
         user,
         loading,
+        initializing,
         initError,
+        initRecoveryVersion,
         retryInitialize,
         signInWithGoogle,
         signInWithEmail,
@@ -136,7 +197,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }), [
         user,
         loading,
+        initializing,
         initError,
+        initRecoveryVersion,
         profileVersion,
         retryInitialize,
         signInWithGoogle,

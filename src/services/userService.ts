@@ -1,7 +1,13 @@
-import { getDoc, setDoc, Timestamp, query, orderBy, getDocs, runTransaction, increment, limit, writeBatch } from 'firebase/firestore';
+import { getDoc, getDocFromServer, setDoc, Timestamp, query, orderBy, getDocs, runTransaction, increment, limit, writeBatch } from 'firebase/firestore';
 import { db } from './firebase/firebase';
 import { toLocalDateKey } from '../shared/date-utils';
 import { dailyMetricDoc, userDoc, weightHistoryCollection } from './firebase/paths';
+import {
+    captureSettingsWriteOrigin,
+    isSettingsRecord,
+    notifyUserSettingsCommitted,
+    startupUserDocHandoff,
+} from './lib/startup-user-read';
 
 /** A daily goal and the time it was set. */
 export type TimedGoal = { calories: number; protein: number; carbs: number; fat: number; at: number };
@@ -92,23 +98,44 @@ export function createDefaultUserSettings(): UserSettings {
 
 export async function getUserSettings(userId: string): Promise<UserSettings | null> {
     // AUD-015: a test hook, one-shot and DEV-only like the others above. The
-    // store's initial load has no cancellation, so a slow settings read is the
-    // window in which one account's data can land in another account's state.
-    // Without a way to widen that window the leak cannot be reproduced.
+    // store's initial load has cancellation, and this delay stays AFTER the
+    // shared user-doc read so initializeUser never stalls behind it.
     const delay = consumeDevDelay('getUserSettings');
 
     const settingsRef = userDoc(db, userId);
-    const snapshot = await getDoc(settingsRef);
+    const settings = await startupUserDocHandoff.consumeOrReadForSettings(
+        userId,
+        async () => {
+            let snapshot = await getDoc(settingsRef);
+            if (snapshot.metadata?.fromCache) {
+                snapshot = await getDocFromServer(settingsRef);
+            }
+            if (snapshot.metadata?.hasPendingWrites) {
+                // `getDocFromServer` can still include uncommitted local mutations;
+                // read committed server state via a read-only transaction.
+                return runTransaction(db, async (transaction) => {
+                    const committed = await transaction.get(settingsRef);
+                    if (!committed.exists()) return null;
+                    const rawSettings = committed.data()?.settings;
+                    return isSettingsRecord(rawSettings) ? rawSettings : null;
+                });
+            }
+            if (!snapshot.exists()) return null;
+            const rawSettings = snapshot.data()?.settings;
+            return isSettingsRecord(rawSettings) ? rawSettings : null;
+        },
+    );
 
     if (delay > 0) {
         await wait(delay);
     }
 
-    if (!snapshot.exists()) return null;
-    return snapshot.data()?.settings as UserSettings;
+    return isSettingsRecord(settings) ? (settings as UserSettings) : null;
 }
 
 export async function updateUserSettings(userId: string, settings: Partial<UserSettings>): Promise<void> {
+    const originSession = captureSettingsWriteOrigin();
+    startupUserDocHandoff.invalidate(userId);
     const delay = consumeDevDelay('updateUserSettings');
     if (delay > 0) await wait(delay);
     if (consumeDevFailure('updateUserSettings')) {
@@ -122,6 +149,8 @@ export async function updateUserSettings(userId: string, settings: Partial<UserS
             updatedAt: Timestamp.now()
         }
     }, { merge: true });
+    startupUserDocHandoff.invalidate(userId);
+    notifyUserSettingsCommitted(userId, originSession);
     const afterCommitDelay = consumeDevDelay('updateUserSettingsAfterCommit');
     if (afterCommitDelay > 0) await wait(afterCommitDelay);
 }
@@ -135,6 +164,8 @@ export async function addWeightLog(userId: string, data: Omit<WeightLog, 'id'>):
 }
 
 export async function saveWeightCheckIn(userId: string, data: WeightCheckIn): Promise<void> {
+    const originSession = captureSettingsWriteOrigin();
+    startupUserDocHandoff.invalidate(userId);
     if (!Number.isFinite(data.weight) || data.weight <= 0 || data.weight >= 1000) {
         throw new Error('Enter a weight greater than 0 and less than 1000.');
     }
@@ -151,6 +182,8 @@ export async function saveWeightCheckIn(userId: string, data: WeightCheckIn): Pr
     batch.set(userDoc(db, userId), { settings: { currentWeight: data.weight, updatedAt: timestamp } }, { merge: true });
     batch.set(dailyMetricDoc(db, userId, date), { ...data, date, timestamp }, { merge: true });
     await batch.commit();
+    startupUserDocHandoff.invalidate(userId);
+    notifyUserSettingsCommitted(userId, originSession);
 }
 
 export async function logDailyMetric(
@@ -228,30 +261,84 @@ export async function getWeightHistory(
         .reverse();
 }
 
+const INITIAL_USER_READ_TIMEOUT_MS = 10_000;
+
+function withInitReadTimeout<T>(promise: Promise<T>, timeoutMs: number = INITIAL_USER_READ_TIMEOUT_MS): Promise<T> {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            reject(new Error('Account setup timed out. Please check your connection and try again.'));
+        }, timeoutMs);
+        promise.then(
+            (value) => { clearTimeout(timer); resolve(value); },
+            (error) => { clearTimeout(timer); reject(error); },
+        );
+    });
+}
+
 export async function initializeUser(userId: string, email: string | null): Promise<void> {
     const userRef = userDoc(db, userId);
     const delayAfterRead = consumeDevDelay('initializeUserAfterRead');
+    const initTimeoutMs = INITIAL_USER_READ_TIMEOUT_MS + delayAfterRead;
 
-    await runTransaction(db, async (transaction) => {
-        const snapshot = await transaction.get(userRef);
+    // Bound the complete initialization operation (preliminary read + fallback
+    // transaction) with a single application deadline so a stalled transaction
+    // can never trap SavedDataGate on Loading forever or expose onboarding defaults.
+    await startupUserDocHandoff.beginInitRead(userId, () => withInitReadTimeout((async () => {
+        // Fast path for returning accounts: read once and verify against the
+        // server if Firestore returned a cache-only snapshot, then share the
+        // authoritative settings with `getUserSettings` so startup avoids a
+        // duplicate user-doc read AND skips an unnecessary transaction when
+        // committed server-backed settings already exist. If local writes are
+        // still pending (even on `getDocFromServer`), fall through to the
+        // authoritative transaction below so uncommitted writes are never trusted.
+        let existing = await getDoc(userRef);
+        if (existing.metadata?.fromCache) {
+            existing = await getDocFromServer(userRef);
+        }
+        if (
+            !existing.metadata?.hasPendingWrites &&
+            existing.exists() &&
+            isSettingsRecord(existing.data()?.settings)
+        ) {
+            return existing.data()!.settings as Record<string, unknown>;
+        }
 
-        if (!snapshot.exists()) {
-            if (delayAfterRead > 0) {
-                await wait(delayAfterRead);
+        // Missing account or missing settings field: run the authoritative
+        // AUD-010 onboarding transaction inside the shared startup promise so
+        // `getUserSettings` waits for and receives the exact settings read or
+        // created by the transaction (never resolving early with null/defaults).
+        let authoritativeSettings: Record<string, unknown> | null = null;
+        await runTransaction(db, async (transaction) => {
+            const snapshot = await transaction.get(userRef);
+
+            if (!snapshot.exists()) {
+                if (delayAfterRead > 0) {
+                    await wait(delayAfterRead);
+                }
+
+                const defaults = createDefaultUserSettings();
+                transaction.set(userRef, {
+                    email,
+                    createdAt: Timestamp.now(),
+                    settings: defaults
+                });
+                authoritativeSettings = defaults as Record<string, unknown>;
+                return;
             }
 
-            transaction.set(userRef, {
-                email,
-                createdAt: Timestamp.now(),
-                settings: createDefaultUserSettings()
-            });
-            return;
-        }
+            const existingSettings = snapshot.data()?.settings;
+            if (!isSettingsRecord(existingSettings)) {
+                const defaults = createDefaultUserSettings();
+                transaction.set(userRef, {
+                    settings: defaults
+                }, { merge: true });
+                authoritativeSettings = defaults as Record<string, unknown>;
+                return;
+            }
 
-        if (!snapshot.data()?.settings) {
-            transaction.set(userRef, {
-                settings: createDefaultUserSettings()
-            }, { merge: true });
-        }
-    });
+            authoritativeSettings = existingSettings;
+        });
+
+        return authoritativeSettings;
+    })(), initTimeoutMs));
 }

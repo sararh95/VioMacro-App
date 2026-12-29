@@ -3,6 +3,14 @@ import { Timestamp } from 'firebase/firestore';
 import { auth } from '../../services/firebase/firebase';
 import { useAuth } from './auth-context';
 import * as userService from '../../services/userService';
+import {
+    applyGroceryErrorReadiness,
+    applyPlanErrorReadiness,
+    isCurrentReadSequence,
+    startStartupLoadReadiness,
+    subscribeUserSettingsCommitted,
+    withSettingsWriteOrigin,
+} from '../../services/lib/startup-user-read';
 import * as planService from '../../features/meal-planning/planService';
 import * as shoppingService from '../../features/groceries/shoppingService';
 import type { UserSettings } from '../../services/userService';
@@ -29,6 +37,12 @@ interface AppState {
         plan: boolean;
         grocery: boolean;
     };
+    planReady: boolean;
+    groceryReady: boolean;
+    groceryLoadedOnce: boolean;
+    settingsError: string | null;
+    planError: string | null;
+    groceryError: string | null;
     error: string | null;
     selectedDay: string | null; // ISO Date YYYY-MM-DD
     draftPlan: MealPlan | null; // For persisting unsaved work
@@ -49,6 +63,12 @@ const initialState: AppState = {
         plan: false,
         grocery: false,
     },
+    planReady: false,
+    groceryReady: false,
+    groceryLoadedOnce: false,
+    settingsError: null,
+    planError: null,
+    groceryError: null,
     error: null,
     selectedDay: toLocalDateKey(new Date()),
     draftPlan: null,
@@ -59,6 +79,21 @@ const initialState: AppState = {
     confirmingPlanWeeks: {},
     planSaveRevision: 0,
 };
+
+function isIncompleteReplacementSettings(previous: UserSettings | null, next: UserSettings): boolean {
+    if (!previous) return false;
+    if (previous.onboardingCompleted === true && typeof next.onboardingCompleted !== 'boolean') {
+        return true;
+    }
+    if (
+        typeof previous.dailyCalorieTarget === 'number' &&
+        previous.dailyCalorieTarget > 0 &&
+        typeof next.dailyCalorieTarget !== 'number'
+    ) {
+        return true;
+    }
+    return false;
+}
 
 const INITIAL_DATA_TIMEOUT_MS = 10000;
 
@@ -82,11 +117,16 @@ function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
 
 // --- Actions ---
 type Action =
+    | { type: 'START_INITIAL_DATA_LOAD' }
     | { type: 'SET_INITIAL_LOADING'; payload: boolean }
     | { type: 'SET_USER_SETTINGS'; payload: UserSettings }
+    | { type: 'SET_SETTINGS_ERROR'; payload: string | null }
     | { type: 'MERGE_USER_SETTINGS'; payload: Partial<UserSettings> }
     | { type: 'SET_ACTIVE_PLAN'; payload: MealPlan | null }
+    | { type: 'SET_PLAN_ERROR'; payload: string | null }
     | { type: 'SET_GROCERY_ITEMS'; payload: GroceryItem[] }
+    | { type: 'SET_GROCERY_ERROR'; payload: string | null }
+    | { type: 'SET_GROCERY_UNVERIFIED' }
     | { type: 'SET_SELECTED_DAY'; payload: string }
     | { type: 'SET_ERROR'; payload: string | null }
     | { type: 'UPDATE_PLAN_OPTIMISTIC'; payload: MealPlan }
@@ -116,17 +156,82 @@ function appReducer(state: AppState, action: Action): AppState {
             // Everything except selectedDay, which is a calendar position rather
             // than account data.
             return { ...initialState, selectedDay: state.selectedDay };
+        case 'START_INITIAL_DATA_LOAD': {
+            const next = startStartupLoadReadiness(state);
+            return {
+                ...state,
+                ...next,
+                groceryLoadedOnce: false,
+                settingsError: null,
+                activePlan: null,
+                groceryItems: [],
+                error: null,
+            };
+        }
         case 'SET_INITIAL_LOADING':
             return { ...state, loading: { ...state.loading, initial: action.payload } };
         case 'SET_USER_SETTINGS':
-            return { ...state, userSettings: action.payload };
+            return {
+                ...state,
+                userSettings: action.payload,
+                settingsError: null,
+                error: !state.planError && !state.groceryError ? null : state.error,
+            };
+        case 'SET_SETTINGS_ERROR':
+            return {
+                ...state,
+                settingsError: action.payload,
+                loading: { ...state.loading, initial: false },
+            };
         case 'MERGE_USER_SETTINGS':
-            return { ...state, userSettings: { ...state.userSettings, ...action.payload,
-                goalHistory: { ...state.userSettings?.goalHistory, ...action.payload.goalHistory } } };
+            return {
+                ...state,
+                userSettings: {
+                    ...state.userSettings,
+                    ...action.payload,
+                    goalHistory: { ...state.userSettings?.goalHistory, ...action.payload.goalHistory },
+                },
+                loading: { ...state.loading, initial: false },
+            };
         case 'SET_ACTIVE_PLAN':
-            return { ...state, activePlan: action.payload };
+            return {
+                ...state,
+                activePlan: action.payload,
+                planReady: true,
+                planError: null,
+                error: state.userSettings && !state.settingsError && !state.groceryError ? null : state.error,
+                loading: { ...state.loading, plan: false },
+            };
+        case 'SET_PLAN_ERROR': {
+            const next = applyPlanErrorReadiness(state, action.payload);
+            return {
+                ...state,
+                ...next,
+            };
+        }
         case 'SET_GROCERY_ITEMS':
-            return { ...state, groceryItems: action.payload };
+            return {
+                ...state,
+                groceryItems: action.payload,
+                groceryReady: true,
+                groceryLoadedOnce: true,
+                groceryError: null,
+                error: state.userSettings && !state.settingsError && !state.planError ? null : state.error,
+                loading: { ...state.loading, grocery: false },
+            };
+        case 'SET_GROCERY_ERROR': {
+            const next = applyGroceryErrorReadiness(state, action.payload);
+            return {
+                ...state,
+                ...next,
+            };
+        }
+        case 'SET_GROCERY_UNVERIFIED':
+            return {
+                ...state,
+                groceryReady: false,
+                loading: { ...state.loading, grocery: false },
+            };
         case 'SET_SELECTED_DAY':
             return { ...state, selectedDay: action.payload };
         case 'SET_ERROR':
@@ -171,9 +276,17 @@ function appReducer(state: AppState, action: Action): AppState {
         }
         case 'SET_CONFIRMING_PLAN':
             return { ...state, confirmingPlanWeeks: { ...state.confirmingPlanWeeks, [action.payload.week]: action.payload.saving } };
-        case 'SET_PLAN_SAVED':
-            return { ...state, planSaveRevision: state.planSaveRevision + 1,
-                activePlan: action.payload.weekStart === getWeekStartKey() ? action.payload : state.activePlan };
+        case 'SET_PLAN_SAVED': {
+            const isCurrentWeek = action.payload.weekStart === getWeekStartKey();
+            return {
+                ...state,
+                planSaveRevision: state.planSaveRevision + 1,
+                activePlan: isCurrentWeek ? action.payload : state.activePlan,
+                planReady: isCurrentWeek ? true : state.planReady,
+                planError: isCurrentWeek ? null : state.planError,
+                loading: isCurrentWeek ? { ...state.loading, plan: false } : state.loading,
+            };
+        }
         case 'READ_PLAN_AGAIN':
             return { ...state, planSaveRevision: state.planSaveRevision + 1 };
         default:
@@ -184,7 +297,7 @@ function appReducer(state: AppState, action: Action): AppState {
 // --- Context ---
 interface AppContextType extends AppState {
     refreshPlan: () => Promise<void>;
-    refreshGrocery: () => Promise<void>;
+    refreshGrocery: (options?: { reuseInFlight?: boolean }) => Promise<GroceryItem[] | null>;
     updatePlan: (updates: Partial<MealPlan>) => Promise<void>;
     /** Resolves false when the server refused the tick and it has been undone. */
     toggleMealCompletion: (planId: string, mealId: string, isEaten: boolean, before?: MealPlan) => Promise<boolean>;
@@ -196,6 +309,7 @@ interface AppContextType extends AppState {
     updateSettings: (settings: Partial<UserSettings>) => Promise<void>;
     saveCheckIn: (data: userService.WeightCheckIn) => Promise<void>;
     retrySavedData: () => void;
+    retrySettingsReconcile: () => void;
     setDraftPlan: (plan: MealPlan | null, options?: PlanDraftOptions) => void;
     confirmPlan: (plan: MealPlan, replacement?: SavedPlanVersion | null) => Promise<MealPlan | null>;
 }
@@ -210,11 +324,27 @@ type OwnPlanVersion = VerifiedPlan & {
 
 // --- Provider ---
 export function AppProvider({ children }: { children: ReactNode }) {
-    const { user } = useAuth();
+    const { user, initError, initRecoveryVersion } = useAuth();
     const [state, dispatch] = useReducer(appReducer, initialState);
     const [loadAttempt, setLoadAttempt] = useState(0);
     const sessionRef = useRef(user);
     sessionRef.current = user;
+    const initErrorRef = useRef(initError);
+    initErrorRef.current = initError;
+    const prevRecoveryVersionRef = useRef(initRecoveryVersion ?? 0);
+    const storeSessionRef = useRef(0);
+    const settingsReadSeqRef = useRef(0);
+    const planReadSeqRef = useRef(0);
+    const groceryReadSeqRef = useRef(0);
+    const inFlightSettingsRef = useRef<{ uid: string; session: number; seq: number } | null>(null);
+    const needsCrossSessionSettingsReconcileRef = useRef(false);
+    const inFlightPlanRef = useRef<{ uid: string; session: number; seq: number } | null>(null);
+    const inFlightGroceryRef = useRef<{
+        uid: string;
+        session: number;
+        seq: number;
+        promise: Promise<GroceryItem[] | null>;
+    } | null>(null);
     const retrySavedData = useCallback(() => setLoadAttempt(attempt => attempt + 1), []);
     const planDraftsRef = useRef<PlanDrafts>({});
     const draftMetadataRef = useRef<Record<string, PlanDraftMetadata>>({});
@@ -246,6 +376,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, []);
 
     useEffect(() => {
+        storeSessionRef.current += 1;
+        settingsReadSeqRef.current += 1;
+        planReadSeqRef.current += 1;
+        groceryReadSeqRef.current += 1;
+        inFlightSettingsRef.current = null;
+        needsCrossSessionSettingsReconcileRef.current = false;
+        inFlightPlanRef.current = null;
+        inFlightGroceryRef.current = null;
         dispatch({ type: 'RESET_FOR_NEW_USER' });
         unkeptDraftsRef.current = {};
         unkeptStoredRevisionsRef.current = {};
@@ -421,77 +559,230 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         if (!user) {
             dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            dispatch({ type: 'SET_LOADING_PLAN', payload: false });
+            dispatch({ type: 'SET_LOADING_GROCERY', payload: false });
             return;
         }
 
-        const loadData = async () => {
-            try {
-                dispatch({ type: 'SET_INITIAL_LOADING', payload: true });
+        const uid = user.uid;
+        const startSession = storeSessionRef.current;
+        const weekStart = getWeekStartKey();
+        const mySettingsSeq = ++settingsReadSeqRef.current;
+        const myPlanSeq = ++planReadSeqRef.current;
+        const myGrocerySeq = ++groceryReadSeqRef.current;
 
-                const weekStart = getWeekStartKey();
+        // Reset planReady and groceryReady synchronously on initial/retry loads so
+        // a replacement load (e.g. Retry Saved Data) never leaves stale readiness
+        // active while the new reads are in flight.
+        dispatch({ type: 'START_INITIAL_DATA_LOAD' });
 
-                // Parallelize requests
-                const [settingsResult, planResult, groceryResult] = await Promise.allSettled([
-                    withTimeout(userService.getUserSettings(user.uid), 'Settings load'),
-                    withTimeout(planService.getMealPlanByDate(user.uid, weekStart), 'Meal plan load'),
-                    withTimeout(shoppingService.getGroceryList(user.uid), 'Grocery list load')
-                ]);
-
-                // Everything below writes into state, so nothing below may run
-                // for a user who is no longer signed in.
-                if (cancelled) return;
-
-                // 1. User Settings
-                if (settingsResult.status === 'fulfilled' && settingsResult.value) {
-                    dispatch({ type: 'SET_USER_SETTINGS', payload: settingsResult.value });
-                } else if (settingsResult.status === 'fulfilled') {
-                    dispatch({ type: 'SET_USER_SETTINGS', payload: userService.createDefaultUserSettings() });
-                } else if (settingsResult.status === 'rejected') {
-                    console.error("Failed to load settings", settingsResult.reason);
-                }
-
-                // 2. Active Plan
-                if (planResult.status === 'fulfilled') {
-                    dispatch({ type: 'SET_ACTIVE_PLAN', payload: planResult.value });
-                } else {
-                    console.error("Failed to load plan", planResult.reason);
-                }
-
-                // 3. Grocery List
-                if (groceryResult.status === 'fulfilled') {
-                    dispatch({ type: 'SET_GROCERY_ITEMS', payload: groceryResult.value });
-                } else {
-                    console.error("Failed to load grocery list", groceryResult.reason);
-                }
-
-                if (settingsResult.status === 'rejected' ||
-                    planResult.status === 'rejected' ||
-                    groceryResult.status === 'rejected') {
-                    dispatch({
-                        type: 'SET_ERROR',
-                        payload: "Some saved data did not load. You can keep using the app and retry from the affected page."
-                    });
-                } else {
-                    dispatch({ type: 'SET_ERROR', payload: null });
-                }
-
-            } catch (err) {
-                if (cancelled) return;
-                console.error("Failed to load initial data", err);
-                dispatch({ type: 'SET_ERROR', payload: "Failed to load application data." });
-            } finally {
-                if (!cancelled) {
-                    dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
-                }
-            }
+        const reportPartialLoadError = () => {
+            if (cancelled || storeSessionRef.current !== startSession) return;
+            dispatch({
+                type: 'SET_ERROR',
+                payload: "Some saved data did not load. You can keep using the app and retry from the affected page."
+            });
         };
 
-        loadData();
+        // 1. User Settings unlocks SavedDataGate as soon as it resolves without
+        //    waiting for activePlan or groceryItems. Every dispatch checks `cancelled`
+        //    and `settingsReadSeqRef` independently (AUD-015) so stale reads can never
+        //    overwrite newer saves, and failed/missing reads during init failure never
+        //    synthesize onboarding defaults.
+        const trackedSettings = { uid, session: startSession, seq: mySettingsSeq };
+        inFlightSettingsRef.current = trackedSettings;
+        void withTimeout(userService.getUserSettings(uid), 'Settings load')
+            .then((settings) => {
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                if (!settings && (initErrorRef.current || needsCrossSessionSettingsReconcileRef.current)) {
+                    dispatch({
+                        type: 'SET_SETTINGS_ERROR',
+                        payload: 'We could not verify your latest saved settings. Retry to sync your account.',
+                    });
+                    reportPartialLoadError();
+                    return;
+                }
+                needsCrossSessionSettingsReconcileRef.current = false;
+                dispatch({
+                    type: 'SET_USER_SETTINGS',
+                    payload: settings ?? userService.createDefaultUserSettings(),
+                });
+                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            })
+            .catch((error) => {
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                console.error("Failed to load settings", error);
+                reportPartialLoadError();
+                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            });
+
+        // 2. Active Plan loads in parallel with its own readiness/error state and
+        //    sequence guard so a delayed startup read can never overwrite a newer
+        //    confirmed plan, meal tick, or refresh.
+        const trackedPlan = { uid, session: startSession, seq: myPlanSeq };
+        inFlightPlanRef.current = trackedPlan;
+        void withTimeout(planService.getMealPlanByDate(uid, weekStart), 'Meal plan load')
+            .then((plan) => {
+                if (inFlightPlanRef.current === trackedPlan) inFlightPlanRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, planReadSeqRef.current, myPlanSeq)) return;
+                dispatch({ type: 'SET_ACTIVE_PLAN', payload: plan });
+            })
+            .catch((error) => {
+                if (inFlightPlanRef.current === trackedPlan) inFlightPlanRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, planReadSeqRef.current, myPlanSeq)) return;
+                console.error("Failed to load plan", error);
+                dispatch({ type: 'SET_PLAN_ERROR', payload: "Could not load your weekly plan. Please try again." });
+                reportPartialLoadError();
+            });
+
+        // 3. Grocery List loads in parallel with sequence ordering and exposes its
+        //    in-flight promise so GA3 ("Add to List") can await it without issuing
+        //    a duplicate read.
+        const groceryRequest: Promise<GroceryItem[] | null> = withTimeout(
+            shoppingService.getGroceryList(uid),
+            'Grocery list load',
+        )
+            .then((items) => {
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, groceryReadSeqRef.current, myGrocerySeq)) return null;
+                dispatch({ type: 'SET_GROCERY_ITEMS', payload: items });
+                return items;
+            })
+            .catch((error) => {
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, groceryReadSeqRef.current, myGrocerySeq)) return null;
+                console.error("Failed to load grocery list", error);
+                dispatch({ type: 'SET_GROCERY_ERROR', payload: "Could not load your grocery list. Please try again." });
+                reportPartialLoadError();
+                return null;
+            });
+
+        const trackedGrocery = { uid, session: startSession, seq: myGrocerySeq, promise: groceryRequest };
+        inFlightGroceryRef.current = trackedGrocery;
+        void groceryRequest.finally(() => {
+            if (inFlightGroceryRef.current === trackedGrocery) {
+                inFlightGroceryRef.current = null;
+            }
+        });
 
         return () => {
             cancelled = true;
+            if (inFlightSettingsRef.current === trackedSettings) {
+                inFlightSettingsRef.current = null;
+            }
+            if (inFlightPlanRef.current === trackedPlan) {
+                inFlightPlanRef.current = null;
+            }
+            if (inFlightGroceryRef.current === trackedGrocery) {
+                inFlightGroceryRef.current = null;
+            }
         };
     }, [user, loadAttempt]);
+
+    // When `Retry setup` recovers after an initialization error while the store
+    // has no settings (and no initial/retry settings read is already in flight),
+    // reconcile userSettings from the authoritative initialization result.
+    // Guarded by `settingsReadSeqRef` so a delayed recovery response can never
+    // overwrite a newer committed settings edit, onboarding completion, or check-in.
+    useEffect(() => {
+        const nextVersion = initRecoveryVersion ?? 0;
+        if (nextVersion === prevRecoveryVersionRef.current) return;
+        prevRecoveryVersionRef.current = nextVersion;
+        if (!user) return;
+        if (stateRef.current.userSettings !== null) return;
+        if (inFlightSettingsRef.current?.uid === user.uid && inFlightSettingsRef.current.session === storeSessionRef.current) {
+            return;
+        }
+
+        let cancelled = false;
+        const uid = user.uid;
+        const startSession = storeSessionRef.current;
+        const mySettingsSeq = ++settingsReadSeqRef.current;
+        const trackedSettings = { uid, session: startSession, seq: mySettingsSeq };
+        inFlightSettingsRef.current = trackedSettings;
+        void withTimeout(userService.getUserSettings(uid), 'Settings load')
+            .then((settings) => {
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                if (settings) {
+                    dispatch({ type: 'SET_USER_SETTINGS', payload: settings });
+                }
+                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            })
+            .catch((error) => {
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                console.error('Failed to reconcile settings after setup recovery', error);
+            });
+
+        return () => {
+            cancelled = true;
+            if (inFlightSettingsRef.current === trackedSettings) {
+                inFlightSettingsRef.current = null;
+            }
+        };
+    }, [initRecoveryVersion, user]);
+
+    const startCrossSessionSettingsReconcile = useCallback((uid: string, startSession: number) => {
+        if (storeSessionRef.current !== startSession) return;
+        needsCrossSessionSettingsReconcileRef.current = true;
+        const mySettingsSeq = ++settingsReadSeqRef.current;
+        const trackedSettings = { uid, session: startSession, seq: mySettingsSeq };
+        inFlightSettingsRef.current = trackedSettings;
+        void withTimeout(userService.getUserSettings(uid), 'Settings load')
+            .then((settings) => {
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (!isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                if (settings && !isIncompleteReplacementSettings(stateRef.current.userSettings, settings)) {
+                    needsCrossSessionSettingsReconcileRef.current = false;
+                    dispatch({ type: 'SET_USER_SETTINGS', payload: settings });
+                    dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+                    return;
+                }
+                // Never synthesize onboarding defaults from a missing settings record
+                // or replace a previously verified profile with a partial map recreated
+                // by an unrelated merge; preserve existing settings and keep recovery
+                // visible until authoritative verification succeeds.
+                dispatch({
+                    type: 'SET_SETTINGS_ERROR',
+                    payload: 'We could not verify your latest saved settings. Retry to sync your account.',
+                });
+            })
+            .catch((error) => {
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (!isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                console.error('Failed to reconcile committed settings from prior session', error);
+                dispatch({
+                    type: 'SET_SETTINGS_ERROR',
+                    payload: 'We could not refresh your latest saved settings. Retry to sync your account.',
+                });
+            });
+    }, []);
+
+    const retrySettingsReconcile = useCallback(() => {
+        if (!user || sessionRef.current !== user) return;
+        startCrossSessionSettingsReconcile(user.uid, storeSessionRef.current);
+    }, [user, startCrossSessionSettingsReconcile]);
+
+    // Reconcile when a settings or weight check-in write started in a prior
+    // session (e.g. `A -> pending save -> sign out -> A`) finishes committing
+    // after the replacement session loaded the earlier committed document.
+    // Same-session saves already merge directly, and other-account commits are ignored.
+    useEffect(() => {
+        if (!user) return;
+        const uid = user.uid;
+        const startSession = storeSessionRef.current;
+        let cancelled = false;
+        const unsubscribe = subscribeUserSettingsCommitted((committedUid, originSession) => {
+            if (cancelled || committedUid !== uid) return;
+            if (originSession === startSession) return;
+            startCrossSessionSettingsReconcile(uid, startSession);
+        });
+        return () => {
+            cancelled = true;
+            unsubscribe();
+        };
+    }, [user, startCrossSessionSettingsReconcile]);
 
     // Actions
     // AUD-017: this refused to run without an existing plan and refetched by
@@ -499,37 +790,71 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // rollback path in this store calls refreshPlan() on failure -- so when
     // there was no activePlan, every one of those rollbacks was a no-op.
     const refreshPlan = useCallback(async () => {
-        if (!user) return;
+        if (!user || sessionRef.current !== user) return;
+        const startSession = storeSessionRef.current;
+        const myPlanSeq = ++planReadSeqRef.current;
+        const trackedPlan = { uid: user.uid, session: startSession, seq: myPlanSeq };
+        inFlightPlanRef.current = trackedPlan;
         dispatch({ type: 'SET_LOADING_PLAN', payload: true });
         try {
             const activePlan = stateRef.current.activePlan;
-            const plan = activePlan?.id
-                ? await planService.getMealPlan(user.uid, activePlan.id)
-                : await planService.getMealPlanByDate(user.uid, getWeekStartKey());
+            const plan = await withTimeout(
+                activePlan?.id
+                    ? planService.getMealPlan(user.uid, activePlan.id)
+                    : planService.getMealPlanByDate(user.uid, getWeekStartKey()),
+                'Meal plan load',
+            );
+            if (inFlightPlanRef.current === trackedPlan) inFlightPlanRef.current = null;
+            if (sessionRef.current !== user || !isCurrentReadSequence(storeSessionRef.current, startSession, planReadSeqRef.current, myPlanSeq)) return;
             dispatch({ type: 'SET_ACTIVE_PLAN', payload: plan });
         } catch (err) {
+            if (inFlightPlanRef.current === trackedPlan) inFlightPlanRef.current = null;
+            if (sessionRef.current !== user || !isCurrentReadSequence(storeSessionRef.current, startSession, planReadSeqRef.current, myPlanSeq)) return;
             console.error(err);
-        } finally {
-            dispatch({ type: 'SET_LOADING_PLAN', payload: false });
+            dispatch({ type: 'SET_PLAN_ERROR', payload: "Could not load your weekly plan. Please try again." });
         }
     }, [user]);
 
-    const refreshGrocery = useCallback(async () => {
-        if (!user) return;
-        dispatch({ type: 'SET_LOADING_GROCERY', payload: true });
-        try {
-            const list = await shoppingService.getGroceryList(user.uid);
-            dispatch({ type: 'SET_GROCERY_ITEMS', payload: list });
-        } catch (err) {
-            console.error(err);
-        } finally {
-            dispatch({ type: 'SET_LOADING_GROCERY', payload: false });
+    const refreshGrocery = useCallback(async (options?: { reuseInFlight?: boolean }): Promise<GroceryItem[] | null> => {
+        if (!user || sessionRef.current !== user) return null;
+        const startSession = storeSessionRef.current;
+        if (
+            options?.reuseInFlight &&
+            inFlightGroceryRef.current &&
+            inFlightGroceryRef.current.uid === user.uid &&
+            inFlightGroceryRef.current.session === startSession &&
+            inFlightGroceryRef.current.seq === groceryReadSeqRef.current
+        ) {
+            return inFlightGroceryRef.current.promise;
         }
+        const myGrocerySeq = ++groceryReadSeqRef.current;
+        dispatch({ type: 'SET_LOADING_GROCERY', payload: true });
+        const request = withTimeout(shoppingService.getGroceryList(user.uid), 'Grocery list load')
+            .then((list) => {
+                if (sessionRef.current !== user || !isCurrentReadSequence(storeSessionRef.current, startSession, groceryReadSeqRef.current, myGrocerySeq)) return null;
+                dispatch({ type: 'SET_GROCERY_ITEMS', payload: list });
+                return list;
+            })
+            .catch((err) => {
+                if (sessionRef.current !== user || !isCurrentReadSequence(storeSessionRef.current, startSession, groceryReadSeqRef.current, myGrocerySeq)) return null;
+                console.error(err);
+                dispatch({ type: 'SET_GROCERY_ERROR', payload: "Could not load your grocery list. Please try again." });
+                return null;
+            });
+        const tracked = { uid: user.uid, session: startSession, seq: myGrocerySeq, promise: request };
+        inFlightGroceryRef.current = tracked;
+        void request.finally(() => {
+            if (inFlightGroceryRef.current === tracked) {
+                inFlightGroceryRef.current = null;
+            }
+        });
+        return request;
     }, [user]);
 
     const updatePlan = useCallback(async (updates: Partial<MealPlan>) => {
         const activePlan = stateRef.current.activePlan;
-        if (!user || !activePlan?.id) return;
+        if (!user || sessionRef.current !== user || !activePlan?.id) return;
+        planReadSeqRef.current += 1;
 
         // Optimistic update (shallow merge for responsiveness)
         const updatedPlan = { ...activePlan, ...updates } as MealPlan;
@@ -545,7 +870,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, [user, refreshPlan]);
 
     const performMealTick = useCallback(async (planId: string, mealId: string, isEaten: boolean, before?: MealPlan) => {
-        if (!user || !planId) return false;
+        if (!user || sessionRef.current !== user || !planId) return false;
+        const affectsCurrentWeek = before?.weekStart === getWeekStartKey() || stateRef.current.activePlan?.id === planId;
+        const supersededPlanRead = affectsCurrentWeek && (inFlightPlanRef.current !== null || !stateRef.current.planReady);
+        if (affectsCurrentWeek) {
+            // Prevent a delayed pre-tick startup/refresh plan read from overwriting
+            // this tick with stale uneaten state on Dashboard.
+            planReadSeqRef.current += 1;
+            if (supersededPlanRead) {
+                inFlightPlanRef.current = null;
+                if (!stateRef.current.planReady) {
+                    dispatch({ type: 'SET_LOADING_PLAN', payload: false });
+                }
+            }
+        }
         const ownTicks = ownTicksRef.current.get(planId) ?? new Map<string, boolean>();
         ownTicks.set(mealId, isEaten);
         ownTicksRef.current.set(planId, ownTicks);
@@ -583,6 +921,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // AUD-022: one key of the mealStatus map, no day index needed.
             await trackSave(planService.toggleMealStatus(user.uid, planId, mealId, isEaten));
             settleMealTick(pendingMealTicksRef.current, key, tap, true, isEaten);
+            // Reconcile the superseded startup plan read immediately (bounded by
+            // refreshPlan's 10s timeout) instead of waiting on unbounded acknowledgeOwnTicks.
+            if (supersededPlanRead && sessionRef.current === user) {
+                void refreshPlan();
+            }
             await acknowledgeOwnTicks(planId, before);
             return true;
         } catch (err) {
@@ -601,11 +944,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
                         return { ...current, plan: withMealEaten(current.plan, mealId, saved) };
                     });
                 }
+                if (supersededPlanRead) {
+                    void refreshPlan();
+                }
                 await acknowledgeOwnTicks(planId, before ? withMealEaten(before, mealId, saved) : undefined);
             }
             return false;
         }
-    }, [user, persistDraftWeek, acknowledgeOwnTicks]);
+    }, [user, persistDraftWeek, acknowledgeOwnTicks, refreshPlan]);
 
     const toggleMealCompletion = useCallback((planId: string, mealId: string, isEaten: boolean, before?: MealPlan) => {
         const tasks = planTickTasksRef.current.get(planId) ?? new Set<Promise<boolean>>();
@@ -632,7 +978,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, [performMealTick]);
 
     const toggleGroceryCheck = useCallback(async (itemId: string, isChecked: boolean) => {
-        if (!user) return false;
+        if (!user || sessionRef.current !== user) return false;
+        const supersededRefresh = inFlightGroceryRef.current !== null;
+        groceryReadSeqRef.current += 1;
+        if (supersededRefresh) {
+            // A grocery refresh (e.g. post-Add-to-List) was still in flight; mark
+            // readiness unverified so GA3 cannot trust the pre-refresh list, and
+            // reconcile once this tick settles.
+            inFlightGroceryRef.current = null;
+            dispatch({ type: 'SET_GROCERY_UNVERIFIED' });
+        }
 
         // AUD-018: the reducer computes this, so two quick taps cannot both read
         // the same stale list and have the second overwrite the first.
@@ -640,6 +995,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         try {
             await trackSave(shoppingService.toggleGroceryItem(user.uid, itemId, isChecked));
+            if (supersededRefresh && sessionRef.current === user) {
+                await refreshGrocery();
+            }
             return true;
         } catch (err) {
             console.error(err);
@@ -649,10 +1007,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, [user, refreshGrocery]);
 
     const addGroceryItem = useCallback(async (item: Omit<GroceryItem, 'id'>) => {
-        if (!user) return false;
+        if (!user || sessionRef.current !== user) return false;
+        if (inFlightGroceryRef.current !== null) {
+            groceryReadSeqRef.current += 1;
+            inFlightGroceryRef.current = null;
+            dispatch({ type: 'SET_GROCERY_UNVERIFIED' });
+        }
 
         try {
             await trackSave(shoppingService.addGroceryItem(user.uid, item));
+            if (sessionRef.current === user) {
+                // Mark unverified until the post-write refresh returns so
+                // ShoppingList never shows a false empty state and GA3 waits.
+                dispatch({ type: 'SET_GROCERY_UNVERIFIED' });
+            }
             await refreshGrocery();
             return true;
         } catch (err) {
@@ -663,12 +1031,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, [user, refreshGrocery]);
 
     const deleteGroceryItem = useCallback(async (itemId: string) => {
-        if (!user) return false;
+        if (!user || sessionRef.current !== user) return false;
+        const supersededRefresh = inFlightGroceryRef.current !== null;
+        groceryReadSeqRef.current += 1;
+        if (supersededRefresh) {
+            inFlightGroceryRef.current = null;
+            dispatch({ type: 'SET_GROCERY_UNVERIFIED' });
+        }
         // AUD-018: as above.
         dispatch({ type: 'REMOVE_GROCERY_OPTIMISTIC', payload: { itemId } });
 
         try {
             await trackSave(shoppingService.deleteGroceryItem(user.uid, itemId));
+            if (supersededRefresh && sessionRef.current === user) {
+                await refreshGrocery();
+            }
             return true;
         } catch (err) {
             console.error(err);
@@ -679,10 +1056,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     // N5: no optimistic update. The list is read again after the delete, and also when it failed.
     const clearCheckedGroceryItems = useCallback(async () => {
-        if (!user) return false;
+        if (!user || sessionRef.current !== user) return false;
+        if (inFlightGroceryRef.current !== null) {
+            groceryReadSeqRef.current += 1;
+            inFlightGroceryRef.current = null;
+            dispatch({ type: 'SET_GROCERY_UNVERIFIED' });
+        }
 
         try {
             await trackSave(shoppingService.clearCheckedItems(user.uid));
+            if (sessionRef.current === user) {
+                dispatch({ type: 'SET_GROCERY_UNVERIFIED' });
+            }
             await refreshGrocery();
             return true;
         } catch (err) {
@@ -772,6 +1157,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 if (!lease.revisions.has(current.metadata.revision)) return undefined;
                 return { plan: { ...current.plan, id }, metadata: { ...current.metadata, baseVersion: version } };
             });
+            if (savedPlan.weekStart === getWeekStartKey()) {
+                // Supersede any delayed startup/refresh plan read so it cannot
+                // overwrite this newly confirmed current-week plan.
+                planReadSeqRef.current += 1;
+            }
             dispatch({ type: 'SET_PLAN_SAVED', payload: savedPlan });
             return savedPlan;
         } finally {
@@ -787,24 +1177,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
         };
         assertSession();
+        const originSession = storeSessionRef.current;
         const sent = withGoalStart(stateRef.current.userSettings, settings);
-        await userService.updateUserSettings(user!.uid, sent);
+        await withSettingsWriteOrigin(originSession, () => userService.updateUserSettings(user!.uid, sent));
         assertSession();
+        const hadPendingCrossSessionReconcile = needsCrossSessionSettingsReconcileRef.current;
+        // Supersede any earlier settings read/reconciliation so a late response
+        // can never overwrite this committed edit or reopen completed onboarding.
+        settingsReadSeqRef.current += 1;
         // Publishing completion early unmounts onboarding and destroys its
         // draft on rejection. Merge only the committed fields into current state.
         dispatch({ type: 'MERGE_USER_SETTINGS', payload: sent });
-    }, [user]);
+        if (hadPendingCrossSessionReconcile) {
+            // A partial save superseded an outstanding cross-session reconciliation;
+            // schedule a fresh authoritative read after this commit so unrelated
+            // fields from the earlier cross-session write also reach the store.
+            startCrossSessionSettingsReconcile(user!.uid, originSession);
+        }
+    }, [user, startCrossSessionSettingsReconcile]);
 
     const saveCheckIn = useCallback(async (data: userService.WeightCheckIn) => {
         if (!user || sessionRef.current !== user || auth.currentUser !== user) {
             throw new Error('Your sign-in changed. Please retry from your current account.');
         }
-        await userService.saveWeightCheckIn(user.uid, data);
+        const originSession = storeSessionRef.current;
+        await withSettingsWriteOrigin(originSession, () => userService.saveWeightCheckIn(user.uid, data));
         if (sessionRef.current !== user || auth.currentUser !== user) {
             throw new Error('Your sign-in changed. Please retry from your current account.');
         }
+        const hadPendingCrossSessionReconcile = needsCrossSessionSettingsReconcileRef.current;
+        settingsReadSeqRef.current += 1;
         dispatch({ type: 'MERGE_USER_SETTINGS', payload: { currentWeight: data.weight } });
-    }, [user]);
+        if (hadPendingCrossSessionReconcile) {
+            startCrossSessionSettingsReconcile(user.uid, originSession);
+        }
+    }, [user, startCrossSessionSettingsReconcile]);
 
     // AUD-014: every action above now has a stable identity, so this value only
     // changes when the state it exposes actually changes.
@@ -824,6 +1231,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updateSettings,
         saveCheckIn,
         retrySavedData,
+        retrySettingsReconcile,
     }), [
         state,
         refreshPlan,
@@ -840,6 +1248,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updateSettings,
         saveCheckIn,
         retrySavedData,
+        retrySettingsReconcile,
     ]);
 
     return (

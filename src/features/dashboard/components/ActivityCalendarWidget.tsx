@@ -14,7 +14,9 @@ export function ActivityCalendarWidget({ logs, activePlan }: ActivityCalendarWid
     const [viewDate, setViewDate] = useState(new Date());
     // AUD-122: weights are stored in the unit the user chose, so the label is
     // all that changes here. Never hardcode "lbs" -- metric is the default.
-    const { userSettings } = useAppStore();
+    const { userSettings, planReady, planError } = useAppStore();
+    const isPlanReady = planReady ?? true;
+    const planUnresolved = !activePlan && !isPlanReady;
     const weightUnitLabel = weightSuffix(userSettings?.measurementUnit ?? 'metric');
 
     // Generate calendar grid for the specific month
@@ -105,8 +107,10 @@ export function ActivityCalendarWidget({ logs, activePlan }: ActivityCalendarWid
                     </div>
                 </div>
                 <div className="text-right">
-                    <span className="text-primary font-bold text-lg">{consistency}%</span>
-                    <p className="text-[10px] text-text-secondary uppercase">Consistency</p>
+                    <span className="text-primary font-bold text-lg">{planUnresolved ? '—' : `${consistency}%`}</span>
+                    <p className="text-[10px] text-text-secondary uppercase">
+                        {planUnresolved ? (planError ? 'Plan unavailable' : 'Loading plan…') : 'Consistency'}
+                    </p>
                 </div>
             </div>
 
@@ -181,7 +185,9 @@ export function ActivityCalendarWidget({ logs, activePlan }: ActivityCalendarWid
                                     </div>
                                 </>
                             ) : (
-                                <p className="text-xs text-text-secondary text-center py-2">No activity recorded</p>
+                                <p className="text-xs text-text-secondary text-center py-2">
+                                    {planUnresolved ? (planError ? 'Meal plan unavailable' : 'Loading meal data…') : 'No activity recorded'}
+                                </p>
                             )}
 
                             {/* Arrow */}

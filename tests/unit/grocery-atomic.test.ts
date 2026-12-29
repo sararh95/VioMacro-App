@@ -17,7 +17,7 @@ const recipe = (ingredients: unknown[] = [{ item: 'Rice', quantity: '3', unit: '
 async function harness(initial: Record<string, Item> = { old: item(), manual: item('Manual', { source: 'manual' }) }) {
     const records = new Map(Object.entries(structuredClone(initial)));
     // G18: rawDocs, when set, is what a read returns, uncloned, so a document can carry a real createdAt (toMillis).
-    const state = { records, recipes: [recipe()], failRead: false, failCommit: false, commits: [] as number[], directWrites: 0, nextId: 0, rawDocs: null as [string, unknown][] | null };
+    const state = { records, recipes: [recipe()], failRead: false, failCommit: false, fromCache: false, cacheEmptySnapshot: false, failServerRead: false, serverReads: 0, commits: [] as number[], directWrites: 0, nextId: 0, rawDocs: null as [string, unknown][] | null };
     // A unique module per harness prevents state sharing across tests.
     const key = `groceryAtomic${Math.random()}`;
     Object.assign(globalThis, { [key]: state });
@@ -28,10 +28,34 @@ async function harness(initial: Record<string, Item> = { old: item(), manual: it
         export const limit = (count) => ({ count });
         export const query = (ref, ...constraints) => ({ ref, constraints });
         export const doc = () => 'new-' + (++s.nextId);
+        function buildSnapshot(docs, fromCache) {
+            return {
+                docs,
+                empty: docs.length === 0,
+                metadata: { fromCache },
+            };
+        }
+        function applyConstraints(entries, constraints) {
+            const list = constraints || [];
+            let filtered = entries.filter(([,v]) => list.every(c => !c.field || v[c.field] === c.value));
+            const lim = list.find(c => typeof c.count === 'number');
+            if (lim) filtered = filtered.slice(0, lim.count);
+            return filtered;
+        }
         export async function getDocs(q) {
-            if (s.rawDocs) return { docs: s.rawDocs.map(([id,v]) => ({ id, ref: id, data: () => v })) };
-            return { docs: [...s.records].filter(([,v]) => (q.constraints || []).every(c => !c.field || v[c.field] === c.value))
-                .map(([id,v]) => ({ id, ref: id, data: () => structuredClone(v) })) };
+            if (s.cacheEmptySnapshot) return buildSnapshot([], true);
+            if (s.rawDocs) return buildSnapshot(s.rawDocs.map(([id,v]) => ({ id, ref: id, data: () => v })), Boolean(s.fromCache));
+            const docs = applyConstraints([...s.records], q.constraints)
+                .map(([id,v]) => ({ id, ref: id, data: () => structuredClone(v) }));
+            return buildSnapshot(docs, Boolean(s.fromCache));
+        }
+        export async function getDocsFromServer(q) {
+            s.serverReads = (s.serverReads || 0) + 1;
+            if (s.failServerRead) throw Error('server grocery read failed');
+            if (s.rawDocs) return buildSnapshot(s.rawDocs.map(([id,v]) => ({ id, ref: id, data: () => v })), false);
+            const docs = applyConstraints([...s.records], q.constraints)
+                .map(([id,v]) => ({ id, ref: id, data: () => structuredClone(v) }));
+            return buildSnapshot(docs, false);
         }
         export async function addDoc(ref, value) { s.directWrites++; const id=doc(); s.records.set(id,value); return {id}; }
         export async function updateDoc(ref, value) { s.directWrites++; s.records.set(ref,{...s.records.get(ref),...value}); }
@@ -69,9 +93,10 @@ async function harness(initial: Record<string, Item> = { old: item(), manual: it
         .replaceAll("'./shoppingService'", JSON.stringify(service))
         .replace(/(['"])\.\.\/\.\.\/shared\/ingredients\1/g, () => JSON.stringify(dataModule(compile('src/shared/ingredients.ts')))));
     const { generateGroceryList } = await import(generator);
-    const { getGroceryList } = await import(service);
-    return { state, generate: (input = plan()) => generateGroceryList('synthetic-user', input), snapshot: () => [...records],
-        list: (): Promise<{ id: string; name: string }[]> => getGroceryList('synthetic-user') };
+    const { getGroceryList, getGeneratedGroceryPlanIds } = await import(service);
+    return { state, generate: (input = plan(), options?: { allowReplaceOtherWeeks?: boolean }) => generateGroceryList('synthetic-user', input, options), snapshot: () => [...records],
+        list: (): Promise<{ id: string; name: string; source?: string; mealPlanId?: string }[]> => getGroceryList('synthetic-user'),
+        generatedPlanIds: (): Promise<Array<string | undefined>> => getGeneratedGroceryPlanIds('synthetic-user') };
 }
 
 test('VM-028: empty plan leaves checked generated and manual items untouched', async () => {
@@ -648,4 +673,93 @@ test('1.0 G19 N6: only meals of a deleted recipe are counted; a read failure sti
     await assert.rejects(h.generate(g19Week('recipe', 'gone')), /recipe read rejected/);
     assert.deepEqual(h.snapshot(), before);
     assert.equal(h.state.commits.length, commits);
+});
+
+test('PR 5: getGroceryList verifies cache-only snapshots against the server without extra online reads', async () => {
+    const h = await harness({ otherWeek: item('Other Week Beans', { mealPlanId: '2026-12-07' }) });
+
+    // 1. Online read (fromCache: false) returns items directly with zero extra server reads.
+    const online = await h.list();
+    assert.deepEqual(online.map(entry => entry.name), ['Other Week Beans']);
+    assert.equal(h.state.serverReads, 0);
+
+    // 2. Empty cache-only snapshot (fromCache: true) falls back to getDocsFromServer and returns real items.
+    h.state.cacheEmptySnapshot = true;
+    const verifiedFromEmpty = await h.list();
+    assert.deepEqual(verifiedFromEmpty.map(entry => entry.name), ['Other Week Beans']);
+    assert.equal(h.state.serverReads, 1);
+
+    // 3. Non-empty cache-only snapshot (fromCache: true) also verifies against the server.
+    h.state.cacheEmptySnapshot = false;
+    h.state.fromCache = true;
+    const verifiedFromPartial = await h.list();
+    assert.deepEqual(verifiedFromPartial.map(entry => entry.name), ['Other Week Beans']);
+    assert.equal(h.state.serverReads, 2);
+
+    // 4. Offline server rejection propagates instead of silently returning stale/empty cache.
+    h.state.failServerRead = true;
+    await assert.rejects(h.list(), /server grocery read failed/);
+});
+
+test('PR 5 GA3: server-verified replacement scope catches hidden item #501 after deletion, cross-tab additions, and late races', async () => {
+    const initial: Record<string, Item> = {};
+    for (let i = 0; i < 500; i += 1) {
+        initial[`manual-${String(i).padStart(3, '0')}`] = item(`Manual ${i}`, { source: 'manual', isChecked: false });
+    }
+    initial['gen-501'] = item('Other Week Lentils', { source: 'generated', mealPlanId: '2026-12-07', isChecked: false });
+
+    const h = await harness(initial);
+    // 1. Display read is capped at 500 manual items; even after deleting 1 visible manual item
+    //    (leaving 499 displayed), server-verified getGeneratedGroceryPlanIds still sees item #501.
+    const displayed = await h.list();
+    assert.equal(displayed.length, 500);
+    assert.equal(displayed.some(entry => entry.source === 'generated'), false);
+    h.state.records.delete('manual-000');
+
+    const planIds = await h.generatedPlanIds();
+    assert.deepEqual(planIds, ['2026-12-07']);
+    assert.equal(h.state.serverReads, 1);
+
+    // 2. Unconfirmed replacement (allowReplaceOtherWeeks: false) MUST refuse to delete
+    //    another week's generated item (0 commits, item intact).
+    const before = h.snapshot();
+    await assert.rejects(
+        h.generate(plan(), { allowReplaceOtherWeeks: false }),
+        /another week's plan/i,
+    );
+    assert.deepEqual(h.snapshot(), before);
+    assert.deepEqual(h.state.commits, []);
+
+    // 3. Cross-tab addition after an empty startup read is also detected and blocked
+    //    when allowReplaceOtherWeeks is false.
+    const hCrossTab = await harness({});
+    assert.deepEqual(await hCrossTab.list(), []);
+    hCrossTab.state.records.set('other-tab-gen', item('Other Tab Oats', { source: 'generated', mealPlanId: '2026-12-14', isChecked: false }));
+    assert.deepEqual(await hCrossTab.generatedPlanIds(), ['2026-12-14']);
+    const beforeCrossTab = hCrossTab.snapshot();
+    await assert.rejects(
+        hCrossTab.generate(plan(), { allowReplaceOtherWeeks: false }),
+        /another week's plan/i,
+    );
+    assert.deepEqual(hCrossTab.snapshot(), beforeCrossTab);
+    assert.deepEqual(hCrossTab.state.commits, []);
+
+    // 4. Confirmed replacement (allowReplaceOtherWeeks: true) also requires a server-backed
+    //    generated-item snapshot so partial cache cannot leave an older week's item behind.
+    hCrossTab.state.failServerRead = true;
+    await assert.rejects(
+        hCrossTab.generate(plan(), { allowReplaceOtherWeeks: true }),
+        /server grocery read failed/,
+    );
+    assert.deepEqual(hCrossTab.snapshot(), beforeCrossTab);
+    assert.deepEqual(hCrossTab.state.commits, []);
+
+    hCrossTab.state.failServerRead = false;
+    const confirmed = await hCrossTab.generate(plan(), { allowReplaceOtherWeeks: true });
+    assert.equal(confirmed.success, true);
+    assert.equal(hCrossTab.state.records.has('other-tab-gen'), false);
+
+    // 5. Server read failure propagates instead of falling back to empty cache.
+    h.state.failServerRead = true;
+    await assert.rejects(h.generatedPlanIds(), /server grocery read failed/);
 });
