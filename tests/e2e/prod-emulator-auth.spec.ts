@@ -166,7 +166,7 @@ test.describe('production build with Firebase emulators', () => {
     // Dashboard shell and controls remain usable while the chart chunk is unavailable.
     await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
     await expect(weightCard.getByRole('button', { name: 'Log weight' })).toBeVisible();
-    await expect(weightCard.getByText('175')).toBeVisible();
+    await expect(weightCard.getByText('175 lbs', { exact: true })).toBeVisible();
     await expect(page.getByText("We couldn't open this page.")).toBeHidden();
 
     // While the app origin is still unreachable, clicking Reload page must stay on Dashboard
@@ -184,9 +184,36 @@ test.describe('production build with Firebase emulators', () => {
     );
     expect(markerWhileOffline).toBe('initial-doc');
 
-    // Once reachable again, Reload page reloads into a clean document and renders the real SVG chart.
-    const recoveryFailures = collectConsoleFailures(page);
+    // Dismissing a beforeunload prompt must return Reload page to an enabled idle state.
     await page.unroute(isOriginRoot);
+    await page.evaluate(() => {
+      const guard = (event: BeforeUnloadEvent) => {
+        event.preventDefault();
+        event.returnValue = '';
+      };
+      (window as Window & { __viomacroBeforeUnload?: (event: BeforeUnloadEvent) => void }).__viomacroBeforeUnload = guard;
+      window.addEventListener('beforeunload', guard);
+    });
+    page.once('dialog', async (dialog) => {
+      await dialog.dismiss();
+    });
+    await weightCard.getByRole('button', { name: 'Reload page' }).click();
+    await expect(weightCard.getByRole('button', { name: 'Reload page' })).toBeEnabled();
+    const markerAfterCanceledReload = await page.evaluate(() => {
+      const w = window as Window & {
+        __viomacroDocMarker?: string;
+        __viomacroBeforeUnload?: (event: BeforeUnloadEvent) => void;
+      };
+      if (w.__viomacroBeforeUnload) {
+        window.removeEventListener('beforeunload', w.__viomacroBeforeUnload);
+        delete w.__viomacroBeforeUnload;
+      }
+      return w.__viomacroDocMarker;
+    });
+    expect(markerAfterCanceledReload).toBe('initial-doc');
+
+    // Once reachable again without an active beforeunload block, Reload page reloads into a clean document and renders the real SVG chart.
+    const recoveryFailures = collectConsoleFailures(page);
     await page.unroute(isWeightChart);
     await Promise.all([
       page.waitForEvent('load'),
@@ -202,7 +229,7 @@ test.describe('production build with Firebase emulators', () => {
     const reloadedWeightCard = page.locator('div.bg-surface-dark').filter({
       has: page.getByRole('heading', { name: 'Weight History' }),
     }).first();
-    await expect(reloadedWeightCard.getByText('175')).toBeVisible();
+    await expect(reloadedWeightCard.getByText('175 lbs', { exact: true })).toBeVisible();
     const chartSvg = reloadedWeightCard.locator('svg.recharts-surface').first();
     await expect(chartSvg).toBeVisible();
     const box = await chartSvg.boundingBox();
@@ -211,6 +238,63 @@ test.describe('production build with Firebase emulators', () => {
     expect(box!.height).toBeGreaterThan(100);
     await expect(reloadedWeightCard.getByText('Weight chart could not load right now.')).toBeHidden();
     expect(recoveryFailures).toEqual([]);
+  });
+
+  test('navigating away while WeightChart reachability probe is pending cancels the delayed reload', async ({ page }) => {
+    const isWeightChart = (url: URL) => /\/assets\/WeightChart-[^/]+\.js$/.test(url.pathname);
+    await page.route(isWeightChart, (route) => route.abort('failed'));
+
+    await signIn(page);
+
+    const weightCard = page.locator('div.bg-surface-dark').filter({
+      has: page.getByRole('heading', { name: 'Weight History' }),
+    }).first();
+    await expect(weightCard.getByRole('button', { name: 'Log weight' })).toBeVisible();
+    if (!(await weightCard.getByRole('button', { name: 'Reload page' }).isVisible())) {
+      await weightCard.getByRole('button', { name: 'Log weight' }).click();
+      await page.getByPlaceholder('e.g. 185').fill('175');
+      await page.getByRole('button', { name: 'Complete Check-In' }).click();
+    }
+    await expect(weightCard.getByRole('button', { name: 'Reload page' })).toBeVisible();
+
+    await page.evaluate(() => {
+      (window as Window & { __viomacroNavMarker?: string }).__viomacroNavMarker = 'kept-doc';
+    });
+
+    let probeStarted!: () => void;
+    const probeInFlight = new Promise<void>((resolve) => { probeStarted = resolve; });
+    let releaseProbe!: () => void;
+    const probeGate = new Promise<void>((resolve) => { releaseProbe = resolve; });
+
+    const isOriginRoot = (url: URL) => url.pathname === '/';
+    await page.route(isOriginRoot, async (route) => {
+      probeStarted();
+      await probeGate;
+      await route.continue().catch(() => {});
+    });
+
+    try {
+      await weightCard.getByRole('button', { name: 'Reload page' }).click();
+      await probeInFlight;
+
+      await page.locator('aside a[href="/recipes"]').nth(1).click();
+      await expect(page).toHaveURL(/\/recipes$/);
+      await expect(page.getByRole('heading', { name: 'My Kitchen' })).toBeVisible();
+
+      releaseProbe();
+      await page.waitForTimeout(300);
+
+      await expect(page).toHaveURL(/\/recipes$/);
+      await expect(page.getByRole('heading', { name: 'My Kitchen' })).toBeVisible();
+      const markerAfterRelease = await page.evaluate(
+        () => (window as Window & { __viomacroNavMarker?: string }).__viomacroNavMarker,
+      );
+      expect(markerAfterRelease).toBe('kept-doc');
+    } finally {
+      releaseProbe();
+      await page.unroute(isOriginRoot);
+      await page.unroute(isWeightChart);
+    }
   });
 
   test('hovering and focusing navigation links never speculatively imports route chunks before click', async ({ page }) => {

@@ -2,7 +2,11 @@ type RouteLoader = () => Promise<unknown>;
 
 export function normalizePreloadPath(pathname: string): string {
     const raw = (pathname.split(/[?#]/, 1)[0] || '/').toLowerCase();
-    return raw.length > 1 ? raw.replace(/\/+$/, '') : raw;
+    let end = raw.length;
+    while (end > 1 && raw.charCodeAt(end - 1) === 47) {
+        end -= 1;
+    }
+    return end === raw.length ? raw : raw.slice(0, end);
 }
 
 export const routeImports = {

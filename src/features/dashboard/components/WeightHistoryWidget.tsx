@@ -10,37 +10,54 @@ const WeightChart = lazy(() => import('./WeightChart'));
 // fresh document loads, so in-place dynamic import retries cannot recover.
 // Check that the app origin is reachable first so reloading while still offline
 // does not replace a working Dashboard with the browser's offline page.
-async function reloadWhenReachable(): Promise<boolean> {
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+async function isAppOriginReachable(signal: AbortSignal): Promise<boolean> {
     try {
-        const response = await fetch('/', { cache: 'no-store', signal: controller.signal });
-        if (!response.ok) return false;
+        const response = await fetch('/', { cache: 'no-store', signal });
+        return response.ok;
     } catch {
         return false;
-    } finally {
-        window.clearTimeout(timeoutId);
     }
-    window.location.reload();
-    return true;
 }
 
 function ChartLoadError() {
     const [status, setStatus] = useState<'idle' | 'checking' | 'unreachable'>('idle');
     const mountedRef = useRef(true);
+    const probeControllerRef = useRef<AbortController | null>(null);
 
     useEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
+            probeControllerRef.current?.abort();
+            probeControllerRef.current = null;
         };
     }, []);
 
     const handleReload = async () => {
+        probeControllerRef.current?.abort();
+        const controller = new AbortController();
+        probeControllerRef.current = controller;
+        const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+
         setStatus('checking');
-        const reloaded = await reloadWhenReachable();
-        if (mountedRef.current && !reloaded) {
-            setStatus('unreachable');
+        try {
+            const reachable = await isAppOriginReachable(controller.signal);
+            if (!mountedRef.current || probeControllerRef.current !== controller || controller.signal.aborted) {
+                return;
+            }
+            if (!reachable) {
+                setStatus('unreachable');
+                return;
+            }
+            // Restore idle before requesting reload so dismissing a beforeunload
+            // prompt never leaves the recovery button permanently disabled.
+            setStatus('idle');
+            window.location.reload();
+        } finally {
+            window.clearTimeout(timeoutId);
+            if (probeControllerRef.current === controller) {
+                probeControllerRef.current = null;
+            }
         }
     };
 
