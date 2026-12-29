@@ -152,7 +152,8 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.equal(immediateReopen.recipes.length, 501);
     assert.equal(fetchCount, readsBeforeOnline + 1);
 
-    // 5. Forced offline refresh returning 1 cached doc MUST NOT overwrite the complete 501-recipe cache.
+    // 5. Forced offline refresh returning 1 cached doc MUST NOT overwrite the complete 501-recipe cache,
+    //    even AFTER invalidation — and invalidation's stale flag must stay true for later online revalidation.
     mode = 'offline-1';
     const offlineForced = await cache.load('user-a', { forceRefresh: true });
     assert.equal(offlineForced.recipes.length, 501);
@@ -160,13 +161,37 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.equal(cache.getCached('user-a')?.recipes.length, 501);
     assert.equal(cache.getCached('user-a')?.completeness, 'complete');
 
-    // 6. Server empty-confirm finds docs, second full fetch fails -> cached as partial (not fresh).
+    cache.invalidate('user-a');
+    assert.equal(cache.isFresh('user-a'), false);
+    const offlineAfterInvalidate = await cache.load('user-a');
+    assert.equal(offlineAfterInvalidate.recipes.length, 501);
+    assert.equal(offlineAfterInvalidate.completeness, 'complete');
+    assert.equal(cache.getCached('user-a')?.recipes.length, 501);
+    assert.equal(cache.getCached('user-a')?.stale, true, 'invalidated complete cache must remain stale until server refresh succeeds');
+
+    // 6. Server empty-confirm finds 2 docs, subsequent partial retry returns empty/fewer -> keep the 2 confirmed docs!
+    cache.clear();
+    let confirmDocs = [makeRecipe('c1', 'Confirmed 1'), makeRecipe('c2', 'Confirmed 2')];
+    let retryReturnsEmptyFromCache = true;
+    const partialRetryCache = createRecipeCache({
+        fetchAll: async () => ({ recipes: retryReturnsEmptyFromCache ? [] : [confirmDocs[0]], fromCache: true }),
+        confirmEmptyFromServer: async () => confirmDocs,
+    });
+    const preservedConfirmed = await partialRetryCache.load('user-a');
+    assert.equal(preservedConfirmed.completeness, 'partial');
+    assert.deepEqual(preservedConfirmed.recipes.map(r => r.id), ['c1', 'c2']);
+
+    // Also when the second full fetch rejects:
     cache.clear();
     mode = 'found-docs-retry-fail';
     const confirmedFallback = await cache.load('user-a');
     assert.equal(confirmedFallback.completeness, 'partial');
     assert.deepEqual(confirmedFallback.recipes, singleCached);
     assert.equal(cache.isFresh('user-a'), false);
+    confirmDocs = [];
+    retryReturnsEmptyFromCache = false;
+    assert.equal(confirmDocs.length, 0);
+    assert.equal(retryReturnsEmptyFromCache, false);
 });
 
 test('stale reads never return deleted/edited recipes to callers and cold account switches cancel superseded reads', async () => {
@@ -241,7 +266,7 @@ test('stale reads never return deleted/edited recipes to callers and cold accoun
     const postInvalidate = await invalidatedRefresh;
     assert.deepEqual(postInvalidate.recipes.map(r => r.id), ['r1', 'r3']);
 
-    // 4. Explicit clear cancels any in-flight read cleanly (A -> sign out -> A).
+    // 4. Explicit clear cancels any in-flight read cleanly — both resolved AND rejected (A -> sign out -> A).
     const beforeLogout = cache.load('user-a', { forceRefresh: true });
     cache.clear();
     const afterReLogin = cache.load('user-a');
@@ -250,6 +275,37 @@ test('stale reads never return deleted/edited recipes to callers and cold accoun
     pending.shift()!.resolve({ recipes: [makeRecipe('fresh', 'Post-Login')], fromCache: false });
     const freshRes = await afterReLogin;
     assert.deepEqual(freshRes.recipes.map(r => r.id), ['fresh']);
+
+    // 5. Rejected read after clear() throws RecipeCacheCancelledError (not raw network error),
+    //    and rejected read after local deletion returns the post-deletion cache (never stale pre-delete snapshot).
+    let rejectPending!: (err: Error) => void;
+    let seedOnce = true;
+    const rejectCache = createRecipeCache({
+        fetchAll: () => {
+            if (seedOnce) {
+                seedOnce = false;
+                return Promise.resolve({
+                    recipes: [makeRecipe('0', 'Keep'), makeRecipe('1', 'DeleteMe')],
+                    fromCache: false,
+                });
+            }
+            return new Promise((_resolve, reject) => {
+                rejectPending = reject;
+            });
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    await rejectCache.load('user-a');
+    const failingAfterDelete = rejectCache.load('user-a', { forceRefresh: true });
+    rejectCache.removeRecipe('user-a', '1');
+    rejectPending(new Error('network blip'));
+    const afterDeleteFailure = await failingAfterDelete;
+    assert.deepEqual(afterDeleteFailure.recipes.map(r => r.id), ['0']);
+
+    const failingAfterClear = rejectCache.load('user-a', { forceRefresh: true });
+    rejectCache.clear();
+    rejectPending(new Error('offline after logout'));
+    await assert.rejects(failingAfterClear, (err) => isRecipeCacheCancelledError(err));
 
     assert.equal(DEFAULT_RECIPE_CACHE_TTL_MS, 30_000);
 });

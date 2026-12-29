@@ -494,8 +494,13 @@ function MealPlannerScreen() {
                 return { status: 'cancelled' };
             }
             console.error("Error loading recipes:", error);
-            if (cached && !forceRefresh) {
-                return { status: 'ok', recipes: cached.recipes };
+            // Re-read the live cache instead of reusing the pre-await snapshot,
+            // and never treat a failed refresh of an empty cache as confirmed empty.
+            const currentCached = getCachedRecipes(uid);
+            if (!forceRefresh && currentCached && currentCached.recipes.length > 0) {
+                setUserRecipes(currentCached.recipes);
+                setUserRecipesError(null);
+                return { status: 'ok', recipes: currentCached.recipes };
             }
             setUserRecipes([]);
             setUserRecipesError('Could not load your recipes. Please try again.');

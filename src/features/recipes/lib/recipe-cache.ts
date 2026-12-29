@@ -187,25 +187,49 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         const startGeneration = generation;
 
         const request = (async (): Promise<RecipeLoadResult> => {
-            const firstRead = await deps.fetchAll(uid);
-            let recipes = firstRead.recipes;
-            let completeness: RecipeCacheCompleteness = firstRead.fromCache ? 'partial' : 'complete';
+            let recipes: Recipe[];
+            let completeness: RecipeCacheCompleteness;
+            try {
+                const firstRead = await deps.fetchAll(uid);
+                recipes = firstRead.recipes;
+                completeness = firstRead.fromCache ? 'partial' : 'complete';
 
-            if (recipes.length === 0) {
-                const confirmed = await deps.confirmEmptyFromServer(uid);
-                if (confirmed.length === 0) {
-                    recipes = [];
-                    completeness = 'complete';
-                } else {
-                    try {
-                        const retryRead = await deps.fetchAll(uid);
-                        recipes = retryRead.recipes;
-                        completeness = retryRead.fromCache ? 'partial' : 'complete';
-                    } catch {
-                        recipes = confirmed;
-                        completeness = 'partial';
+                if (recipes.length === 0) {
+                    const confirmed = await deps.confirmEmptyFromServer(uid);
+                    if (confirmed.length === 0) {
+                        recipes = [];
+                        completeness = 'complete';
+                    } else {
+                        try {
+                            const retryRead = await deps.fetchAll(uid);
+                            if (!retryRead.fromCache) {
+                                recipes = retryRead.recipes;
+                                completeness = 'complete';
+                            } else if (retryRead.recipes.length >= confirmed.length) {
+                                recipes = retryRead.recipes;
+                                completeness = 'partial';
+                            } else {
+                                recipes = confirmed;
+                                completeness = 'partial';
+                            }
+                        } catch {
+                            recipes = confirmed;
+                            completeness = 'partial';
+                        }
                     }
                 }
+            } catch (error) {
+                if (sessionId !== startSession || activeUid !== uid) {
+                    throw new RecipeCacheCancelledError();
+                }
+                if (generation !== startGeneration && entry && entry.uid === uid && !entry.stale) {
+                    return {
+                        recipes: entry.recipes,
+                        completeness: entry.completeness,
+                        fromCache: true,
+                    };
+                }
+                throw error;
             }
 
             // Account switched or cache cleared while this read was in flight:
@@ -231,13 +255,13 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             }
 
             // Never downgrade an existing complete cache entry with a cache-derived
-            // offline partial subset (e.g. a forced refresh while offline).
+            // offline partial subset — even after invalidation (keep `entry.stale`
+            // intact so the next online open still revalidates from the server).
             if (
                 completeness === 'partial' &&
                 entry &&
                 entry.uid === uid &&
-                entry.completeness === 'complete' &&
-                !entry.stale
+                entry.completeness === 'complete'
             ) {
                 return {
                     recipes: entry.recipes,
