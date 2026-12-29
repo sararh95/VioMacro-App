@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { getStartOfWeek } from '../shared/date-utils';
 import { avatarGradientByName, isRemoteAvatar } from '../shared/visuals';
 import { getPendingSaveCount, subscribePendingSaves } from '../shared/pending-saves';
+import { preloadRoute } from './route-loaders';
 
 function PendingSavesNotice() {
     const [visible, setVisible] = useState(false);
@@ -72,10 +73,17 @@ const NavLink = ({ item, onClick }: { item: ShellItem; onClick?: () => void }) =
         );
     }
 
+    const warmRoute = () => {
+        preloadRoute(item.path, { intent: 'hover' });
+    };
+
     return (
         <RouterNavLink
             to={item.path}
             onClick={onClick}
+            onMouseEnter={warmRoute}
+            onFocus={warmRoute}
+            onTouchStart={warmRoute}
             className={({ isActive }) => clsx(
                 "flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all group border-l-2",
                 isActive

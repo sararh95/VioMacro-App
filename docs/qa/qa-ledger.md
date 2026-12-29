@@ -1,5 +1,13 @@
 # VioMacro QA Ledger
 
+## 2026-12-28 Speed PR 2: Remove startup Recharts preload and add route preloading
+
+Speed Wave 1, PR 2 (Hosting only; no rules, indexes, Storage or Functions changes).
+
+- **Cause:** `vite.config.ts` forced Recharts/d3/victory into a manual `charts` chunk (`339.7 kB`), which pulled shared React helpers into `charts` so `dist/index.html` preloaded `charts` on every page including `/auth`.
+- **Change:** Removed the manual `charts` rule from `vite.config.ts`; extracted the Recharts `<AreaChart>` into lazy `src/features/dashboard/components/WeightChart.tsx` while keeping heading, latest weight, trend, `weightSuffix(`, `ResizeObserver`, and `Log Weight` button in `WeightHistoryWidget.tsx`. Added `src/app/route-loaders.ts` (`preloadRoute`) to overlap active protected route downloads with initial auth/settings loading and warm sibling routes on nav hover/focus/touchstart (respecting `navigator.connection.saveData`, deduplicating `/recipes` and `/recipes/import`, clearing rejected preloads, and explicitly excluding `/settings` for lazy-load error-boundary tests).
+- **Green:** `tests/unit/startup-bundle.test.ts` (real Vite build + preloader unit tests) 2/2 pass, `no-hardcoded-weight-unit.test.ts` 2/2 pass, `eslint` clean, `npm run build` emits `WeightChart-*.js` (`328.6 kB`) as a lazy-only chunk with zero circular chunk warnings and zero chart modulepreload in `dist/index.html`.
+
 ## 2026-12-28 Speed PR 1: Self-hosted Inter and 94-icon Material Symbols font
 
 Speed Wave 1, PR 1 (Hosting only; no rules, indexes, Storage or Functions changes).
