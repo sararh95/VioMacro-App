@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
-import { getCachedRecipes, getRecipe, getRecipeCacheSession, isRecipeCacheCancelledError, isRecipeCacheFresh, loadCachedRecipes, subscribeRecipeCache, type Recipe } from '../recipes/recipeService';
+import { getCachedRecipes, getMissingServerRecipeIds, getRecipe, getRecipeCacheSession, invalidateRecipeCache, isRecipeCacheCancelledError, isRecipeCacheFresh, loadCachedRecipes, subscribeRecipeCache, type Recipe } from '../recipes/recipeService';
 import { findMissingRecipeIds } from '../recipes/lib/recipe-cache';
 import { batchBehavior } from '../recipes/card-view/portions';
 import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
@@ -664,7 +664,9 @@ function MealPlannerScreen() {
         try {
             let availableRecipes: Recipe[];
             try {
-                const recipeResult = await ensureUserRecipes();
+                // Force a fresh server read before AI generation so recipes deleted
+                // in another tab before Planner mounted are never sent to AI.
+                const recipeResult = await ensureUserRecipes({ forceRefresh: true });
                 if (!isCurrentGeneration() || recipeResult.status === 'cancelled') {
                     return;
                 }
@@ -771,11 +773,24 @@ function MealPlannerScreen() {
                 })
             };
 
-            const missingRecipeIds = findMissingRecipeIds(
-                hydratedPlan.days.flatMap(day => day.meals.map(meal => meal.recipeId)),
+            const referencedRecipeIds = hydratedPlan.days.flatMap(day => day.meals.map(meal => meal.recipeId));
+            const missingInCache = findMissingRecipeIds(
+                referencedRecipeIds,
                 startUid ? getCachedRecipes(startUid)?.recipes : null,
             );
-            if (missingRecipeIds.length > 0) {
+            if (missingInCache.length > 0) {
+                setPlannerNotice({
+                    tone: 'error',
+                    message: 'A recipe in the generated plan was deleted while generating. Please try again.'
+                });
+                return;
+            }
+            const missingOnServer = startUid
+                ? await getMissingServerRecipeIds(startUid, referencedRecipeIds)
+                : [];
+            if (!isCurrentGeneration()) return;
+            if (missingOnServer.length > 0) {
+                if (startUid) invalidateRecipeCache(startUid);
                 setPlannerNotice({
                     tone: 'error',
                     message: 'A recipe in the generated plan was deleted while generating. Please try again.'

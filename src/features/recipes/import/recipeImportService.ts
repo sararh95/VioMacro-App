@@ -111,9 +111,9 @@ export async function runRecipeCardImport(
     uid: string,
     preview: Preview,
     save: boolean,
-    options?: { deferInvalidate?: boolean },
+    options?: { deferInvalidate?: boolean; expectedSession?: number },
 ) {
-    const startSession = getRecipeCacheSession();
+    const startSession = options?.expectedSession ?? getRecipeCacheSession();
     let saved = 0;
     let matches = 0;
     let checked = 0;
@@ -121,6 +121,7 @@ export async function runRecipeCardImport(
     const lines: string[] = [];
     for (const entry of preview.cards) {
         if (entry.kind === 'error') continue;
+        if (save && getRecipeCacheSession() !== startSession) break;
         if (save) {
             const { errors, uncertain } = await saveRecipeCard(uid, entry);
             if (uncertain) needsRevalidate = true;

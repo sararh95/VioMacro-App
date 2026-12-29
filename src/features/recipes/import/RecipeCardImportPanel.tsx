@@ -17,9 +17,15 @@ async function importWithFixedSizeNotes(uid: string, preview: Preview, save: boo
     const result: Result = { save, saved: 0, checked: 0, matches: 0, lines: [], needsRevalidate: false, fixedSizeNotes: [] };
     for (const entry of preview.cards) {
         if (entry.kind === 'error') continue;
-        // Upsert each confirmed card immediately, but coalesce collection revalidation
-        // to one invalidation at the batch boundary instead of refreshing per card.
-        const cardResult = await runRecipeCardImport(uid, { ...preview, cards: [entry] }, save, { deferInvalidate: true });
+        if (save && getRecipeCacheSession() !== startSession) break;
+        // Upsert each confirmed card immediately using the batch's original session,
+        // and coalesce collection revalidation to one invalidation at the batch boundary.
+        const cardResult = await runRecipeCardImport(
+            uid,
+            { ...preview, cards: [entry] },
+            save,
+            { deferInvalidate: true, expectedSession: startSession },
+        );
         result.saved += cardResult.saved;
         result.checked += cardResult.checked;
         result.matches += cardResult.matches;

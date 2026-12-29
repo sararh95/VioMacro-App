@@ -2,7 +2,7 @@ import { getDoc, getDocs, addDoc, updateDoc, deleteDoc, query, where, orderBy, T
 import { ref, uploadBytes, getDownloadURL, deleteObject, type StorageReference } from 'firebase/storage';
 import { db, storage } from '../../services/firebase/firebase';
 import { recipeAssetStoragePath, recipeDoc, recipesCollection } from '../../services/firebase/paths';
-import { getDocsFromServer } from 'firebase/firestore';
+import { getDocFromServer, getDocsFromServer } from 'firebase/firestore';
 import { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL } from './lib/recipe-grid-filter';
 import {
     classifyRecipeSnapshotPage,
@@ -267,6 +267,31 @@ export async function getRecipe(userId: string, recipeId: string): Promise<Recip
     const snapshot = await getDoc(recipeRef);
     if (!snapshot.exists()) return null;
     return { id: snapshot.id, ...snapshot.data() } as Recipe;
+}
+
+/**
+ * Verify directly against Firestore server that every referenced recipe ID
+ * still exists (ignoring null/undefined generic meals). Catches cross-tab
+ * deletions that occurred before or during AI plan generation.
+ */
+export async function getMissingServerRecipeIds(
+    userId: string,
+    recipeIds: Iterable<string | null | undefined>,
+): Promise<string[]> {
+    const uniqueIds = new Set<string>();
+    for (const id of recipeIds) {
+        if (typeof id === 'string' && id.trim().length > 0) {
+            uniqueIds.add(id);
+        }
+    }
+    if (uniqueIds.size === 0) return [];
+    const checks = await Promise.all(
+        [...uniqueIds].map(async (id) => {
+            const snapshot = await getDocFromServer(recipeDoc(db, userId, id));
+            return snapshot.exists() ? null : id;
+        }),
+    );
+    return checks.filter((id): id is string => id !== null);
 }
 
 export async function addRecipe(userId: string, recipe: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> {

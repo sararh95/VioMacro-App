@@ -1009,9 +1009,13 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     assert.match(serviceSrc, /subscribeRecipeCache\(/);
     assert.match(importSrc, /getRecipeCacheSession\(\)/);
     assert.match(importSrc, /upsertCachedRecipe\(uid,/);
+    assert.match(importSrc, /options\?:\s*\{\s*deferInvalidate\?:\s*boolean;\s*expectedSession\?:\s*number\s*\}/, 'card import must accept batch expectedSession');
     assert.match(importSrc, /if \(!options\?\.deferInvalidate && needsRevalidate\)\s*\{[\s\S]*?invalidateRecipeCache\(uid,\s*startSession\)/);
+    assert.match(importPanelSrc, /expectedSession:\s*startSession/, 'batch panel must forward original batch session to every card');
     assert.match(importPanelSrc, /if \(save && result\.needsRevalidate\)\s*\{[\s\S]*?invalidateRecipeCache\(uid,\s*startSession\)/);
+    assert.match(plannerSrc, /ensureUserRecipes\(\{\s*forceRefresh:\s*true\s*\}\)/, 'AI plan generation must force-refresh recipes before calling AI');
     assert.match(plannerSrc, /findMissingRecipeIds\(/, 'MealPlanner must verify generated recipe IDs against current cache');
+    assert.match(plannerSrc, /getMissingServerRecipeIds\(/, 'MealPlanner must verify generated recipe IDs against Firestore server');
     assert.match(importSrc, /deferInvalidate/, 'card import must support batch-coalesced invalidation');
     assert.match(importSrc, /uncertain:\s*!definiteNoWrite/, 'ambiguous card import failures must trigger invalidation');
     assert.match(importPanelSrc, /deferInvalidate:\s*true/, 'batch panel must coalesce collection refresh to once per batch');
