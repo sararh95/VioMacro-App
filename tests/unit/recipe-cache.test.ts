@@ -657,6 +657,48 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     rejectServerConfirm(new Error('raw network error'));
     await assert.rejects(pendingConfirmLoad, (err) => isRecipeCacheCancelledError(err));
 
+    // 5u. Deleting the last recipe from a STALE or EXPIRED complete cache clears the entry and emits
+    //     `empty-partial` so consumers revalidate against the server (discovering recipes added on another device).
+    let staleDelClock = 1_000;
+    let staleDelMode: 'initial' | 'offline' = 'initial';
+    const staleCompleteDelCache = createRecipeCache({
+        now: () => staleDelClock,
+        freshTtlMs: 30_000,
+        fetchAll: async () => ({
+            recipes: [makeRecipe('X', 'Only X')],
+            fromCache: staleDelMode === 'offline',
+        }),
+        confirmEmptyFromServer: async () => [],
+    });
+    await staleCompleteDelCache.load('user-a');
+    staleDelClock += 31_000; // TTL expires
+    staleDelMode = 'offline';
+    await staleCompleteDelCache.load('user-a'); // stays completeness: 'complete', stale: true
+    assert.equal(staleCompleteDelCache.getCached('user-a')?.completeness, 'complete');
+    assert.equal(staleCompleteDelCache.isFresh('user-a'), false);
+    const staleDelReasons: string[] = [];
+    staleCompleteDelCache.subscribe('user-a', (_e, reason) => { staleDelReasons.push(reason); });
+    staleCompleteDelCache.removeRecipe('user-a', 'X', staleCompleteDelCache.getSession());
+    assert.equal(staleCompleteDelCache.getCached('user-a'), null, 'emptied stale complete cache must force server revalidation');
+    assert.deepEqual(staleDelReasons, ['empty-partial']);
+
+    // Also when deleting the last recipe from a FRESH complete cache via beginDelete -> commit:
+    staleDelClock = 1_000;
+    staleDelMode = 'initial';
+    const freshDelCache = createRecipeCache({
+        now: () => staleDelClock,
+        freshTtlMs: 30_000,
+        fetchAll: async () => ({ recipes: [makeRecipe('X', 'Only X')], fromCache: false }),
+        confirmEmptyFromServer: async () => [],
+    });
+    await freshDelCache.load('user-a');
+    const freshDelReasons: string[] = [];
+    freshDelCache.subscribe('user-a', (_e, reason) => { freshDelReasons.push(reason); });
+    const finishFreshDel = freshDelCache.beginDelete('user-a', 'X', freshDelCache.getSession());
+    finishFreshDel(true);
+    assert.deepEqual(freshDelCache.getCached('user-a')?.recipes, []);
+    assert.deepEqual(freshDelReasons, ['update']);
+
     // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
     let serverEmptyConfirm: Recipe[] = [];
     let cacheRetryDocs: Recipe[] = [];
@@ -839,13 +881,13 @@ test('favorite tracker preserves confirmed state across rapid multi-click reject
     const afterSettle = tracker.apply([makeRecipe('r1', 'Pasta', { isFavorite: false })]);
     assert.equal(afterSettle[0].isFavorite, false);
 
-    // 5. Across remounts (shared service tracker): write 1 succeeds, write 2 rejects -> preserves confirmed true
-    //    and notifies mounted subscribers.
+    // 5. Across remounts (shared service tracker): write 1 (true) succeeds, write 2 (false) rejects
+    //    -> preserves confirmed true and notifies mounted subscribers.
     let notifications = 0;
     const unsub = tracker.subscribe(() => { notifications += 1; });
     const mount1Write = tracker.start('r1', false, true);
-    const mount2Write = tracker.start('r1', true, true);
-    assert.equal(mount1Write.settle(true), true);
+    const mount2Write = tracker.start('r1', true, false);
+    assert.equal(mount1Write.settle(true), false);
     assert.equal(mount2Write.settle(false), true, 'write 2 rollback must respect write 1 confirmation');
     assert.equal(notifications, 2);
     unsub();
@@ -855,10 +897,12 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     const authSrc = readFileSync(resolve('src/app/providers/auth-context.tsx'), 'utf8');
     const serviceSrc = readFileSync(resolve('src/features/recipes/recipeService.ts'), 'utf8');
     const importSrc = readFileSync(resolve('src/features/recipes/import/recipeImportService.ts'), 'utf8');
+    const importPanelSrc = readFileSync(resolve('src/features/recipes/import/RecipeCardImportPanel.tsx'), 'utf8');
     const formSrc = readFileSync(resolve('src/features/recipes/components/RecipeForm.tsx'), 'utf8');
     const librarySrc = readFileSync(resolve('src/features/recipes/RecipeLibrary.tsx'), 'utf8');
     const pickerSrc = readFileSync(resolve('src/features/recipes/components/RecipePicker.tsx'), 'utf8');
     const plannerSrc = readFileSync(resolve('src/features/meal-planning/MealPlanner.tsx'), 'utf8');
+    const wizardSrc = readFileSync(resolve('src/features/meal-planning/components/PlanGenerationWizard.tsx'), 'utf8');
 
     assert.match(authSrc, /clearAllRecipeCaches\(\)/);
     assert.match(authSrc, /recipe-cache-registry/, 'auth-context should import only the tiny registry on startup');
@@ -873,13 +917,19 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     assert.match(importSrc, /getRecipeCacheSession\(\)/);
     assert.match(importSrc, /upsertCachedRecipe\(uid,/);
     assert.match(importSrc, /invalidateRecipeCache\(uid,\s*startSession\)/);
+    assert.match(importSrc, /deferInvalidate/, 'card import must support batch-coalesced invalidation');
+    assert.match(importSrc, /uncertain:\s*!definiteNoWrite/, 'ambiguous card import failures must trigger invalidation');
+    assert.match(importPanelSrc, /deferInvalidate:\s*true/, 'batch panel must coalesce collection refresh to once per batch');
     assert.match(formSrc, /getRecipeCacheSession\(\)/, 'RecipeForm must guard late onSaved callbacks by session');
     assert.match(librarySrc, /startOptimisticFavorite\(/, 'RecipeLibrary must use shared account-scoped favorite tracker');
     assert.match(librarySrc, /subscribeOptimisticFavorites\(/, 'RecipeLibrary must subscribe to settled favorites across remounts');
     assert.match(librarySrc, /subscribeRecipeCache\(/, 'RecipeLibrary must subscribe to account-scoped cache updates');
     assert.match(pickerSrc, /subscribeRecipeCache\(/, 'RecipePicker must subscribe to account-scoped cache updates');
     assert.match(plannerSrc, /subscribeRecipeCache\(/, 'MealPlanner must subscribe to account-scoped cache updates');
+    assert.match(plannerSrc, /gapSolverOpenRef\.current/, 'MealPlanner must revalidate active Magic Suggest on cache invalidation');
+    assert.match(plannerSrc, /isCurrentGeneration/, 'MealPlanner lazy generation must not overwrite newer manual drafts');
     assert.match(plannerSrc, /cached && cached\.recipes\.length > 0 && !forceRefresh/, 'MealPlanner must show loading for stale empty cache');
+    assert.match(wizardSrc, /isGenerating/, 'PlanGenerationWizard must disable conflicting actions while generating');
     assert.doesNotMatch(plannerSrc, /\bgetRecipes\(/, 'MealPlanner must not call uncached getRecipes eagerly on mount');
     assert.match(plannerSrc, /recipeSessionRef/);
     assert.match(plannerSrc, /isGeneratingPlanRef/);

@@ -1143,7 +1143,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                     uid={user.uid}
                     open={isCardImportOpen}
                     onClose={() => setIsCardImportOpen(false)}
-                    onSaved={() => setLoadAttempt(attempt => attempt + 1)}
+                    onSaved={() => {
+                        // Batch card imports coalesce into a single cache invalidation at the
+                        // batch boundary, which the cache subscription above revalidates once.
+                    }}
                 />
             )}
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { trackSave } from '../../../shared/pending-saves';
 import { batchBehavior } from '../card-view/portions';
+import { getRecipeCacheSession, invalidateRecipeCache } from '../recipeService';
 import { previewRecipeFiles, runRecipeCardImport } from './recipeImportService';
 
 type Preview = Awaited<ReturnType<typeof previewRecipeFiles>>;
@@ -12,16 +13,23 @@ function fixedSizeNote(entry: Preview['cards'][number]): string | undefined {
 }
 
 async function importWithFixedSizeNotes(uid: string, preview: Preview, save: boolean): Promise<Result> {
-    const result: Result = { save, saved: 0, checked: 0, matches: 0, lines: [], fixedSizeNotes: [] };
+    const startSession = getRecipeCacheSession();
+    const result: Result = { save, saved: 0, checked: 0, matches: 0, lines: [], needsRevalidate: false, fixedSizeNotes: [] };
     for (const entry of preview.cards) {
         if (entry.kind === 'error') continue;
-        const cardResult = await runRecipeCardImport(uid, { ...preview, cards: [entry] }, save);
+        // Upsert each confirmed card immediately, but coalesce collection revalidation
+        // to one invalidation at the batch boundary instead of refreshing per card.
+        const cardResult = await runRecipeCardImport(uid, { ...preview, cards: [entry] }, save, { deferInvalidate: true });
         result.saved += cardResult.saved;
         result.checked += cardResult.checked;
         result.matches += cardResult.matches;
+        result.needsRevalidate = result.needsRevalidate || cardResult.needsRevalidate;
         result.lines.push(...cardResult.lines);
         const note = fixedSizeNote(entry);
         if (cardResult.checked > 0 && note) result.fixedSizeNotes.push(note);
+    }
+    if (save && result.needsRevalidate && getRecipeCacheSession() === startSession) {
+        invalidateRecipeCache(uid, startSession);
     }
     return result;
 }

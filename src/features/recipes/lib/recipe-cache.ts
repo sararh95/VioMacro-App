@@ -243,9 +243,10 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         confirmedRecords.delete(recipeId);
         if (!entry || entry.uid !== uid) return;
         const remaining = entry.recipes.filter((recipe) => recipe.id !== recipeId);
-        if (remaining.length === 0 && entry.completeness !== 'complete') {
-            // Removing the last visible recipe from an incomplete cache cannot confirm
-            // an empty library; clear the partial entry so mounted consumers revalidate.
+        if (remaining.length === 0 && !isFresh(uid)) {
+            // Removing the last visible recipe from an incomplete, stale, or expired
+            // cache cannot confirm an empty library; clear the entry so mounted
+            // consumers revalidate against the server.
             entry = null;
             notifySubscribers(uid, 'empty-partial');
             return;
@@ -273,9 +274,6 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         activeUid = uid;
         pendingDeletes.set(recipeId, (pendingDeletes.get(recipeId) ?? 0) + 1);
         generation += 1;
-        if (entry && entry.uid === uid) {
-            entry = { ...entry, stale: true, generation };
-        }
         if (inFlight && inFlight.uid === uid) {
             inFlight = null;
         }
