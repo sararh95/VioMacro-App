@@ -1,72 +1,8 @@
-export type PreloadIntent = 'active' | 'hover' | 'idle';
-
-export interface PreloadOptions {
-    intent?: PreloadIntent;
-    saveData?: boolean;
-    online?: boolean;
-}
-
 type RouteLoader = () => Promise<unknown>;
 
 export function normalizePreloadPath(pathname: string): string {
     const raw = (pathname.split(/[?#]/, 1)[0] || '/').toLowerCase();
-    const clean = raw.length > 1 ? raw.replace(/\/+$/, '') : raw;
-    if (clean === '/recipes/import') return '/recipes';
-    return clean;
-}
-
-function isDataSaverEnabled(): boolean {
-    if (typeof navigator === 'undefined') return false;
-    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-    return connection?.saveData === true;
-}
-
-function isBrowserOnline(): boolean {
-    if (typeof navigator === 'undefined' || typeof navigator.onLine !== 'boolean') return true;
-    return navigator.onLine;
-}
-
-/**
- * Deduplicated, failure-safe route preloader.
- *
- * `/settings` is deliberately NOT preloaded: lazy-load error recovery tests
- * intercept the first Settings chunk request after clicking the Settings link,
- * and preloading it early would defeat that coverage.
- *
- * Speculative preloads (`hover` / `idle`) are skipped while offline or under
- * Data Saver so an offline hover never triggers a failing module fetch.
- */
-export function createRoutePreloader(loaders: Record<string, RouteLoader>) {
-    const started = new Set<string>();
-
-    function preload(pathname: string, options: PreloadOptions = {}): boolean {
-        const key = normalizePreloadPath(pathname);
-        if (key === '/settings') return false;
-
-        const loader = loaders[key];
-        if (!loader) return false;
-
-        const intent = options.intent ?? 'hover';
-        const saveData = options.saveData ?? isDataSaverEnabled();
-        const online = options.online ?? isBrowserOnline();
-        if (intent !== 'active' && (saveData || !online)) return false;
-
-        if (started.has(key)) return false;
-        started.add(key);
-
-        try {
-            void Promise.resolve(loader()).catch(() => {
-                // Allow a later navigation click or hover to retry if this preload failed.
-                started.delete(key);
-            });
-        } catch {
-            started.delete(key);
-        }
-
-        return true;
-    }
-
-    return { preload };
+    return raw.length > 1 ? raw.replace(/\/+$/, '') : raw;
 }
 
 export const routeImports = {
@@ -80,15 +16,44 @@ export const routeImports = {
     screenMap: () => import('../dev/ScreenMap'),
 } as const;
 
-const defaultPreloader = createRoutePreloader({
+const activeRouteImports: Record<string, RouteLoader> = {
     '/': routeImports.dashboard,
     '/plan': routeImports.plan,
     '/recipes': routeImports.recipes,
+    '/recipes/import': routeImports.recipes,
     '/grocery': routeImports.grocery,
     '/pantry': routeImports.pantry,
     '/progress': routeImports.progress,
-});
+};
 
-export function preloadRoute(pathname: string, options?: PreloadOptions): boolean {
-    return defaultPreloader.preload(pathname, options);
+/**
+ * Overlap the active protected route's chunk download with initial saved-data
+ * loading (`SavedDataGate`).
+ *
+ * Call ONLY for the route already being opened — never speculatively on hover,
+ * focus, or touch. A failed dynamic `import()` can stay cached in Chromium's
+ * document module map until the tab reloads, so speculative imports could break
+ * navigation after a brief connection drop.
+ *
+ * `/settings` is deliberately omitted: lazy-load error recovery tests intercept
+ * the first Settings chunk request after clicking the Settings link.
+ */
+export function preloadActiveRoute(
+    pathname: string,
+    imports: Record<string, RouteLoader> = activeRouteImports,
+): boolean {
+    const key = normalizePreloadPath(pathname);
+    if (key === '/settings') return false;
+
+    const loader = imports[key];
+    if (!loader) return false;
+
+    try {
+        void Promise.resolve(loader()).catch(() => {
+            // React.lazy and ErrorBoundary own reporting if the active route load fails.
+        });
+        return true;
+    } catch {
+        return false;
+    }
 }

@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, type Rollup } from 'vite';
 
@@ -177,76 +179,63 @@ test('production startup graph excludes Recharts from index.html, entry, and sta
     );
 });
 
-test('route preloader excludes /settings even when registered, handles aliases/case/slashes, detects saveData/offline, and retries failures', async () => {
-    const { createRoutePreloader, preloadRoute } = await import('../../src/app/route-loaders.ts');
+test('active-route preloader excludes /settings, normalizes paths, swallows rejections, and is only imported by App.tsx', async () => {
+    const { preloadActiveRoute } = await import('../../src/app/route-loaders.ts');
 
     const calls: string[] = [];
-    let failPlan = true;
-    const makePreloader = () => createRoutePreloader({
+    const customImports = {
         '/': async () => { calls.push('/'); },
         '/plan': async () => {
             calls.push('/plan');
-            if (failPlan) throw new Error('offline');
+            throw new Error('offline');
         },
         '/recipes': async () => { calls.push('/recipes'); },
-        '/grocery': async () => { calls.push('/grocery'); },
+        '/recipes/import': async () => { calls.push('/recipes'); },
         '/settings': async () => { calls.push('/settings'); },
-    });
+    };
 
-    // 1. Registered /settings spy MUST NEVER be called (hover, active, trailing slash, uppercase).
-    const p1 = makePreloader();
-    assert.equal(p1.preload('/settings', { intent: 'hover' }), false);
-    assert.equal(p1.preload('/settings/', { intent: 'active' }), false);
-    assert.equal(p1.preload('/SETTINGS', { intent: 'hover' }), false);
-    assert.equal(preloadRoute('/settings', { intent: 'active' }), false);
+    // 1. Registered /settings spy MUST NEVER be called.
+    assert.equal(preloadActiveRoute('/settings', customImports), false);
+    assert.equal(preloadActiveRoute('/settings/', customImports), false);
+    assert.equal(preloadActiveRoute('/SETTINGS', customImports), false);
+    assert.equal(preloadActiveRoute('/settings'), false);
+    assert.equal(preloadActiveRoute('/unknown', customImports), false);
     assert.deepEqual(calls, []);
 
-    // 2. Alias-first order: /recipes/import first on a fresh preloader loads /recipes and deduplicates /recipes.
-    const p2 = makePreloader();
-    assert.equal(p2.preload('/recipes/import/', { intent: 'hover' }), true);
-    assert.equal(p2.preload('/recipes', { intent: 'hover' }), false);
-    assert.equal(p2.preload('/recipes/import?x=1', { intent: 'hover' }), false);
-    assert.deepEqual(calls, ['/recipes']);
+    // 2. Active routes (including /recipes/import, trailing slashes, uppercase, query strings) load cleanly.
+    assert.equal(preloadActiveRoute('/', customImports), true);
+    assert.equal(preloadActiveRoute('/recipes/import/?x=1', customImports), true);
+    assert.equal(preloadActiveRoute('/RECIPES/', customImports), true);
+    assert.deepEqual(calls, ['/', '/recipes', '/recipes']);
 
-    // 3. Reverse order + repeated identical call + trailing slash / uppercase normalization.
-    calls.length = 0;
-    const p3 = makePreloader();
-    assert.equal(p3.preload('/recipes/', { intent: 'hover' }), true);
-    assert.equal(p3.preload('/recipes', { intent: 'hover' }), false);
-    assert.equal(p3.preload('/recipes/import', { intent: 'hover' }), false);
-    assert.equal(p3.preload('/GROCERY/', { intent: 'hover' }), true);
-    assert.deepEqual(calls, ['/recipes', '/grocery']);
-
-    // 4. Automatic navigator.connection.saveData and navigator.onLine detection.
-    calls.length = 0;
-    const p4 = makePreloader();
-    const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    // 3. Rejected active-route preload does not cause an unhandled rejection.
+    let unhandled: unknown = null;
+    const onUnhandled = (reason: unknown) => { unhandled = reason; };
+    process.once('unhandledRejection', onUnhandled);
     try {
-        Object.defineProperty(globalThis, 'navigator', {
-            configurable: true,
-            value: { onLine: false, connection: { saveData: false } },
-        });
-        assert.equal(p4.preload('/grocery', { intent: 'hover' }), false, 'Offline hover must not preload');
-        assert.equal(p4.preload('/grocery', { intent: 'active' }), true, 'Active route still preloads when online flag is false');
-
-        Object.defineProperty(globalThis, 'navigator', {
-            configurable: true,
-            value: { onLine: true, connection: { saveData: true } },
-        });
-        assert.equal(p4.preload('/recipes', { intent: 'hover' }), false, 'Automatic saveData must skip hover preload');
-        assert.equal(p4.preload('/recipes', { intent: 'active' }), true, 'Automatic saveData still allows active preload');
+        assert.equal(preloadActiveRoute('/plan', customImports), true);
+        await new Promise(resolve => setTimeout(resolve, 25));
     } finally {
-        if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+        process.removeListener('unhandledRejection', onUnhandled);
     }
-    assert.deepEqual(calls, ['/grocery', '/recipes']);
+    assert.equal(unhandled, null);
 
-    // 5. Rejected preload clears itself so a subsequent retry runs.
-    calls.length = 0;
-    const p5 = makePreloader();
-    assert.equal(p5.preload('/PLAN/', { intent: 'hover' }), true);
-    await new Promise(resolve => setTimeout(resolve, 10));
-    failPlan = false;
-    assert.equal(p5.preload('/plan', { intent: 'hover' }), true);
-    await new Promise(resolve => setTimeout(resolve, 10));
-    assert.deepEqual(calls, ['/plan', '/plan']);
+    // 4. Only src/app/App.tsx may import route-loaders (no speculative hover/focus/touch preloads in AppLayout or other files).
+    const srcRoot = path.join(root, 'src');
+    const importers: string[] = [];
+    const walk = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                walk(full);
+            } else if (/\.(ts|tsx|js|jsx)$/.test(entry.name)) {
+                const content = fs.readFileSync(full, 'utf8');
+                if (/from\s+['"][^'"]*route-loaders(?:\.ts)?['"]/.test(content)) {
+                    importers.push(path.relative(root, full).replace(/\\/g, '/'));
+                }
+            }
+        }
+    };
+    walk(srcRoot);
+    assert.deepEqual(importers, ['src/app/App.tsx']);
 });

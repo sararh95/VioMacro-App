@@ -141,7 +141,7 @@ test.describe('production build with Firebase emulators', () => {
     expect(failures).toEqual([]);
   });
 
-  test('dashboard isolates a failed lazy WeightChart load and recovers on Retry Chart', async ({ page }) => {
+  test('dashboard isolates a failed lazy WeightChart load, stays usable while offline, and reloads into the chart once reachable', async ({ page }) => {
     let chartRequests = 0;
     const isWeightChart = (url: URL) => /\/assets\/WeightChart-[^/]+\.js$/.test(url.pathname);
     await page.route(isWeightChart, (route) => {
@@ -151,58 +151,131 @@ test.describe('production build with Firebase emulators', () => {
 
     await signIn(page);
 
-    await page.getByRole('button', { name: 'Log weight' }).click();
+    const weightCard = page.locator('div.bg-surface-dark').filter({
+      has: page.getByRole('heading', { name: 'Weight History' }),
+    }).first();
+
+    await weightCard.getByRole('button', { name: 'Log weight' }).click();
     await page.getByPlaceholder('e.g. 185').fill('175');
     await page.getByRole('button', { name: 'Complete Check-In' }).click();
 
-    await expect(page.getByText('Weight chart could not load right now.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Retry Chart' })).toBeVisible();
+    await expect(weightCard.getByText('Weight chart could not load right now.')).toBeVisible();
+    await expect(weightCard.getByRole('button', { name: 'Reload page' })).toBeVisible();
     expect(chartRequests).toBeGreaterThanOrEqual(1);
 
     // Dashboard shell and controls remain usable while the chart chunk is unavailable.
     await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Log weight' })).toBeVisible();
-    await expect(page.getByText('175').first()).toBeVisible();
+    await expect(weightCard.getByRole('button', { name: 'Log weight' })).toBeVisible();
+    await expect(weightCard.getByText('175')).toBeVisible();
     await expect(page.getByText("We couldn't open this page.")).toBeHidden();
 
-    const recoveryFailures = collectConsoleFailures(page);
-    await page.unroute(isWeightChart);
-    await page.getByRole('button', { name: 'Retry Chart' }).click();
+    // While the app origin is still unreachable, clicking Reload page must stay on Dashboard
+    // instead of replacing it with the browser's offline error page.
+    await page.evaluate(() => {
+      (window as Window & { __viomacroDocMarker?: string }).__viomacroDocMarker = 'initial-doc';
+    });
+    const isOriginRoot = (url: URL) => url.pathname === '/';
+    await page.route(isOriginRoot, (route) => route.abort('failed'));
+    await weightCard.getByRole('button', { name: 'Reload page' }).click();
+    await expect(weightCard.getByText('Still no connection. Try again in a moment.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    const markerWhileOffline = await page.evaluate(
+      () => (window as Window & { __viomacroDocMarker?: string }).__viomacroDocMarker,
+    );
+    expect(markerWhileOffline).toBe('initial-doc');
 
-    const chartSvg = page.locator('svg.recharts-surface').first();
+    // Once reachable again, Reload page reloads into a clean document and renders the real SVG chart.
+    const recoveryFailures = collectConsoleFailures(page);
+    await page.unroute(isOriginRoot);
+    await page.unroute(isWeightChart);
+    await Promise.all([
+      page.waitForEvent('load'),
+      weightCard.getByRole('button', { name: 'Reload page' }).click(),
+    ]);
+
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    const markerAfterReload = await page.evaluate(
+      () => (window as Window & { __viomacroDocMarker?: string }).__viomacroDocMarker,
+    );
+    expect(markerAfterReload).toBeUndefined();
+
+    const reloadedWeightCard = page.locator('div.bg-surface-dark').filter({
+      has: page.getByRole('heading', { name: 'Weight History' }),
+    }).first();
+    await expect(reloadedWeightCard.getByText('175')).toBeVisible();
+    const chartSvg = reloadedWeightCard.locator('svg.recharts-surface').first();
     await expect(chartSvg).toBeVisible();
     const box = await chartSvg.boundingBox();
     expect(box, 'WeightChart SVG should render with non-zero size').not.toBeNull();
     expect(box!.width).toBeGreaterThan(100);
     expect(box!.height).toBeGreaterThan(100);
-    await expect(page.getByText('Weight chart could not load right now.')).toBeHidden();
+    await expect(reloadedWeightCard.getByText('Weight chart could not load right now.')).toBeHidden();
     expect(recoveryFailures).toEqual([]);
   });
 
-  test('failed hover preload on a navigation link does not break subsequent navigation', async ({ page }) => {
+  test('hovering and focusing navigation links never speculatively imports route chunks before click', async ({ page }) => {
     const failures = collectConsoleFailures(page);
 
     await signIn(page);
 
-    let abortedRequests = 0;
+    let speculativeRequests = 0;
     const isRecipeLibrary = (url: URL) => /\/assets\/RecipeLibrary-[^/]+\.js$/.test(url.pathname);
     await page.route(isRecipeLibrary, (route) => {
-      abortedRequests += 1;
+      speculativeRequests += 1;
       return route.abort('failed');
     });
 
-    const failedRequest = page.waitForEvent('requestfailed', (req) => isRecipeLibrary(new URL(req.url())));
-    const recipesLink = page.locator('aside a[href="/recipes"]').first();
-    await recipesLink.hover();
-    await failedRequest;
-    expect(abortedRequests).toBeGreaterThanOrEqual(1);
+    const createRecipeCta = page.locator('aside a[href="/recipes"]').first();
+    const recipesNavLink = page.locator('aside a[href="/recipes"]').nth(1);
+    await createRecipeCta.hover();
+    await createRecipeCta.focus();
+    await recipesNavLink.hover();
+    await recipesNavLink.focus();
+    await page.waitForTimeout(250);
+    expect(speculativeRequests, 'hover/focus must not trigger speculative chunk imports').toBe(0);
 
     await page.unroute(isRecipeLibrary);
-    await recipesLink.click();
+    await recipesNavLink.click();
 
     await expect(page).toHaveURL(/\/recipes$/);
     await expect(page.getByRole('heading', { name: 'My Kitchen' })).toBeVisible();
     await expect(page.getByText("We couldn't open this page.")).toBeHidden();
+    expect(failures).toEqual([]);
+  });
+
+  test('active-route preload requests the opened route chunk while saved settings are still loading', async ({ page }) => {
+    const failures = collectConsoleFailures(page);
+
+    await signIn(page);
+
+    let releaseFirestore!: () => void;
+    const firestoreHeld = new Promise<void>((resolve) => {
+      releaseFirestore = resolve;
+    });
+
+    const isFirestoreRead = (url: URL) => url.pathname.includes('/google.firestore.v1.Firestore/');
+    const isRecipeLibrary = (url: URL) => /\/assets\/RecipeLibrary-[^/]+\.js$/.test(url.pathname);
+
+    let recipeChunkRequestedWhileSettingsLoading = false;
+    await page.route(isFirestoreRead, async (route) => {
+      await firestoreHeld;
+      await route.continue();
+    });
+
+    const recipeChunkRequest = page.waitForEvent('request', (req) => isRecipeLibrary(new URL(req.url())));
+
+    try {
+      await page.goto('/recipes');
+      await expect(page.getByText('Loading your saved data…')).toBeVisible();
+      await recipeChunkRequest;
+      recipeChunkRequestedWhileSettingsLoading = await page.getByText('Loading your saved data…').isVisible();
+    } finally {
+      releaseFirestore();
+      await page.unroute(isFirestoreRead);
+    }
+
+    expect(recipeChunkRequestedWhileSettingsLoading).toBe(true);
+    await expect(page.getByRole('heading', { name: 'My Kitchen' })).toBeVisible();
     expect(failures).toEqual([]);
   });
 });

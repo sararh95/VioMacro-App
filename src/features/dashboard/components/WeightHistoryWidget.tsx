@@ -4,10 +4,66 @@ import { getWeightHistory, type WeightLog } from '../../../services/userService'
 import { useAppStore } from '../../../app/providers/store';
 import { weightSuffix } from '../../../shared/units';
 
-const loadWeightChart = () => import('./WeightChart');
+const WeightChart = lazy(() => import('./WeightChart'));
+
+// Chromium retains a failed module URL in the document's module map until a
+// fresh document loads, so in-place dynamic import retries cannot recover.
+// Check that the app origin is reachable first so reloading while still offline
+// does not replace a working Dashboard with the browser's offline page.
+async function reloadWhenReachable(): Promise<boolean> {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+    try {
+        const response = await fetch('/', { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) return false;
+    } catch {
+        return false;
+    } finally {
+        window.clearTimeout(timeoutId);
+    }
+    window.location.reload();
+    return true;
+}
+
+function ChartLoadError() {
+    const [status, setStatus] = useState<'idle' | 'checking' | 'unreachable'>('idle');
+    const mountedRef = useRef(true);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    const handleReload = async () => {
+        setStatus('checking');
+        const reloaded = await reloadWhenReachable();
+        if (mountedRef.current && !reloaded) {
+            setStatus('unreachable');
+        }
+    };
+
+    return (
+        <div role="alert" className="h-full flex flex-col items-center justify-center gap-2 rounded-lg border border-surface-border/60 bg-background-dark/40 px-4 text-center">
+            <p className="text-sm text-text-secondary">
+                {status === 'unreachable'
+                    ? 'Still no connection. Try again in a moment.'
+                    : 'Weight chart could not load right now.'}
+            </p>
+            <button
+                type="button"
+                disabled={status === 'checking'}
+                onClick={() => void handleReload()}
+                className="rounded-lg bg-primary/20 px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/30 transition-colors disabled:opacity-60"
+            >
+                {status === 'checking' ? 'Checking...' : 'Reload page'}
+            </button>
+        </div>
+    );
+}
 
 interface ChartErrorBoundaryProps {
-    onRetry: () => void;
     children: ReactNode;
 }
 
@@ -24,21 +80,7 @@ class ChartErrorBoundary extends Component<ChartErrorBoundaryProps, ChartErrorBo
 
     override render() {
         if (this.state.hasError) {
-            return (
-                <div role="alert" className="h-full flex flex-col items-center justify-center gap-2 rounded-lg border border-surface-border/60 bg-background-dark/40 px-4 text-center">
-                    <p className="text-sm text-text-secondary">Weight chart could not load right now.</p>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            this.setState({ hasError: false });
-                            this.props.onRetry();
-                        }}
-                        className="rounded-lg bg-primary/20 px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/30 transition-colors"
-                    >
-                        Retry Chart
-                    </button>
-                </div>
-            );
+            return <ChartLoadError />;
         }
         return this.props.children;
     }
@@ -60,11 +102,6 @@ export default function WeightHistoryWidget({ onLogWeight, refreshTrigger = 0, d
     const [internalLoading, setInternalLoading] = useState(!data);
     const chartContainerRef = useRef<HTMLDivElement | null>(null);
     const [chartWidth, setChartWidth] = useState(0);
-    const [ChartComponent, setChartComponent] = useState(() => lazy(loadWeightChart));
-
-    const handleRetryChart = () => {
-        setChartComponent(() => lazy(loadWeightChart));
-    };
 
     const history = data || internalHistory;
     const loading = data ? false : user ? internalLoading : false;
@@ -156,13 +193,13 @@ export default function WeightHistoryWidget({ onLogWeight, refreshTrigger = 0, d
 
             <div ref={chartContainerRef} className="h-48 min-h-[192px] w-full min-w-0">
                 {history.length > 0 && chartWidth > 0 ? (
-                    <ChartErrorBoundary onRetry={handleRetryChart}>
+                    <ChartErrorBoundary>
                         <Suspense
                             fallback={
                                 <div className="h-full animate-pulse rounded-lg bg-background-dark/50" aria-label="Loading weight chart" />
                             }
                         >
-                            <ChartComponent data={history} width={chartWidth} />
+                            <WeightChart data={history} width={chartWidth} />
                         </Suspense>
                     </ChartErrorBoundary>
                 ) : history.length > 0 ? (

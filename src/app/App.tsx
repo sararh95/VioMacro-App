@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom'
 import AppLayout from './AppLayout'
 import ErrorBoundary from './ErrorBoundary'
-import { preloadRoute, routeImports } from './route-loaders'
+import { preloadActiveRoute, routeImports } from './route-loaders'
 
 /**
  * AUD-109: the app shipped as one 1.24 MB chunk, so every visitor downloaded the
@@ -104,7 +104,7 @@ function AppRoutes() {
   // loading instead of waiting for SavedDataGate to mount <Outlet />.
   useEffect(() => {
     if (!user) return;
-    preloadRoute(location.pathname, { intent: 'active' });
+    preloadActiveRoute(location.pathname);
   }, [user, location.pathname]);
 
   return (
