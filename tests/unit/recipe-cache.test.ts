@@ -261,37 +261,62 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     const afterConfirmCachedRetry = await confirmRetryCache.load('user-a');
     assert.equal(afterConfirmCachedRetry.recipes[0].calories, 700, 'cached retry must not overwrite server-confirmed 700 kcal with 400 kcal');
 
-    // 5e. Confirmed re-import upsert updates cached macros immediately AND keeps stale: true;
-    //     a subsequent offline refresh cannot revert the confirmed 700 kcal back to 400 kcal.
-    let reimportOffline = false;
-    const reimportCache = createRecipeCache({
+    // 5e. Confirmed re-import upsert preserves confirmed 700 kcal across BOTH complete AND partial caches,
+    //     even if a subsequent offline partial read omits the card or returns an older 400 kcal cached copy!
+    let reimportStep = 0;
+    const partialReimportCache = createRecipeCache({
         fetchAll: async () => {
-            if (!reimportOffline) {
-                return { recipes: [makeRecipe('card-A', 'Dish', { calories: 400 })], fromCache: false, serverConfirmedIds: new Set(['card-A']) };
+            reimportStep += 1;
+            if (reimportStep === 1) {
+                // Start with a PARTIAL cache (fromCache: true) holding 400 kcal.
+                return { recipes: [makeRecipe('card-A', 'Dish', { calories: 400 })], fromCache: true, serverConfirmedIds: new Set() };
             }
-            return { recipes: [makeRecipe('card-A', 'Dish', { calories: 700 })], fromCache: true, serverConfirmedIds: new Set() };
+            if (reimportStep === 2) {
+                // Offline subset omits card-A completely.
+                return { recipes: [makeRecipe('other', 'Other')], fromCache: true, serverConfirmedIds: new Set() };
+            }
+            // Offline subset returns an older 400 kcal cached copy of card-A.
+            return { recipes: [makeRecipe('card-A', 'Dish', { calories: 400 })], fromCache: true, serverConfirmedIds: new Set() };
         },
         confirmEmptyFromServer: async () => [],
     });
-    await reimportCache.load('user-a');
-    reimportCache.upsertRecipe('user-a', makeRecipe('card-A', 'Dish', { calories: 700 }));
-    reimportCache.invalidate('user-a');
-    assert.equal(reimportCache.getCached('user-a')?.recipes[0].calories, 700);
-    assert.equal(reimportCache.getCached('user-a')?.stale, true);
-    reimportOffline = true;
-    const afterOfflineReopen = await reimportCache.load('user-a');
-    assert.equal(afterOfflineReopen.recipes[0].calories, 700, 'offline reopen must keep confirmed re-import macros');
+    await partialReimportCache.load('user-a');
+    assert.equal(partialReimportCache.getCached('user-a')?.completeness, 'partial');
+    partialReimportCache.upsertRecipe('user-a', makeRecipe('card-A', 'Dish', { calories: 700 }));
+    partialReimportCache.invalidate('user-a');
 
-    // 5f. Pending Firestore writes (hasPendingWrites: true) are NEVER cached as fresh/complete,
-    //     never override a complete cache, and allow reopening to read the true server value after rejection.
-    let pendingPhase: 'initial' | 'pending-edit' | 'after-reject' = 'initial';
+    const afterOmit = await partialReimportCache.load('user-a');
+    assert.equal(afterOmit.recipes.find(r => r.id === 'card-A')?.calories, 700, 'confirmed re-import must survive partial read that omits it');
+    const afterStaleCopy = await partialReimportCache.load('user-a');
+    assert.equal(afterStaleCopy.recipes.find(r => r.id === 'card-A')?.calories, 700, 'confirmed re-import must survive partial read with older 400 kcal copy');
+
+    // Also upsert into a COLD cache populates entry immediately (so failed post-import refresh still has confirmed card).
+    partialReimportCache.clear();
+    partialReimportCache.upsertRecipe('user-a', makeRecipe('card-B', 'Cold Import', { calories: 650 }));
+    assert.equal(partialReimportCache.getCached('user-a')?.recipes[0].calories, 650);
+    assert.equal(partialReimportCache.getCached('user-a')?.stale, true);
+
+    // 5f. Pending Firestore writes (both edits AND creations) are NEVER retained in cache after rejection.
+    let pendingPhase: 'initial' | 'pending-edit' | 'pending-create' | 'offline-after-reject' | 'after-reject' = 'initial';
     const pendingCache = createRecipeCache({
         fetchAll: async () => {
             if (pendingPhase === 'initial') {
                 return { recipes: [makeRecipe('r-0', 'Dish', { calories: 400 })], fromCache: false, hasPendingWrites: false, serverConfirmedIds: new Set(['r-0']) };
             }
             if (pendingPhase === 'pending-edit') {
-                return { recipes: [makeRecipe('r-0', 'Dish', { calories: 700 })], fromCache: false, hasPendingWrites: true, serverConfirmedIds: new Set() };
+                return { recipes: [makeRecipe('r-0', 'Dish', { calories: 700 })], fromCache: false, hasPendingWrites: true, serverConfirmedIds: new Set(), pendingWriteIds: new Set(['r-0']) };
+            }
+            if (pendingPhase === 'pending-create') {
+                return {
+                    recipes: [makeRecipe('r-0', 'Dish', { calories: 400 }), makeRecipe('rejected-new', 'Rejected')],
+                    fromCache: false,
+                    hasPendingWrites: true,
+                    serverConfirmedIds: new Set(['r-0']),
+                    pendingWriteIds: new Set(['rejected-new']),
+                };
+            }
+            if (pendingPhase === 'offline-after-reject') {
+                return { recipes: [makeRecipe('r-0', 'Dish', { calories: 400 })], fromCache: true, serverConfirmedIds: new Set() };
             }
             return { recipes: [makeRecipe('r-0', 'Dish', { calories: 400 })], fromCache: false, hasPendingWrites: false, serverConfirmedIds: new Set(['r-0']) };
         },
@@ -303,8 +328,18 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.equal(duringPending.recipes[0].calories, 400, 'uncommitted pending write must not overwrite server-confirmed complete cache');
     assert.equal(pendingCache.isFresh('user-a'), false, 'pending-write read must leave cache stale');
 
-    // Also on a cold cache: a pending-write read is partial (isFresh === false), so reopening after rejection fetches server truth (400).
+    // Pending creation must NEVER be retained in the cache or selectable offline after rejection.
+    pendingPhase = 'pending-create';
+    const duringPendingCreate = await pendingCache.load('user-a', { forceRefresh: true });
+    assert.deepEqual(duringPendingCreate.recipes.map(r => r.id), ['r-0'], 'uncommitted pending creation must not enter cached list');
+    pendingCache.invalidate('user-a');
+    pendingPhase = 'offline-after-reject';
+    const afterCreateRejectOffline = await pendingCache.load('user-a');
+    assert.deepEqual(afterCreateRejectOffline.recipes.map(r => r.id), ['r-0'], 'rejected creation must not remain selectable offline');
+
+    // Also on a cold cache: a pending-write read does not retain uncommitted docs, so reopening fetches server truth (400).
     pendingCache.clear();
+    pendingPhase = 'pending-edit';
     const coldPending = await pendingCache.load('user-a');
     assert.equal(coldPending.completeness, 'partial');
     assert.equal(pendingCache.isFresh('user-a'), false);

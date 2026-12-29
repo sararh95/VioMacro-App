@@ -583,7 +583,13 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             } catch (error) {
                 if (cancelled || isRecipeCacheCancelledError(error)) return;
                 console.error('Failed to load recipes:', error);
-                if (!hasPopulatedCache) {
+                // Always display the latest populated cache (including newly confirmed
+                // imports) if a forced refresh fails offline, rather than leaving stale UI.
+                const latestCached = getCachedRecipes(uid);
+                if (latestCached && latestCached.recipes.length > 0) {
+                    setRecipes(latestCached.recipes);
+                    setLoadError(false);
+                } else {
                     setLoadError(true);
                 }
             } finally {

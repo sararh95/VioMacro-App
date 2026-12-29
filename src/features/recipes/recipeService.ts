@@ -152,10 +152,12 @@ export async function getRecipesWithMetadata(userId: string): Promise<{
     fromCache: boolean;
     hasPendingWrites: boolean;
     serverConfirmedIds: Set<string>;
+    pendingWriteIds: Set<string>;
 }> {
     const recipesRef = recipesCollection(db, userId);
     const recipes: Recipe[] = [];
     const serverConfirmedIds = new Set<string>();
+    const pendingWriteIds = new Set<string>();
     let fromCache = false;
     let hasPendingWrites = false;
     let cursor: QueryDocumentSnapshot | undefined;
@@ -172,14 +174,17 @@ export async function getRecipesWithMetadata(userId: string): Promise<{
         if (pagePending) hasPendingWrites = true;
         snapshot.docs.forEach((doc) => {
             const docPending = Boolean(doc.metadata?.hasPendingWrites);
-            if (docPending) hasPendingWrites = true;
+            if (docPending) {
+                hasPendingWrites = true;
+                pendingWriteIds.add(doc.id);
+            }
             if (!pageFromCache && !pagePending && !docPending) {
                 serverConfirmedIds.add(doc.id);
             }
             recipes.push({ id: doc.id, ...doc.data() } as Recipe);
         });
         if (snapshot.docs.length < RECIPE_PAGE_SIZE) {
-            return { recipes, fromCache, hasPendingWrites, serverConfirmedIds };
+            return { recipes, fromCache, hasPendingWrites, serverConfirmedIds, pendingWriteIds };
         }
         cursor = snapshot.docs[snapshot.docs.length - 1];
     }
@@ -201,15 +206,19 @@ const sharedRecipeCache = createRecipeCache({
         const snapshotPending = Boolean(confirmation.metadata?.hasPendingWrites);
         let hasPendingWrites = snapshotPending;
         const serverConfirmedIds = new Set<string>();
+        const pendingWriteIds = new Set<string>();
         const recipes = confirmation.docs.map((doc) => {
             const docPending = Boolean(doc.metadata?.hasPendingWrites);
-            if (docPending) hasPendingWrites = true;
+            if (docPending) {
+                hasPendingWrites = true;
+                pendingWriteIds.add(doc.id);
+            }
             if (!snapshotPending && !docPending) {
                 serverConfirmedIds.add(doc.id);
             }
             return { id: doc.id, ...doc.data() } as Recipe;
         });
-        return { recipes, fromCache: false, hasPendingWrites, serverConfirmedIds };
+        return { recipes, fromCache: false, hasPendingWrites, serverConfirmedIds, pendingWriteIds };
     },
 });
 registerRecipeCacheClear(() => sharedRecipeCache.clear());

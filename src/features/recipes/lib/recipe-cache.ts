@@ -25,6 +25,8 @@ export interface RecipeFetchResponse {
     hasPendingWrites?: boolean;
     /** Document IDs read from pages where `fromCache === false` and `hasPendingWrites === false`. */
     serverConfirmedIds?: ReadonlySet<string>;
+    /** Document IDs whose metadata explicitly reports `hasPendingWrites === true`. */
+    pendingWriteIds?: ReadonlySet<string>;
 }
 
 export interface RecipeCacheFetcher {
@@ -80,6 +82,8 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
     let activeUid: string | null = null;
     let sessionId = 0;
     let entry: RecipeCacheEntry | null = null;
+    /** Individually server-confirmed records retained across partial refreshes until full server sync or deletion. */
+    const confirmedRecords = new Map<string, Recipe>();
     let generation = 0;
     let inFlight: {
         uid: string;
@@ -104,6 +108,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         generation += 1;
         activeUid = null;
         entry = null;
+        confirmedRecords.clear();
         inFlight = null;
     }
 
@@ -126,6 +131,9 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         generation += 1;
         if (inFlight && inFlight.uid === uid) {
             inFlight = null;
+        }
+        if (confirmedRecords.has(recipeId)) {
+            confirmedRecords.set(recipeId, { ...confirmedRecords.get(recipeId)!, ...updates });
         }
         if (!entry || entry.uid !== uid) return;
         let changed = false;
@@ -150,6 +158,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         if (inFlight && inFlight.uid === uid) {
             inFlight = null;
         }
+        confirmedRecords.delete(recipeId);
         if (!entry || entry.uid !== uid) return;
         entry = {
             ...entry,
@@ -165,12 +174,26 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
      */
     function upsertRecipe(uid: string, recipe: Recipe): void {
         if (!uid || !recipe.id) return;
-        if (activeUid !== null && activeUid !== uid) return;
+        if (activeUid !== null && activeUid !== uid) {
+            clear();
+        }
+        activeUid = uid;
         generation += 1;
         if (inFlight && inFlight.uid === uid) {
             inFlight = null;
         }
-        if (!entry || entry.uid !== uid) return;
+        confirmedRecords.set(recipe.id, recipe);
+        if (!entry || entry.uid !== uid) {
+            entry = {
+                uid,
+                recipes: [recipe],
+                completeness: 'partial',
+                stale: true,
+                generation,
+                updatedAt: 0,
+            };
+            return;
+        }
         const exists = entry.recipes.some((existing) => existing.id === recipe.id);
         const nextRecipes = exists
             ? entry.recipes.map((existing) => (existing.id === recipe.id ? recipe : existing))
@@ -218,6 +241,8 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         const request = (async (): Promise<RecipeLoadResult> => {
             let recipes: Recipe[];
             let completeness: RecipeCacheCompleteness;
+            let readHasPendingWrites = false;
+            const pendingWriteIds = new Set<string>();
             const serverConfirmedById = new Map<string, Recipe>();
             const recordServerConfirmed = (list: readonly Recipe[], confirmedIds?: ReadonlySet<string>) => {
                 if (!confirmedIds || confirmedIds.size === 0) return;
@@ -227,10 +252,17 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                     }
                 }
             };
+            const recordPending = (res: RecipeFetchResponse) => {
+                if (res.hasPendingWrites) readHasPendingWrites = true;
+                if (res.pendingWriteIds) {
+                    for (const id of res.pendingWriteIds) pendingWriteIds.add(id);
+                }
+            };
 
             try {
                 const firstRead = await deps.fetchAll(uid);
                 recipes = firstRead.recipes;
+                recordPending(firstRead);
                 const firstUnconfirmed = firstRead.fromCache || firstRead.hasPendingWrites === true;
                 completeness = firstUnconfirmed ? 'partial' : 'complete';
                 if (!firstUnconfirmed) {
@@ -245,6 +277,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                     const rawConfirmed = await deps.confirmEmptyFromServer(uid);
                     const confirmed = Array.isArray(rawConfirmed) ? rawConfirmed : rawConfirmed.recipes;
                     const confirmPending = !Array.isArray(rawConfirmed) && rawConfirmed.hasPendingWrites === true;
+                    if (!Array.isArray(rawConfirmed)) recordPending(rawConfirmed);
                     const confirmIds = Array.isArray(rawConfirmed)
                         ? new Set(confirmed.map(r => r.id).filter((id): id is string => Boolean(id)))
                         : rawConfirmed.serverConfirmedIds;
@@ -261,19 +294,19 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                         }
                         try {
                             const retryRead = await deps.fetchAll(uid);
+                            recordPending(retryRead);
                             const retryUnconfirmed = retryRead.fromCache || retryRead.hasPendingWrites === true;
                             if (!retryUnconfirmed) {
                                 recipes = retryRead.recipes;
                                 completeness = 'complete';
+                                readHasPendingWrites = false;
+                                pendingWriteIds.clear();
                                 serverConfirmedById.clear();
                                 for (const r of recipes) {
                                     if (r.id) serverConfirmedById.set(r.id, r);
                                 }
                             } else {
                                 recordServerConfirmed(retryRead.recipes, retryRead.serverConfirmedIds);
-                                // Merge retry results while preserving every server-confirmed
-                                // document from `confirmEmptyFromServer` (and any server pages
-                                // in the retry) so cached or pending copies never overwrite confirmed docs.
                                 const mergedPartial: Recipe[] = [];
                                 const seenIds = new Set<string>();
                                 for (const r of confirmed) {
@@ -332,63 +365,93 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 throw new RecipeCacheCancelledError('Recipe cache read was superseded by newer local changes.');
             }
 
-            // Never drop existing recipes from a populated complete collection
-            // during a partial read — regardless of relative length. Priority:
-            // 1. Server-confirmed docs (update existing + prepend newly created)
-            // 2. Existing complete collection (every existing ID preserved)
-            // 3. Any brand-new cached-only IDs appended
-            // Always keep `stale: true` so the next online open finishes a full read.
-            if (
-                completeness === 'partial' &&
-                entry &&
-                entry.uid === uid &&
-                entry.completeness === 'complete' &&
-                entry.recipes.length > 0
-            ) {
-                const existingIds = new Set(entry.recipes.map(r => r.id).filter((id): id is string => Boolean(id)));
-                const addedIds = new Set<string>();
-                const prependedNew: Recipe[] = [];
-                for (const [id, recipe] of serverConfirmedById) {
-                    if (!existingIds.has(id)) {
-                        prependedNew.push(recipe);
-                        addedIds.add(id);
-                    }
+            // Full, clean server read: authoritative replacement for the entire collection.
+            if (completeness === 'complete') {
+                confirmedRecords.clear();
+                for (const r of recipes) {
+                    if (r.id) confirmedRecords.set(r.id, r);
                 }
-                const updatedExisting = entry.recipes.map((existing) =>
-                    existing.id && serverConfirmedById.has(existing.id)
-                        ? serverConfirmedById.get(existing.id)!
-                        : existing,
-                );
-                const appendedNewCached: Recipe[] = [];
-                for (const recipe of recipes) {
-                    if (!recipe.id || existingIds.has(recipe.id) || addedIds.has(recipe.id)) continue;
-                    appendedNewCached.push(recipe);
-                    addedIds.add(recipe.id);
-                }
-                const merged = [...prependedNew, ...updatedExisting, ...appendedNewCached];
                 entry = {
-                    ...entry,
+                    uid,
+                    recipes,
+                    completeness: 'complete',
+                    stale: false,
+                    generation: startGeneration,
+                    updatedAt: now(),
+                };
+                return { recipes, completeness: 'complete', fromCache: false };
+            }
+
+            // Partial read (fromCache and/or hasPendingWrites):
+            // 1. Update individually confirmed records from any server-confirmed docs in this read.
+            for (const [id, recipe] of serverConfirmedById) {
+                confirmedRecords.set(id, recipe);
+            }
+
+            // 2. Build merged committed collection without ever storing uncommitted pending creations
+            //    and without ever losing individually confirmed records or an existing complete list.
+            const isUncommitted = (recipe: Recipe): boolean => {
+                if (!recipe.id) return readHasPendingWrites;
+                if (serverConfirmedById.has(recipe.id)) return false;
+                if (pendingWriteIds.has(recipe.id)) return true;
+                return readHasPendingWrites;
+            };
+
+            const existingList = entry && entry.uid === uid ? entry.recipes : [];
+            const existingIds = new Set(existingList.map(r => r.id).filter((id): id is string => Boolean(id)));
+            const addedIds = new Set<string>();
+            const merged: Recipe[] = [];
+
+            // Prepend newly confirmed records not yet in existingList.
+            for (const [id, recipe] of confirmedRecords) {
+                if (!existingIds.has(id)) {
+                    merged.push(recipe);
+                    addedIds.add(id);
+                }
+            }
+            // Keep existing collection in order, upgrading any ID that has a newer confirmed record.
+            for (const existing of existingList) {
+                if (existing.id) {
+                    if (addedIds.has(existing.id)) continue;
+                    addedIds.add(existing.id);
+                    merged.push(confirmedRecords.get(existing.id) ?? existing);
+                } else {
+                    merged.push(existing);
+                }
+            }
+            // Append committed (non-pending) docs from this partial read that weren't already present.
+            for (const recipe of recipes) {
+                if (isUncommitted(recipe)) continue;
+                if (recipe.id) {
+                    if (addedIds.has(recipe.id)) continue;
+                    addedIds.add(recipe.id);
+                    merged.push(confirmedRecords.get(recipe.id) ?? recipe);
+                } else {
+                    merged.push(recipe);
+                }
+            }
+
+            const nextCompleteness: RecipeCacheCompleteness =
+                entry && entry.uid === uid && entry.completeness === 'complete' && entry.recipes.length > 0
+                    ? 'complete'
+                    : 'partial';
+
+            if (merged.length > 0 || (entry && entry.uid === uid)) {
+                entry = {
+                    uid,
                     recipes: merged,
+                    completeness: nextCompleteness,
                     stale: true,
                     generation: startGeneration,
-                };
-                return {
-                    recipes: entry.recipes,
-                    completeness: 'complete',
-                    fromCache: true,
+                    updatedAt: entry && entry.uid === uid ? entry.updatedAt : now(),
                 };
             }
 
-            entry = {
-                uid,
-                recipes,
-                completeness,
-                stale: false,
-                generation: startGeneration,
-                updatedAt: now(),
+            return {
+                recipes: merged,
+                completeness: nextCompleteness,
+                fromCache: Boolean(entry && entry.uid === uid && existingList.length > 0),
             };
-
-            return { recipes, completeness, fromCache: false };
         })();
 
         const tracked = { uid, sessionId: startSession, generation: startGeneration, promise: request };
