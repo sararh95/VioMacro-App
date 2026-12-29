@@ -1,7 +1,13 @@
 import RecipeThumb from './RecipeThumb';
 import { useState, useEffect, useMemo, useDeferredValue, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { type Recipe, getCachedRecipes, isRecipeCacheFresh, loadCachedRecipes } from '../recipeService';
+import {
+    type Recipe,
+    getCachedRecipes,
+    isRecipeCacheCancelledError,
+    isRecipeCacheFresh,
+    loadCachedRecipes,
+} from '../recipeService';
 import { filterPickerRecipes } from '../lib/recipe-grid-filter';
 import { useAuth } from '../../../app/providers/auth-context';
 
@@ -57,7 +63,7 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
                     setLoadError(null);
                 })
                 .catch((err) => {
-                    if (cancelled) return;
+                    if (cancelled || isRecipeCacheCancelledError(err)) return;
                     console.warn('Background picker recipe refresh failed; keeping cached list:', err);
                 });
             return () => { cancelled = true; };
@@ -71,7 +77,7 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
                 if (cancelled) return;
                 setRecipes(all);
             } catch (err) {
-                if (cancelled) return;
+                if (cancelled || isRecipeCacheCancelledError(err)) return;
                 console.error('Failed to load recipes for picker', err);
                 setRecipes([]);
                 setLoadError('We could not load your recipes. Please try again.');

@@ -17,8 +17,14 @@ export interface RecipeLoadResult {
     fromCache: boolean;
 }
 
+export interface RecipeFetchResponse {
+    recipes: Recipe[];
+    /** True when any page came from Firestore's local cache instead of the server. */
+    fromCache: boolean;
+}
+
 export interface RecipeCacheFetcher {
-    fetchAll: (uid: string) => Promise<Recipe[]>;
+    fetchAll: (uid: string) => Promise<RecipeFetchResponse>;
     /**
      * Server confirmation when `fetchAll` returns empty, distinguishing a
      * genuinely empty library from an unread offline Firestore cache (R3).
@@ -30,6 +36,17 @@ export interface RecipeCacheFetcher {
 }
 
 export const DEFAULT_RECIPE_CACHE_TTL_MS = 30_000;
+
+export class RecipeCacheCancelledError extends Error {
+    constructor(message = 'Recipe cache request was superseded by an account change.') {
+        super(message);
+        this.name = 'RecipeCacheCancelledError';
+    }
+}
+
+export function isRecipeCacheCancelledError(error: unknown): error is RecipeCacheCancelledError {
+    return error instanceof RecipeCacheCancelledError;
+}
 
 const registeredClears = new Set<() => void>();
 
@@ -44,19 +61,25 @@ export function clearAllRecipeCaches(): void {
     }
 }
 
+const MAX_MUTATION_RETRIES = 2;
+
 /**
  * Memory-only, account-scoped recipe cache with explicit completeness states,
- * in-flight request deduplication, and generation guards so late reads never
- * overwrite fresher local writes or leak across accounts (AUD-015, G-D, R3).
+ * in-flight request deduplication, session isolation, and generation guards so
+ * superseded reads never overwrite fresher local writes, leak across accounts,
+ * or return obsolete data to callers (AUD-015, G-D, R3).
  */
 export function createRecipeCache(deps: RecipeCacheFetcher) {
     const now = deps.now ?? (() => Date.now());
     const freshTtlMs = deps.freshTtlMs ?? DEFAULT_RECIPE_CACHE_TTL_MS;
 
+    let activeUid: string | null = null;
+    let sessionId = 0;
     let entry: RecipeCacheEntry | null = null;
     let generation = 0;
     let inFlight: {
         uid: string;
+        sessionId: number;
         generation: number;
         promise: Promise<RecipeLoadResult>;
     } | null = null;
@@ -73,15 +96,17 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
     }
 
     function clear(): void {
+        sessionId += 1;
         generation += 1;
+        activeUid = null;
         entry = null;
         inFlight = null;
     }
 
     function invalidate(uid?: string): void {
-        if (uid && entry && entry.uid !== uid) return;
+        if (uid && activeUid !== null && activeUid !== uid) return;
         generation += 1;
-        if (entry) {
+        if (entry && (!uid || entry.uid === uid)) {
             // Mark stale so the next view still renders immediately while revalidating,
             // and never lets an in-flight read from an earlier generation overwrite it.
             entry = { ...entry, stale: true, generation };
@@ -93,6 +118,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
 
     function patchRecipe(uid: string, recipeId: string, updates: Partial<Recipe>): void {
         if (!uid || !recipeId) return;
+        if (activeUid !== null && activeUid !== uid) return;
         generation += 1;
         if (inFlight && inFlight.uid === uid) {
             inFlight = null;
@@ -104,16 +130,18 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             changed = true;
             return { ...recipe, ...updates };
         });
+        // Preserve `updatedAt` from the last complete server read so repeated
+        // individual patches never postpone collection revalidation indefinitely.
         entry = {
             ...entry,
             recipes: changed ? nextRecipes : entry.recipes,
             generation,
-            updatedAt: now(),
         };
     }
 
     function removeRecipe(uid: string, recipeId: string): void {
         if (!uid || !recipeId) return;
+        if (activeUid !== null && activeUid !== uid) return;
         generation += 1;
         if (inFlight && inFlight.uid === uid) {
             inFlight = null;
@@ -123,22 +151,21 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             ...entry,
             recipes: entry.recipes.filter((recipe) => recipe.id !== recipeId),
             generation,
-            updatedAt: now(),
         };
     }
 
-    async function load(uid: string, options: { forceRefresh?: boolean } = {}): Promise<RecipeLoadResult> {
-        if (!uid) {
-            return { recipes: [], completeness: 'complete', fromCache: false };
-        }
-
-        // Enforce single active account in memory so switching accounts immediately
-        // drops the previous account's recipes (AUD-015).
-        if (entry && entry.uid !== uid) {
+    async function loadAttempt(
+        uid: string,
+        forceRefresh: boolean,
+        retriesRemaining: number,
+    ): Promise<RecipeLoadResult> {
+        // Enforce single active account in memory even while cold (inFlight only),
+        // so switching accounts immediately supersedes any in-flight read (AUD-015).
+        if (activeUid !== null && activeUid !== uid) {
             clear();
         }
+        activeUid = uid;
 
-        const forceRefresh = options.forceRefresh === true;
         if (!forceRefresh && isFresh(uid) && entry) {
             return {
                 recipes: entry.recipes,
@@ -147,21 +174,33 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             };
         }
 
-        if (inFlight && inFlight.uid === uid && inFlight.generation === generation) {
+        if (
+            inFlight &&
+            inFlight.uid === uid &&
+            inFlight.sessionId === sessionId &&
+            inFlight.generation === generation
+        ) {
             return inFlight.promise;
         }
 
+        const startSession = sessionId;
         const startGeneration = generation;
+
         const request = (async (): Promise<RecipeLoadResult> => {
-            let recipes = await deps.fetchAll(uid);
-            let completeness: RecipeCacheCompleteness = 'complete';
+            const firstRead = await deps.fetchAll(uid);
+            let recipes = firstRead.recipes;
+            let completeness: RecipeCacheCompleteness = firstRead.fromCache ? 'partial' : 'complete';
 
             if (recipes.length === 0) {
                 const confirmed = await deps.confirmEmptyFromServer(uid);
-                if (confirmed.length > 0) {
+                if (confirmed.length === 0) {
+                    recipes = [];
+                    completeness = 'complete';
+                } else {
                     try {
-                        recipes = await deps.fetchAll(uid);
-                        completeness = 'complete';
+                        const retryRead = await deps.fetchAll(uid);
+                        recipes = retryRead.recipes;
+                        completeness = retryRead.fromCache ? 'partial' : 'complete';
                     } catch {
                         recipes = confirmed;
                         completeness = 'partial';
@@ -169,31 +208,74 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 }
             }
 
-            if (generation === startGeneration) {
-                entry = {
-                    uid,
-                    recipes,
-                    completeness,
-                    stale: false,
-                    generation: startGeneration,
-                    updatedAt: now(),
+            // Account switched or cache cleared while this read was in flight:
+            // never cache and never return another account's stale recipes.
+            if (sessionId !== startSession || activeUid !== uid) {
+                throw new RecipeCacheCancelledError();
+            }
+
+            // Same account mutated locally while this read was in flight:
+            // never overwrite the cache AND never return obsolete pre-mutation data.
+            if (generation !== startGeneration) {
+                if (entry && entry.uid === uid && !entry.stale) {
+                    return {
+                        recipes: entry.recipes,
+                        completeness: entry.completeness,
+                        fromCache: true,
+                    };
+                }
+                if (retriesRemaining > 0) {
+                    return loadAttempt(uid, true, retriesRemaining - 1);
+                }
+                throw new RecipeCacheCancelledError('Recipe cache read was superseded by newer local changes.');
+            }
+
+            // Never downgrade an existing complete cache entry with a cache-derived
+            // offline partial subset (e.g. a forced refresh while offline).
+            if (
+                completeness === 'partial' &&
+                entry &&
+                entry.uid === uid &&
+                entry.completeness === 'complete' &&
+                !entry.stale
+            ) {
+                return {
+                    recipes: entry.recipes,
+                    completeness: 'complete',
+                    fromCache: true,
                 };
             }
+
+            entry = {
+                uid,
+                recipes,
+                completeness,
+                stale: false,
+                generation: startGeneration,
+                updatedAt: now(),
+            };
 
             return { recipes, completeness, fromCache: false };
         })();
 
-        const tracked = { uid, generation: startGeneration, promise: request };
+        const tracked = { uid, sessionId: startSession, generation: startGeneration, promise: request };
         inFlight = tracked;
         void request.finally(() => {
             if (inFlight === tracked) {
                 inFlight = null;
             }
         }).catch(() => {
-            // Caller handles the rejection on `request`.
+            // Caller handles rejection on `request`.
         });
 
         return request;
+    }
+
+    async function load(uid: string, options: { forceRefresh?: boolean } = {}): Promise<RecipeLoadResult> {
+        if (!uid) {
+            return { recipes: [], completeness: 'complete', fromCache: false };
+        }
+        return loadAttempt(uid, options.forceRefresh === true, MAX_MUTATION_RETRIES);
     }
 
     return {

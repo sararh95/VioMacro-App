@@ -12,6 +12,7 @@ import { plannedMealCount } from '../meal-planning/lib/cook-day';
 import {
     deleteRecipeAsset,
     getCachedRecipes,
+    isRecipeCacheCancelledError,
     isRecipeCacheFresh,
     loadCachedRecipes,
     updateRecipe,
@@ -431,6 +432,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             setRecipes(firestoreRecipes);
             setLoadError(false);
         } catch (error) {
+            if (isRecipeCacheCancelledError(error)) return;
             console.error('Failed to reload recipes:', error);
         }
     };
@@ -558,7 +560,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                     setLoadError(false);
                 })
                 .catch((error) => {
-                    if (cancelled) return;
+                    if (cancelled || isRecipeCacheCancelledError(error)) return;
                     console.warn('Background recipe refresh failed; keeping cached library:', error);
                 });
             return () => { cancelled = true; };
@@ -576,7 +578,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                 setRecipes(result.recipes);
                 setLoadError(false);
             } catch (error) {
-                if (cancelled) return;
+                if (cancelled || isRecipeCacheCancelledError(error)) return;
                 console.error('Failed to load recipes:', error);
                 if (!cached) {
                     setLoadError(true);

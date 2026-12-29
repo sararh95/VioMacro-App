@@ -4,9 +4,15 @@ import { db, storage } from '../../services/firebase/firebase';
 import { recipeAssetStoragePath, recipeDoc, recipesCollection } from '../../services/firebase/paths';
 import { getDocsFromServer } from 'firebase/firestore';
 import { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL } from './lib/recipe-grid-filter';
-import { createRecipeCache, registerRecipeCacheClear, type RecipeCacheEntry, type RecipeLoadResult } from './lib/recipe-cache';
+import {
+    createRecipeCache,
+    isRecipeCacheCancelledError,
+    registerRecipeCacheClear,
+    type RecipeCacheEntry,
+    type RecipeLoadResult,
+} from './lib/recipe-cache';
 
-export { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL };
+export { buildRecipeAssetMetadata, isRecipeCacheCancelledError, RECIPE_ASSET_CACHE_CONTROL };
 export type { RecipeCacheEntry, RecipeLoadResult };
 
 export interface Ingredient {
@@ -141,9 +147,10 @@ function withoutId<T extends { id?: string }>(value: T): Omit<T, 'id'> {
  */
 export const RECIPE_PAGE_SIZE = 500;
 
-export async function getRecipes(userId: string): Promise<Recipe[]> {
+export async function getRecipesWithMetadata(userId: string): Promise<{ recipes: Recipe[]; fromCache: boolean }> {
     const recipesRef = recipesCollection(db, userId);
     const recipes: Recipe[] = [];
+    let fromCache = false;
     let cursor: QueryDocumentSnapshot | undefined;
     for (;;) {
         // A snapshot cursor also orders by document id, so recipes sharing a
@@ -152,14 +159,20 @@ export async function getRecipes(userId: string): Promise<Recipe[]> {
             ? query(recipesRef, orderBy('createdAt', 'desc'), startAfter(cursor), limit(RECIPE_PAGE_SIZE))
             : query(recipesRef, orderBy('createdAt', 'desc'), limit(RECIPE_PAGE_SIZE));
         const snapshot = await getDocs(page);
+        if (snapshot.metadata.fromCache) fromCache = true;
         snapshot.docs.forEach(doc => recipes.push({ id: doc.id, ...doc.data() } as Recipe));
-        if (snapshot.docs.length < RECIPE_PAGE_SIZE) return recipes;
+        if (snapshot.docs.length < RECIPE_PAGE_SIZE) return { recipes, fromCache };
         cursor = snapshot.docs[snapshot.docs.length - 1];
     }
 }
 
+export async function getRecipes(userId: string): Promise<Recipe[]> {
+    const { recipes } = await getRecipesWithMetadata(userId);
+    return recipes;
+}
+
 const sharedRecipeCache = createRecipeCache({
-    fetchAll: (uid) => getRecipes(uid),
+    fetchAll: (uid) => getRecipesWithMetadata(uid),
     confirmEmptyFromServer: async (uid) => {
         const confirmation = await getDocsFromServer(query(
             recipesCollection(db, uid),

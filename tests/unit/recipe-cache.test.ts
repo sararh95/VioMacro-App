@@ -2,7 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createRecipeCache, DEFAULT_RECIPE_CACHE_TTL_MS } from '../../src/features/recipes/lib/recipe-cache.ts';
+import {
+    createRecipeCache,
+    DEFAULT_RECIPE_CACHE_TTL_MS,
+    isRecipeCacheCancelledError,
+} from '../../src/features/recipes/lib/recipe-cache.ts';
 import type { Recipe } from '../../src/features/recipes/recipeService.ts';
 
 function makeRecipe(id: string, title: string, overrides: Partial<Recipe> = {}): Recipe {
@@ -31,14 +35,14 @@ test('recipe cache deduplicates in-flight reads and serves fresh hits with zero 
     let now = 1_000;
     let fetchCount = 0;
     let confirmCount = 0;
-    let resolveFetch!: (recipes: Recipe[]) => void;
+    let resolveFetch!: (res: { recipes: Recipe[]; fromCache: boolean }) => void;
 
     const cache = createRecipeCache({
         now: () => now,
         freshTtlMs: 30_000,
         fetchAll: () => {
             fetchCount += 1;
-            return new Promise<Recipe[]>((resolve) => {
+            return new Promise((resolve) => {
                 resolveFetch = resolve;
             });
         },
@@ -53,7 +57,7 @@ test('recipe cache deduplicates in-flight reads and serves fresh hits with zero 
     assert.equal(fetchCount, 1, 'concurrent callers must share one in-flight fetch');
 
     const loaded = [makeRecipe('r1', 'Chicken'), makeRecipe('r2', 'Salmon')];
-    resolveFetch(loaded);
+    resolveFetch({ recipes: loaded, fromCache: false });
     const [r1, r2] = await Promise.all([p1, p2]);
     assert.deepEqual(r1.recipes, loaded);
     assert.deepEqual(r2.recipes, loaded);
@@ -68,33 +72,52 @@ test('recipe cache deduplicates in-flight reads and serves fresh hits with zero 
     assert.equal(fetchCount, 1);
     assert.deepEqual(hit.recipes, loaded);
 
-    // Expired TTL triggers a fresh read.
-    now += 30_000;
-    assert.equal(cache.isFresh('user-a'), false);
+    // Individual patches do NOT extend TTL indefinitely.
+    now += 15_000; // total 25s since server load
+    cache.patchRecipe('user-a', 'r1', { isFavorite: true });
+    assert.equal(cache.isFresh('user-a'), true);
+    now += 6_000; // total 31s since server load (>30s TTL)
+    assert.equal(cache.isFresh('user-a'), false, 'patchRecipe must preserve original server updatedAt timestamp');
+
     const p3 = cache.load('user-a');
     assert.equal(fetchCount, 2);
-    resolveFetch(loaded);
+    resolveFetch({ recipes: loaded, fromCache: false });
     const refreshed = await p3;
     assert.equal(refreshed.fromCache, false);
 });
 
-test('recipe cache distinguishes confirmed empty, offline failed empty, and partial fallback reads', async () => {
-    let confirmMode: 'empty' | 'offline-error' | 'found-docs' = 'offline-error';
+test('recipe cache classifies server vs cache-derived/interrupted 501-recipe reads and never downgrades complete cache', async () => {
+    const full501 = Array.from({ length: 501 }, (_, i) => makeRecipe(`r-${i}`, `Recipe ${i}`));
+    const partial500 = full501.slice(0, 500);
+    const singleCached = [full501[0]];
+
+    let mode: 'offline-empty' | 'confirmed-empty' | 'partial-500' | 'online-501' | 'offline-1' | 'found-docs-retry-fail' = 'offline-empty';
     let confirmedOnce = false;
-    const confirmedPage = [makeRecipe('r-page1', 'Confirmed Page 1')];
+    let fetchCount = 0;
 
     const cache = createRecipeCache({
         fetchAll: async () => {
-            if (confirmMode === 'found-docs' && confirmedOnce) {
-                throw new Error('second full fetch failed');
+            fetchCount += 1;
+            if (mode === 'offline-empty' || mode === 'confirmed-empty') {
+                return { recipes: [], fromCache: true };
             }
-            return [];
+            if (mode === 'partial-500') {
+                return { recipes: partial500, fromCache: true };
+            }
+            if (mode === 'online-501') {
+                return { recipes: full501, fromCache: false };
+            }
+            if (mode === 'offline-1') {
+                return { recipes: singleCached, fromCache: true };
+            }
+            if (confirmedOnce) throw new Error('second full fetch failed');
+            return { recipes: [], fromCache: true };
         },
         confirmEmptyFromServer: async () => {
-            if (confirmMode === 'offline-error') throw new Error('offline');
-            if (confirmMode === 'empty') return [];
+            if (mode === 'offline-empty') throw new Error('offline');
+            if (mode === 'confirmed-empty') return [];
             confirmedOnce = true;
-            return confirmedPage;
+            return singleCached;
         },
     });
 
@@ -103,74 +126,131 @@ test('recipe cache distinguishes confirmed empty, offline failed empty, and part
     assert.equal(cache.getCached('user-a'), null);
     assert.equal(cache.isFresh('user-a'), false);
 
-    // 2. Confirmed empty library caches complete [] without losing completeness.
-    confirmMode = 'empty';
+    // 2. Confirmed empty library caches complete [].
+    mode = 'confirmed-empty';
     const emptyResult = await cache.load('user-a');
     assert.deepEqual(emptyResult, { recipes: [], completeness: 'complete', fromCache: false });
     assert.equal(cache.isFresh('user-a'), true);
 
-    // 3. Server confirmation finds docs, second full fetch fails -> cached as partial (NOT fresh).
-    confirmMode = 'found-docs';
-    const partialResult = await cache.load('user-a', { forceRefresh: true });
-    assert.equal(partialResult.completeness, 'partial');
-    assert.deepEqual(partialResult.recipes, confirmedPage);
-    assert.equal(cache.getCached('user-a')?.completeness, 'partial');
-    assert.equal(cache.isFresh('user-a'), false, 'partial fallback must not be treated as a fresh complete cache');
+    // 3. Interrupted pagination where page 2 came from Firestore local cache -> partial, NOT fresh.
+    cache.clear();
+    mode = 'partial-500';
+    const partial500Result = await cache.load('user-a');
+    assert.equal(partial500Result.recipes.length, 500);
+    assert.equal(partial500Result.completeness, 'partial');
+    assert.equal(cache.isFresh('user-a'), false, 'fromCache partial read must revalidate when online');
+
+    // 4. Online 501-recipe read upgrades to complete and serves 0 reads on immediate reopen.
+    mode = 'online-501';
+    const readsBeforeOnline = fetchCount;
+    const fullResult = await cache.load('user-a');
+    assert.equal(fullResult.recipes.length, 501);
+    assert.equal(fullResult.completeness, 'complete');
+    assert.equal(fetchCount, readsBeforeOnline + 1);
+    const immediateReopen = await cache.load('user-a');
+    assert.equal(immediateReopen.fromCache, true);
+    assert.equal(immediateReopen.recipes.length, 501);
+    assert.equal(fetchCount, readsBeforeOnline + 1);
+
+    // 5. Forced offline refresh returning 1 cached doc MUST NOT overwrite the complete 501-recipe cache.
+    mode = 'offline-1';
+    const offlineForced = await cache.load('user-a', { forceRefresh: true });
+    assert.equal(offlineForced.recipes.length, 501);
+    assert.equal(offlineForced.completeness, 'complete');
+    assert.equal(cache.getCached('user-a')?.recipes.length, 501);
+    assert.equal(cache.getCached('user-a')?.completeness, 'complete');
+
+    // 6. Server empty-confirm finds docs, second full fetch fails -> cached as partial (not fresh).
+    cache.clear();
+    mode = 'found-docs-retry-fail';
+    const confirmedFallback = await cache.load('user-a');
+    assert.equal(confirmedFallback.completeness, 'partial');
+    assert.deepEqual(confirmedFallback.recipes, singleCached);
+    assert.equal(cache.isFresh('user-a'), false);
 });
 
-test('recipe cache enforces account isolation and prevents stale in-flight reads from overwriting mutations', async () => {
-    const now = 5_000;
-    let resolveInFlight!: (recipes: Recipe[]) => void;
+test('stale reads never return deleted/edited recipes to callers and cold account switches cancel superseded reads', async () => {
+    const pending: Array<{ uid: string; resolve: (res: { recipes: Recipe[]; fromCache: boolean }) => void }> = [];
 
     const cache = createRecipeCache({
-        now: () => now,
-        fetchAll: () => new Promise<Recipe[]>((resolve) => {
-            resolveInFlight = resolve;
+        now: () => 5_000,
+        fetchAll: (uid) => new Promise((resolve) => {
+            pending.push({ uid, resolve });
         }),
         confirmEmptyFromServer: async () => [],
     });
 
-    // Seed user-a with 2 recipes.
-    const initialLoad = cache.load('user-a');
-    resolveInFlight([
-        makeRecipe('r1', 'Old Title', { isFavorite: false }),
-        makeRecipe('r2', 'To Delete'),
-    ]);
-    await initialLoad;
+    // 1. Cold A -> B switch cancels A's in-flight read even when A resolves AFTER B.
+    const coldA = cache.load('user-a');
+    const coldB = cache.load('user-b');
+    assert.equal(pending.length, 2);
+    pending[1].resolve({ recipes: [makeRecipe('b1', 'User B Dish')], fromCache: false });
+    const resB = await coldB;
+    assert.deepEqual(resB.recipes.map(r => r.id), ['b1']);
 
-    // Start a forced refresh, then mutate locally before the stale read resolves.
+    pending[0].resolve({ recipes: [makeRecipe('a1', 'User A Dish')], fromCache: false });
+    await assert.rejects(coldA, (err) => isRecipeCacheCancelledError(err));
+    assert.equal(cache.getCached('user-a'), null);
+    assert.deepEqual(cache.getCached('user-b')?.recipes.map(r => r.id), ['b1']);
+
+    // 2. Same-account mutation while a refresh is in flight: BOTH cache and returned result reflect deletion/patch.
+    cache.clear();
+    pending.length = 0;
+    const init = cache.load('user-a');
+    pending.shift()!.resolve({
+        recipes: [
+            makeRecipe('r1', 'Old Title', { isFavorite: false }),
+            makeRecipe('r2', 'To Delete'),
+        ],
+        fromCache: false,
+    });
+    await init;
+
     const staleRefresh = cache.load('user-a', { forceRefresh: true });
     cache.patchRecipe('user-a', 'r1', { isFavorite: true, title: 'Updated Title' });
     cache.removeRecipe('user-a', 'r2');
 
-    resolveInFlight([
-        makeRecipe('r1', 'Old Title', { isFavorite: false }),
-        makeRecipe('r2', 'To Delete'),
-    ]);
-    await staleRefresh;
+    pending.shift()!.resolve({
+        recipes: [
+            makeRecipe('r1', 'Old Title', { isFavorite: false }),
+            makeRecipe('r2', 'To Delete'),
+        ],
+        fromCache: false,
+    });
+    const refreshResult = await staleRefresh;
+    assert.deepEqual(
+        refreshResult.recipes.map(r => ({ id: r.id, title: r.title, isFavorite: r.isFavorite })),
+        [{ id: 'r1', title: 'Updated Title', isFavorite: true }],
+        'returned result of a superseded read must never re-introduce deleted or pre-edit recipes',
+    );
+    assert.deepEqual(
+        cache.getCached('user-a')?.recipes.map(r => r.id),
+        ['r1'],
+    );
 
-    const afterStale = cache.getCached('user-a');
-    assert.ok(afterStale);
-    assert.deepEqual(afterStale.recipes.map(r => ({ id: r.id, title: r.title, isFavorite: r.isFavorite })), [
-        { id: 'r1', title: 'Updated Title', isFavorite: true },
-    ]);
-
-    // Invalidate marks cache stale while preserving cached list for instant render.
+    // 3. Invalidate while refresh is in flight transparently retries once for fresh post-add server state.
+    const invalidatedRefresh = cache.load('user-a', { forceRefresh: true });
     cache.invalidate('user-a');
-    assert.equal(cache.isFresh('user-a'), false);
-    assert.equal(cache.getCached('user-a')?.recipes.length, 1);
+    pending.shift()!.resolve({ recipes: [makeRecipe('r1', 'Before Add')], fromCache: false });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(pending.length, 1, 'invalidated in-flight refresh should automatically retry');
+    pending.shift()!.resolve({
+        recipes: [makeRecipe('r1', 'Updated Title'), makeRecipe('r3', 'Newly Added')],
+        fromCache: false,
+    });
+    const postInvalidate = await invalidatedRefresh;
+    assert.deepEqual(postInvalidate.recipes.map(r => r.id), ['r1', 'r3']);
 
-    // Switching to user-b immediately clears user-a (AUD-015).
-    const userBLoad = cache.load('user-b');
-    assert.equal(cache.getCached('user-a'), null);
-    resolveInFlight([makeRecipe('b1', 'User B Dish')]);
-    await userBLoad;
-    assert.equal(cache.getCached('user-a'), null);
-    assert.deepEqual(cache.getCached('user-b')?.recipes.map(r => r.id), ['b1']);
-
-    // Clear removes everything.
+    // 4. Explicit clear cancels any in-flight read cleanly (A -> sign out -> A).
+    const beforeLogout = cache.load('user-a', { forceRefresh: true });
     cache.clear();
-    assert.equal(cache.getCached('user-b'), null);
+    const afterReLogin = cache.load('user-a');
+    pending.shift()!.resolve({ recipes: [makeRecipe('stale', 'Pre-Logout')], fromCache: false });
+    await assert.rejects(beforeLogout, (err) => isRecipeCacheCancelledError(err));
+    pending.shift()!.resolve({ recipes: [makeRecipe('fresh', 'Post-Login')], fromCache: false });
+    const freshRes = await afterReLogin;
+    assert.deepEqual(freshRes.recipes.map(r => r.id), ['fresh']);
+
     assert.equal(DEFAULT_RECIPE_CACHE_TTL_MS, 30_000);
 });
 
@@ -183,9 +263,12 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     assert.match(authSrc, /clearAllRecipeCaches\(\)/);
     assert.doesNotMatch(authSrc, /recipeService/, 'auth-context must not pull recipeService into the startup bundle');
     assert.match(serviceSrc, /registerRecipeCacheClear\(/);
+    assert.match(serviceSrc, /snapshot\.metadata\.fromCache/);
     assert.match(serviceSrc, /sharedRecipeCache\.invalidate\(userId\)/);
     assert.match(serviceSrc, /sharedRecipeCache\.patchRecipe\(userId,\s*recipeId,\s*updateData\)/);
     assert.match(serviceSrc, /sharedRecipeCache\.removeRecipe\(userId,\s*recipeId\)/);
     assert.match(importSrc, /invalidateRecipeCache\(uid\)/);
     assert.doesNotMatch(plannerSrc, /\bgetRecipes\(/, 'MealPlanner must not call uncached getRecipes eagerly on mount');
+    assert.match(plannerSrc, /recipeSessionRef/);
+    assert.match(plannerSrc, /isGeneratingPlanRef/);
 });

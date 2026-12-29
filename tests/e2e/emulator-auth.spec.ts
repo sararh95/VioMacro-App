@@ -12165,17 +12165,39 @@ test.describe('Speed PR 4 shared memory recipe cache', () => {
     await page.getByRole('button', { name: 'check Create Recipe', exact: true }).click();
     await expect(page.getByRole('heading', { name: createdTitle, exact: true })).toBeVisible();
 
-    // Navigate to Planner, create an empty draft week, then go OFFLINE before opening RecipePicker.
+    // Navigate to Planner and create an empty draft week using the real Plan Wizard flow.
     await clickNav(page, '/plan');
     await settlePlanner(page);
-    const scratchButton = page.getByRole('button', { name: /Start from Scratch/i });
-    if (await scratchButton.isVisible()) {
-      await scratchButton.click();
-    }
-    await expect(page.getByRole('button', { name: /Add Dinner/i }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'add_circle Create New Plan', exact: true }).click();
+    await page.getByRole('button', { name: 'auto_fix_high Open Plan Wizard', exact: true }).click();
+    await page.getByRole('button', { name: 'grid_on Start from Scratch (Empty Grid)', exact: true }).click();
+    const mondayDinnerSlot = g4Day(page, 'Monday').getByText('Add Dinner', { exact: true });
+    await expect(mondayDinnerSlot).toBeVisible();
 
+    // Online picker opens MUST hit the shared memory cache with ZERO Firestore requests.
+    let firestoreRequestsDuringPicker = 0;
+    const onRequest = (req: { url: () => string }) => {
+      if (req.url().includes('google.firestore.v1.Firestore')) {
+        firestoreRequestsDuringPicker += 1;
+      }
+    };
+    page.on('request', onRequest);
+    try {
+      for (let openCount = 0; openCount < 2; openCount++) {
+        await mondayDinnerSlot.click();
+        await expect(page.getByRole('heading', { name: seededTitle, exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: createdTitle, exact: true })).toBeVisible();
+        await expect(page.getByText('We could not load your recipes. Please try again.')).toBeHidden();
+        await page.getByRole('button', { name: 'Close recipe picker', exact: true }).click();
+      }
+    } finally {
+      page.off('request', onRequest);
+    }
+    expect(firestoreRequestsDuringPicker, 'repeated online RecipePicker opens must reuse shared cache with zero Firestore reads').toBe(0);
+
+    // Offline picker open still serves both cached recipes cleanly.
     await context.setOffline(true);
-    await page.getByRole('button', { name: /Add Dinner/i }).first().click();
+    await mondayDinnerSlot.click();
     await expect(page.getByRole('heading', { name: seededTitle, exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: createdTitle, exact: true })).toBeVisible();
     await expect(page.getByText('We could not load your recipes. Please try again.')).toBeHidden();
