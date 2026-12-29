@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+    applyGroceryErrorReadiness,
+    applyPlanErrorReadiness,
     createStartupUserDocHandoff,
     DEFAULT_STARTUP_HANDOFF_TTL_MS,
+    isCurrentReadSequence,
     isSettingsRecord,
+    startStartupLoadReadiness,
     type StartupDocSnapshotLike,
 } from '../../src/services/lib/startup-user-read.ts';
 
@@ -144,24 +148,61 @@ test('startup user-doc handoff isolates accounts, clears rejections, and drops o
     assert.equal(isSettingsRecord('invalid'), false);
 });
 
+test('readiness and sequence helpers reset stale readiness on retry/error and drop delayed startup reads', () => {
+    // 1. Finding 1: Retry Saved Data starts a replacement load -> MUST clear prior groceryReady/planReady.
+    const afterFirstGrocery = {
+        planReady: true,
+        groceryReady: true,
+        planError: null,
+        groceryError: null,
+        loading: { initial: false, plan: false, grocery: false },
+    };
+    const duringRetry = startStartupLoadReadiness(afterFirstGrocery);
+    assert.equal(duringRetry.groceryReady, false, 'Retry Saved Data must reset groceryReady while replacement read is pending');
+    assert.equal(duringRetry.planReady, false, 'Retry Saved Data must reset planReady while replacement read is pending');
+    assert.deepEqual(duringRetry.loading, { initial: true, plan: true, grocery: true });
+
+    // 2. Failed grocery/plan refresh MUST clear readiness so GA3 and empty states never trust stale data.
+    const afterGroceryFailure = applyGroceryErrorReadiness(afterFirstGrocery, 'Could not load your grocery list.');
+    assert.equal(afterGroceryFailure.groceryReady, false);
+    assert.equal(afterGroceryFailure.loading.grocery, false);
+    assert.equal(afterGroceryFailure.groceryError, 'Could not load your grocery list.');
+
+    const afterPlanFailure = applyPlanErrorReadiness(afterFirstGrocery, 'Could not load your weekly plan.');
+    assert.equal(afterPlanFailure.planReady, false);
+    assert.equal(afterPlanFailure.loading.plan, false);
+    assert.equal(afterPlanFailure.planError, 'Could not load your weekly plan.');
+
+    // 3. Finding 2: Delayed startup plan read (seq=1) after confirmPlan bumps seq=2 MUST be rejected.
+    assert.equal(isCurrentReadSequence(1, 1, 1, 1), true);
+    assert.equal(isCurrentReadSequence(1, 1, 2, 1), false, 'delayed startup plan read must not overwrite confirmed plan');
+    assert.equal(isCurrentReadSequence(2, 1, 1, 1), false, 'prior account session read must be dropped');
+});
+
 test('PR 5 wires decoupled startup readiness across auth, store, Dashboard, ShoppingList, and MealPlanner GA3', () => {
     const authSrc = readFileSync(resolve('src/app/providers/auth-context.tsx'), 'utf8');
+    const appSrc = readFileSync(resolve('src/app/App.tsx'), 'utf8');
     const userSrc = readFileSync(resolve('src/services/userService.ts'), 'utf8');
     const storeSrc = readFileSync(resolve('src/app/providers/store.tsx'), 'utf8');
     const dashSrc = readFileSync(resolve('src/features/dashboard/Dashboard.tsx'), 'utf8');
     const shopSrc = readFileSync(resolve('src/features/groceries/ShoppingList.tsx'), 'utf8');
+    const shopServiceSrc = readFileSync(resolve('src/features/groceries/shoppingService.ts'), 'utf8');
     const plannerSrc = readFileSync(resolve('src/features/meal-planning/MealPlanner.tsx'), 'utf8');
 
     assert.match(authSrc, /clearStartupUserRead\(\)/, 'auth switch must clear startup user-doc handoff');
-    assert.match(authSrc, /if \(seq !== authSeq\) return;/, 'stale auth init callbacks must not clobber newer sessions');
+    assert.match(authSrc, /authSeqRef\.current/, 'auth init and retry callbacks must share monotonic session sequence');
+    assert.match(appSrc, /if \(initializing \|\| loading\.initial\)/, 'SavedDataGate must gate Outlet on both initializing and loading.initial');
     assert.match(userSrc, /startupUserDocHandoff\.beginInitRead\(/, 'initializeUser must start shared user-doc read');
     assert.match(userSrc, /startupUserDocHandoff\.consumeOrReadForSettings\(/, 'getUserSettings must consume shared user-doc read');
     assert.match(userSrc, /startupUserDocHandoff\.invalidate\(userId\)/, 'writes and missing-account transactions must invalidate handoff');
     assert.doesNotMatch(storeSrc, /Promise\.allSettled\(\[\s*withTimeout\(userService\.getUserSettings/, 'store must not block settings on plan and grocery reads');
-    assert.match(storeSrc, /planReady:\s*boolean/);
-    assert.match(storeSrc, /groceryReady:\s*boolean/);
-    assert.match(storeSrc, /inFlightGroceryRef/);
+    assert.match(storeSrc, /START_INITIAL_DATA_LOAD/, 'store must reset readiness flags on initial/retry loads');
+    assert.match(storeSrc, /planReadSeqRef/, 'store must guard plan reads against delayed overwrites');
+    assert.match(storeSrc, /groceryReadSeqRef/, 'store must guard grocery reads against delayed overwrites');
+    assert.match(shopServiceSrc, /snapshot\.empty && snapshot\.metadata\.fromCache/, 'getGroceryList must verify cache-only empty snapshots against server');
     assert.match(dashSrc, /!isPlanReady\s*\?/, 'Dashboard must gate empty-week card on planReady');
+    assert.match(dashSrc, /const planUnresolved = !activePlan && !isPlanReady/, 'Dashboard macro cards must guard unresolved plan state');
     assert.match(shopSrc, /if \(!isGroceryReady\)/, 'ShoppingList must gate empty list on groceryReady');
+    assert.match(shopSrc, /planSubtitle/, 'ShoppingList header must guard unresolved plan label');
     assert.match(plannerSrc, /if \(!\(groceryReady \?\? true\)\)[\s\S]*?refreshGrocery\(\{\s*reuseInFlight:\s*true\s*\}\)/, 'GA3 Add to List must ensure grocery list is loaded before deciding whether to confirm');
 });

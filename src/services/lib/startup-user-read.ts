@@ -99,3 +99,77 @@ export const startupUserDocHandoff = createStartupUserDocHandoff<StartupDocSnaps
 export function clearStartupUserRead(): void {
     startupUserDocHandoff.clear();
 }
+
+export interface StartupReadinessState {
+    planReady: boolean;
+    groceryReady: boolean;
+    planError: string | null;
+    groceryError: string | null;
+    loading: {
+        initial: boolean;
+        plan: boolean;
+        grocery: boolean;
+    };
+}
+
+/**
+ * Pure sequence/readiness reducer helpers used by `AppProvider` (`store.tsx`)
+ * so replacement reads (such as `Retry Saved Data`), failed reads, and
+ * out-of-order completions can never leave stale `planReady`/`groceryReady`
+ * flags active or overwrite a newer confirmed plan/grocery list.
+ */
+export function startStartupLoadReadiness(
+    state: StartupReadinessState,
+): StartupReadinessState {
+    return {
+        ...state,
+        planReady: false,
+        groceryReady: false,
+        planError: null,
+        groceryError: null,
+        loading: {
+            initial: true,
+            plan: true,
+            grocery: true,
+        },
+    };
+}
+
+export function applyPlanErrorReadiness(
+    state: StartupReadinessState,
+    error: string | null,
+): StartupReadinessState {
+    return {
+        ...state,
+        planReady: false,
+        planError: error,
+        loading: {
+            ...state.loading,
+            plan: false,
+        },
+    };
+}
+
+export function applyGroceryErrorReadiness(
+    state: StartupReadinessState,
+    error: string | null,
+): StartupReadinessState {
+    return {
+        ...state,
+        groceryReady: false,
+        groceryError: error,
+        loading: {
+            ...state.loading,
+            grocery: false,
+        },
+    };
+}
+
+export function isCurrentReadSequence(
+    activeSession: number,
+    expectedSession: number,
+    activeSeq: number,
+    expectedSeq: number,
+): boolean {
+    return activeSession === expectedSession && activeSeq === expectedSeq;
+}

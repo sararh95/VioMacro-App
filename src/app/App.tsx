@@ -80,11 +80,12 @@ function Protected() {
 }
 
 function SavedDataGate() {
+  const { initializing } = useAuth();
   const { userSettings, loading, retrySavedData } = useAppStore();
-  if (userSettings) return <Outlet />;
-  if (loading.initial) return (
+  if (initializing || loading.initial) return (
     <div className="p-8 text-text-secondary" role="status">Loading your saved data…</div>
   );
+  if (userSettings) return <Outlet />;
   return (
     <div className="p-8 space-y-4">
       <p role="alert" className="text-white">We could not load your saved settings. Retry to continue with your account.</p>

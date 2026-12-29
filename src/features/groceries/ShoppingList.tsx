@@ -15,6 +15,7 @@ export default function ShoppingList() {
         groceryItems: items,
         loading: storeLoading,
         planReady,
+        planError,
         groceryReady,
         groceryError,
         refreshGrocery,
@@ -45,9 +46,18 @@ export default function ShoppingList() {
     const listWeekDate = listWeek && formatDateKey(listWeek, { month: 'short', day: 'numeric' }, 'en-US');
     const weekLabel = listWeekDate
         ? `Week of ${listWeekDate}`
-        : listIsActivePlans && (isPlanReady || !storeLoading.plan)
+        : listIsActivePlans && isPlanReady
             ? 'Manual list'
             : 'Shopping list';
+    const planSubtitle = !listIsActivePlans
+        ? 'From your meal plan'
+        : activePlan
+            ? activePlan.goal || 'Manual grocery list'
+            : isPlanReady
+                ? 'Manual grocery list'
+                : planError
+                    ? 'Weekly plan unavailable'
+                    : 'Loading weekly plan…';
 
     const handleQuickAdd = async () => {
         if (!user || addingRef.current) return;
@@ -149,7 +159,7 @@ export default function ShoppingList() {
                     <div>
                         <h1 className="text-3xl font-bold text-white mb-2">Smart Grocery List</h1>
                         <p className="text-text-secondary">
-                            {weekLabel} - <span className="text-primary">{listIsActivePlans ? activePlan?.goal || 'Manual grocery list' : 'From your meal plan'}</span>
+                            {weekLabel} - <span className="text-primary">{planSubtitle}</span>
                             {listIsActivePlans && activePlan && ` · ${plannedMealsCount} ${plannedMealsCount === 1 ? 'meal' : 'meals'} planned${dailyTarget ? ` · ${dailyTarget} kcal / day` : ''}`}
                             {' · '}
                             <Link to="/plan" className="text-primary underline hover:no-underline">View plan</Link>

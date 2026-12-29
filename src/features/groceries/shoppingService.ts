@@ -1,4 +1,4 @@
-import { getDocs, addDoc, updateDoc, deleteDoc, doc, writeBatch, query, where, limit, Timestamp, type DocumentReference } from 'firebase/firestore';
+import { getDocs, getDocsFromServer, addDoc, updateDoc, deleteDoc, doc, writeBatch, query, where, limit, Timestamp, type DocumentReference } from 'firebase/firestore';
 import { db } from '../../services/firebase/firebase';
 import { groceryItemDoc, groceryItemsCollection } from '../../services/firebase/paths';
 import { groceryIngredientKey } from '../../shared/ingredients';
@@ -67,7 +67,13 @@ export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
     // every item saved before this change has no createdAt. That is exactly the
     // regression AUD-095 caused in the pantry -- rows that saved fine and then
     // rendered nowhere. getPantryItems sorts in memory for the same reason.
-    const snapshot = await getDocs(query(groceryRef, limit(MAX_GROCERY_ITEMS)));
+    const q = query(groceryRef, limit(MAX_GROCERY_ITEMS));
+    let snapshot = await getDocs(q);
+    if (snapshot.empty && snapshot.metadata.fromCache) {
+        // An empty cache-only snapshot cannot prove another week's generated
+        // grocery items are absent (GA3); confirm against the server.
+        snapshot = await getDocsFromServer(q);
+    }
     if (delay > 0) {
         await new Promise((resolve) => window.setTimeout(resolve, delay));
     }

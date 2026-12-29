@@ -12265,7 +12265,7 @@ test.describe('PR 5 decoupled startup reads and readiness guards', () => {
     // Once the delayed reads resolve, real grocery items and weekly plan appear cleanly.
     await expect(page.getByRole('heading', { name: /PR5 Startup Milk/ })).toBeVisible({ timeout: 10000 });
     await clickNav(page, '/');
-    await expect(page.getByRole('heading', { name: 'Weekly Planner', exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('heading', { name: /Weekly Planner/ })).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole('heading', { name: 'Ready to plan your week?', exact: true })).toBeHidden();
 
     expect(failures).toEqual([]);
@@ -12298,22 +12298,25 @@ test.describe('PR 5 decoupled startup reads and readiness guards', () => {
     wednesday.setHours(12);
     await page.clock.setFixedTime(wednesday);
 
-    const asked: string[] = [];
+    const asked: { message: string; at: number }[] = [];
     page.on('dialog', dialog => {
-      asked.push(dialog.message());
+      asked.push({ message: dialog.message(), at: Date.now() });
       void dialog.dismiss();
     });
 
-    await setDevDelay(page, 'getGroceryList', 2500);
+    await setDevDelay(page, 'getGroceryList', 4000);
     await page.goto('/plan');
-    await settlePlanner(page);
 
     const expectedQuestion = `Replace your shopping list with the week of ${week.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}? The items from another week's plan will be removed.`;
     const addToListBtn = page.getByRole('button', { name: 'Add to List', exact: true });
+    // Wait directly for the seeded plan's Add to List button instead of settlePlanner's
+    // 5s absent-prompt wait, so the click genuinely lands while getGroceryList is pending.
+    await expect(addToListBtn).toBeVisible();
 
-    // Click Add to List while the initial grocery read is still in flight.
+    const clickedAt = Date.now();
     await addToListBtn.click();
-    await expect.poll(() => asked, { timeout: 10000 }).toEqual([expectedQuestion]);
+    await expect.poll(() => asked.map(entry => entry.message), { timeout: 10000 }).toEqual([expectedQuestion]);
+    expect(asked[0].at - clickedAt, 'Add to List must wait for the in-flight grocery read before asking').toBeGreaterThanOrEqual(1000);
     expect(await g8GrocerySnapshot(client.db, uid)).toEqual(before);
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(addToListBtn).toBeEnabled();
