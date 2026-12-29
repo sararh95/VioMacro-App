@@ -42,10 +42,10 @@ function ChartLoadError() {
         setStatus('checking');
         try {
             const reachable = await isAppOriginReachable(controller.signal);
-            if (!mountedRef.current || probeControllerRef.current !== controller || controller.signal.aborted) {
+            if (!mountedRef.current || probeControllerRef.current !== controller) {
                 return;
             }
-            if (!reachable) {
+            if (controller.signal.aborted || !reachable) {
                 setStatus('unreachable');
                 return;
             }

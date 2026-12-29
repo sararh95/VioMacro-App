@@ -184,8 +184,25 @@ test.describe('production build with Firebase emulators', () => {
     );
     expect(markerWhileOffline).toBe('initial-doc');
 
-    // Dismissing a beforeunload prompt must return Reload page to an enabled idle state.
+    // A stalled reachability probe (>8s timeout) must also recover to enabled Reload page.
     await page.unroute(isOriginRoot);
+    let releaseStalledProbe!: () => void;
+    const stalledProbeGate = new Promise<void>((resolve) => { releaseStalledProbe = resolve; });
+    await page.route(isOriginRoot, async (route) => {
+      await stalledProbeGate;
+      await route.abort('failed').catch(() => {});
+    });
+    try {
+      await weightCard.getByRole('button', { name: 'Reload page' }).click();
+      await expect(weightCard.getByRole('button', { name: 'Checking...' })).toBeDisabled();
+      await expect(weightCard.getByRole('button', { name: 'Reload page' })).toBeEnabled({ timeout: 12000 });
+      await expect(weightCard.getByText('Still no connection. Try again in a moment.')).toBeVisible();
+    } finally {
+      releaseStalledProbe();
+      await page.unroute(isOriginRoot);
+    }
+
+    // Dismissing a beforeunload prompt must return Reload page to an enabled idle state.
     await page.evaluate(() => {
       const guard = (event: BeforeUnloadEvent) => {
         event.preventDefault();
@@ -194,10 +211,11 @@ test.describe('production build with Firebase emulators', () => {
       (window as Window & { __viomacroBeforeUnload?: (event: BeforeUnloadEvent) => void }).__viomacroBeforeUnload = guard;
       window.addEventListener('beforeunload', guard);
     });
-    page.once('dialog', async (dialog) => {
-      await dialog.dismiss();
-    });
+    const beforeUnloadDialog = page.waitForEvent('dialog');
     await weightCard.getByRole('button', { name: 'Reload page' }).click();
+    const dialog = await beforeUnloadDialog;
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
     await expect(weightCard.getByRole('button', { name: 'Reload page' })).toBeEnabled();
     const markerAfterCanceledReload = await page.evaluate(() => {
       const w = window as Window & {
