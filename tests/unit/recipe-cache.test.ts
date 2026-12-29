@@ -261,6 +261,58 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     const afterConfirmCachedRetry = await confirmRetryCache.load('user-a');
     assert.equal(afterConfirmCachedRetry.recipes[0].calories, 700, 'cached retry must not overwrite server-confirmed 700 kcal with 400 kcal');
 
+    // 5e. Confirmed re-import upsert updates cached macros immediately AND keeps stale: true;
+    //     a subsequent offline refresh cannot revert the confirmed 700 kcal back to 400 kcal.
+    let reimportOffline = false;
+    const reimportCache = createRecipeCache({
+        fetchAll: async () => {
+            if (!reimportOffline) {
+                return { recipes: [makeRecipe('card-A', 'Dish', { calories: 400 })], fromCache: false, serverConfirmedIds: new Set(['card-A']) };
+            }
+            return { recipes: [makeRecipe('card-A', 'Dish', { calories: 700 })], fromCache: true, serverConfirmedIds: new Set() };
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    await reimportCache.load('user-a');
+    reimportCache.upsertRecipe('user-a', makeRecipe('card-A', 'Dish', { calories: 700 }));
+    reimportCache.invalidate('user-a');
+    assert.equal(reimportCache.getCached('user-a')?.recipes[0].calories, 700);
+    assert.equal(reimportCache.getCached('user-a')?.stale, true);
+    reimportOffline = true;
+    const afterOfflineReopen = await reimportCache.load('user-a');
+    assert.equal(afterOfflineReopen.recipes[0].calories, 700, 'offline reopen must keep confirmed re-import macros');
+
+    // 5f. Pending Firestore writes (hasPendingWrites: true) are NEVER cached as fresh/complete,
+    //     never override a complete cache, and allow reopening to read the true server value after rejection.
+    let pendingPhase: 'initial' | 'pending-edit' | 'after-reject' = 'initial';
+    const pendingCache = createRecipeCache({
+        fetchAll: async () => {
+            if (pendingPhase === 'initial') {
+                return { recipes: [makeRecipe('r-0', 'Dish', { calories: 400 })], fromCache: false, hasPendingWrites: false, serverConfirmedIds: new Set(['r-0']) };
+            }
+            if (pendingPhase === 'pending-edit') {
+                return { recipes: [makeRecipe('r-0', 'Dish', { calories: 700 })], fromCache: false, hasPendingWrites: true, serverConfirmedIds: new Set() };
+            }
+            return { recipes: [makeRecipe('r-0', 'Dish', { calories: 400 })], fromCache: false, hasPendingWrites: false, serverConfirmedIds: new Set(['r-0']) };
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    await pendingCache.load('user-a');
+    pendingPhase = 'pending-edit';
+    const duringPending = await pendingCache.load('user-a', { forceRefresh: true });
+    assert.equal(duringPending.recipes[0].calories, 400, 'uncommitted pending write must not overwrite server-confirmed complete cache');
+    assert.equal(pendingCache.isFresh('user-a'), false, 'pending-write read must leave cache stale');
+
+    // Also on a cold cache: a pending-write read is partial (isFresh === false), so reopening after rejection fetches server truth (400).
+    pendingCache.clear();
+    const coldPending = await pendingCache.load('user-a');
+    assert.equal(coldPending.completeness, 'partial');
+    assert.equal(pendingCache.isFresh('user-a'), false);
+    pendingPhase = 'after-reject';
+    const afterRejectionReopen = await pendingCache.load('user-a');
+    assert.equal(afterRejectionReopen.completeness, 'complete');
+    assert.equal(afterRejectionReopen.recipes[0].calories, 400);
+
     // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
     let serverEmptyConfirm: Recipe[] = [];
     let cacheRetryDocs: Recipe[] = [];
@@ -419,10 +471,12 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     assert.match(authSrc, /clearAllRecipeCaches\(\)/);
     assert.doesNotMatch(authSrc, /recipeService/, 'auth-context must not pull recipeService into the startup bundle');
     assert.match(serviceSrc, /registerRecipeCacheClear\(/);
-    assert.match(serviceSrc, /snapshot\.metadata\.fromCache/);
+    assert.match(serviceSrc, /snapshot\.metadata\?\.fromCache/);
+    assert.match(serviceSrc, /hasPendingWrites/);
     assert.match(serviceSrc, /sharedRecipeCache\.invalidate\(userId\)/);
     assert.match(serviceSrc, /sharedRecipeCache\.patchRecipe\(userId,\s*recipeId,\s*updateData\)/);
     assert.match(serviceSrc, /sharedRecipeCache\.removeRecipe\(userId,\s*recipeId\)/);
+    assert.match(importSrc, /upsertCachedRecipe\(uid,/);
     assert.match(importSrc, /invalidateRecipeCache\(uid\)/);
     assert.doesNotMatch(plannerSrc, /\bgetRecipes\(/, 'MealPlanner must not call uncached getRecipes eagerly on mount');
     assert.match(plannerSrc, /recipeSessionRef/);

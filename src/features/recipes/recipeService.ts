@@ -150,12 +150,14 @@ export const RECIPE_PAGE_SIZE = 500;
 export async function getRecipesWithMetadata(userId: string): Promise<{
     recipes: Recipe[];
     fromCache: boolean;
+    hasPendingWrites: boolean;
     serverConfirmedIds: Set<string>;
 }> {
     const recipesRef = recipesCollection(db, userId);
     const recipes: Recipe[] = [];
     const serverConfirmedIds = new Set<string>();
     let fromCache = false;
+    let hasPendingWrites = false;
     let cursor: QueryDocumentSnapshot | undefined;
     for (;;) {
         // A snapshot cursor also orders by document id, so recipes sharing a
@@ -164,13 +166,21 @@ export async function getRecipesWithMetadata(userId: string): Promise<{
             ? query(recipesRef, orderBy('createdAt', 'desc'), startAfter(cursor), limit(RECIPE_PAGE_SIZE))
             : query(recipesRef, orderBy('createdAt', 'desc'), limit(RECIPE_PAGE_SIZE));
         const snapshot = await getDocs(page);
-        if (snapshot.metadata.fromCache) {
-            fromCache = true;
-        } else {
-            snapshot.docs.forEach(doc => serverConfirmedIds.add(doc.id));
+        const pageFromCache = Boolean(snapshot.metadata?.fromCache);
+        const pagePending = Boolean(snapshot.metadata?.hasPendingWrites);
+        if (pageFromCache) fromCache = true;
+        if (pagePending) hasPendingWrites = true;
+        snapshot.docs.forEach((doc) => {
+            const docPending = Boolean(doc.metadata?.hasPendingWrites);
+            if (docPending) hasPendingWrites = true;
+            if (!pageFromCache && !pagePending && !docPending) {
+                serverConfirmedIds.add(doc.id);
+            }
+            recipes.push({ id: doc.id, ...doc.data() } as Recipe);
+        });
+        if (snapshot.docs.length < RECIPE_PAGE_SIZE) {
+            return { recipes, fromCache, hasPendingWrites, serverConfirmedIds };
         }
-        snapshot.docs.forEach(doc => recipes.push({ id: doc.id, ...doc.data() } as Recipe));
-        if (snapshot.docs.length < RECIPE_PAGE_SIZE) return { recipes, fromCache, serverConfirmedIds };
         cursor = snapshot.docs[snapshot.docs.length - 1];
     }
 }
@@ -188,7 +198,18 @@ const sharedRecipeCache = createRecipeCache({
             orderBy('createdAt', 'desc'),
             limit(RECIPE_PAGE_SIZE),
         ));
-        return confirmation.docs.map(doc => ({ id: doc.id, ...doc.data() } as Recipe));
+        const snapshotPending = Boolean(confirmation.metadata?.hasPendingWrites);
+        let hasPendingWrites = snapshotPending;
+        const serverConfirmedIds = new Set<string>();
+        const recipes = confirmation.docs.map((doc) => {
+            const docPending = Boolean(doc.metadata?.hasPendingWrites);
+            if (docPending) hasPendingWrites = true;
+            if (!snapshotPending && !docPending) {
+                serverConfirmedIds.add(doc.id);
+            }
+            return { id: doc.id, ...doc.data() } as Recipe;
+        });
+        return { recipes, fromCache: false, hasPendingWrites, serverConfirmedIds };
     },
 });
 registerRecipeCacheClear(() => sharedRecipeCache.clear());
@@ -207,6 +228,10 @@ export function loadCachedRecipes(userId: string, options?: { forceRefresh?: boo
 
 export function invalidateRecipeCache(userId?: string): void {
     sharedRecipeCache.invalidate(userId);
+}
+
+export function upsertCachedRecipe(userId: string, recipe: Recipe): void {
+    sharedRecipeCache.upsertRecipe(userId, recipe);
 }
 
 export function clearRecipeCache(): void {
@@ -228,13 +253,18 @@ export async function addRecipe(userId: string, recipe: Omit<Recipe, 'id' | 'cre
     const recipeData = withoutId(recipe as Recipe);
 
     const recipesRef = recipesCollection(db, userId);
-    const docRef = await addDoc(recipesRef, {
-        ...recipeData,
-        createdAt: Timestamp.now(),
-        updatedAt: Timestamp.now()
-    });
-    sharedRecipeCache.invalidate(userId);
-    return docRef.id;
+    try {
+        const docRef = await addDoc(recipesRef, {
+            ...recipeData,
+            createdAt: Timestamp.now(),
+            updatedAt: Timestamp.now()
+        });
+        sharedRecipeCache.invalidate(userId);
+        return docRef.id;
+    } catch (error) {
+        sharedRecipeCache.invalidate(userId);
+        throw error;
+    }
 }
 
 export async function updateRecipe(userId: string, recipeId: string, updates: Partial<Recipe>): Promise<void> {
@@ -245,11 +275,16 @@ export async function updateRecipe(userId: string, recipeId: string, updates: Pa
     const updateData = withoutId(updates);
 
     const recipeRef = recipeDoc(db, userId, recipeId);
-    await updateDoc(recipeRef, {
-        ...updateData,
-        updatedAt: Timestamp.now()
-    });
-    sharedRecipeCache.patchRecipe(userId, recipeId, updateData);
+    try {
+        await updateDoc(recipeRef, {
+            ...updateData,
+            updatedAt: Timestamp.now()
+        });
+        sharedRecipeCache.patchRecipe(userId, recipeId, updateData);
+    } catch (error) {
+        sharedRecipeCache.invalidate(userId);
+        throw error;
+    }
 }
 
 // G-A (AUD-033): how long a whole delete may take before the user is told.
@@ -356,8 +391,13 @@ async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: (
         })),
         () => { /* the record is still there, so its files stay */ },
     );
-    await recordDeleted;
-    sharedRecipeCache.removeRecipe(userId, recipeId);
+    try {
+        await recordDeleted;
+        sharedRecipeCache.removeRecipe(userId, recipeId);
+    } catch (error) {
+        sharedRecipeCache.invalidate(userId);
+        throw error;
+    }
 }
 
 // Upload Asset (Image or PDF)

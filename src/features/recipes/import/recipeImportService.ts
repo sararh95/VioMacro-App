@@ -1,7 +1,14 @@
 import { getDocFromServer, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../../services/firebase/firebase';
 import { recipeDoc } from '../../../services/firebase/paths';
-import { consumeDevFailure, deleteRecipeAsset, invalidateRecipeCache, uploadRecipeAsset } from '../recipeService';
+import {
+    consumeDevFailure,
+    deleteRecipeAsset,
+    invalidateRecipeCache,
+    upsertCachedRecipe,
+    uploadRecipeAsset,
+    type Recipe,
+} from '../recipeService';
 import { checkRecipeFiles, isRecipeRecordTooLarge, type ImportCard, type RecipePhoto } from './cardCheck';
 import { compareRecipeCard, differentFields } from './cardComparer';
 import { mapRecipeCard } from './cardMapper';
@@ -112,7 +119,14 @@ export async function runRecipeCardImport(uid: string, preview: Preview, save: b
             saved++;
         }
         checked++;
-        const result = await readRecipeCard(recipeReference(uid, entry.card.id), entry.card, save);
+        const reference = recipeReference(uid, entry.card.id);
+        let confirmedRecord: Record<string, unknown> | undefined;
+        const result = await readRecipeCard(reference, entry.card, save, (record) => {
+            confirmedRecord = record;
+        });
+        if (save && confirmedRecord) {
+            upsertCachedRecipe(uid, { id: reference.id, ...confirmedRecord } as Recipe);
+        }
         if (result.matches) matches++;
         lines.push(...result.lines);
     }
