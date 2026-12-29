@@ -406,6 +406,96 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     accountSwitchCache.upsertRecipe('user-a', makeRecipe('card-2', 'Late A Import 2', { calories: 700 }));
     assert.deepEqual(accountSwitchCache.getCached('user-b')?.recipes.map(r => r.id), ['user-b-saved']);
 
+    // 5i. Late RecipeForm save refresh from Account A after A->B switch MUST NOT clear or cancel Account B's read.
+    let resolveB!: (res: { recipes: Recipe[]; fromCache: boolean }) => void;
+    const formSwitchCache = createRecipeCache({
+        fetchAll: () => new Promise((resolve) => { resolveB = resolve; }),
+        confirmEmptyFromServer: async () => [],
+    });
+    const formSessionA = formSwitchCache.getSession();
+    formSwitchCache.clear(); // auth switch A -> B
+    const loadB = formSwitchCache.load('user-b');
+    await assert.rejects(
+        formSwitchCache.load('user-a', { forceRefresh: true, expectedSession: formSessionA }),
+        (err) => isRecipeCacheCancelledError(err),
+        'late Account A save refresh must be rejected without touching Account B',
+    );
+    resolveB({ recipes: [makeRecipe('b-1', 'Account B Recipe')], fromCache: false });
+    const resultB = await loadB;
+    assert.deepEqual(resultB.recipes.map(r => r.id), ['b-1']);
+    assert.deepEqual(formSwitchCache.getCached('user-b')?.recipes.map(r => r.id), ['b-1']);
+
+    // 5j. Acknowledged creation upserts into cache (stale: true) so connectivity drop before forced refresh
+    //     still leaves the new recipe visible in cache & picker.
+    let createPhase: 'initial' | 'offline' = 'initial';
+    const createDropCache = createRecipeCache({
+        fetchAll: async () => {
+            if (createPhase === 'offline') throw new Error('offline after create');
+            return { recipes: [makeRecipe('old', 'Old Dish')], fromCache: false };
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    await createDropCache.load('user-a');
+    const createSession = createDropCache.getSession();
+    createDropCache.upsertRecipe('user-a', makeRecipe('new', 'Created Dish'), createSession);
+    assert.equal(createDropCache.isFresh('user-a'), false, 'upserted creation keeps stale: true for canonical revalidation');
+    createPhase = 'offline';
+    await assert.rejects(createDropCache.load('user-a', { forceRefresh: true, expectedSession: createSession }));
+    assert.deepEqual(
+        createDropCache.getCached('user-a')?.recipes.map(r => r.id),
+        ['new', 'old'],
+        'acknowledged creation must remain visible in shared cache after failed refresh',
+    );
+
+    // 5k. Pending deletion prevents a server query omitting the doc (hasPendingWrites: false) from
+    //     replacing [A, B] as complete; if the delete rejects, A is preserved for offline reads.
+    let deletePhase: 'both' | 'omits-a' | 'offline' = 'both';
+    const pendingDeleteCache = createRecipeCache({
+        fetchAll: async () => {
+            if (deletePhase === 'both') {
+                return { recipes: [makeRecipe('A', 'Recipe A'), makeRecipe('B', 'Recipe B')], fromCache: false };
+            }
+            if (deletePhase === 'omits-a') {
+                return { recipes: [makeRecipe('B', 'Recipe B')], fromCache: false, hasPendingWrites: false };
+            }
+            return { recipes: [makeRecipe('B', 'Recipe B')], fromCache: true };
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    await pendingDeleteCache.load('user-a');
+    const finishDeleteA = pendingDeleteCache.beginDelete('user-a', 'A', pendingDeleteCache.getSession());
+    deletePhase = 'omits-a';
+    const duringPendingDelete = await pendingDeleteCache.load('user-a', { forceRefresh: true });
+    assert.deepEqual(duringPendingDelete.recipes.map(r => r.id), ['A', 'B'], 'unacknowledged delete must keep A in cache');
+    assert.equal(pendingDeleteCache.isFresh('user-a'), false, 'cache must not be marked fresh while delete is pending');
+    // Delete rejects: A remains present even on subsequent offline cache-derived read.
+    finishDeleteA(false);
+    deletePhase = 'offline';
+    const afterRejectOffline = await pendingDeleteCache.load('user-a');
+    assert.deepEqual(afterRejectOffline.recipes.map(r => r.id), ['A', 'B'], 'rejected delete must not lose A');
+    // When a delete commits, A is removed cleanly.
+    const finishDeleteA2 = pendingDeleteCache.beginDelete('user-a', 'A', pendingDeleteCache.getSession());
+    finishDeleteA2(true);
+    assert.deepEqual(pendingDeleteCache.getCached('user-a')?.recipes.map(r => r.id), ['B']);
+
+    // 5l. Cold cache + offline snapshot containing ONLY a pending creation MUST reject (not return empty []).
+    let serverCheckCalls = 0;
+    const pendingOnlyOfflineCache = createRecipeCache({
+        fetchAll: async () => classifyRecipeSnapshotPage({
+            metadata: { fromCache: true, hasPendingWrites: true },
+            docs: [
+                { id: 'pending-only', metadata: { hasPendingWrites: true }, data: () => ({ ...makeRecipe('pending-only', 'Pending Only') }) },
+            ],
+        }),
+        confirmEmptyFromServer: async () => {
+            serverCheckCalls += 1;
+            throw new Error('Failed to get documents from server while offline');
+        },
+    });
+    await assert.rejects(pendingOnlyOfflineCache.load('user-a'), /offline/);
+    assert.equal(serverCheckCalls, 1, 'pending-only cold read must verify against server before reporting empty');
+    assert.equal(pendingOnlyOfflineCache.getCached('user-a'), null);
+
     // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
     let serverEmptyConfirm: Recipe[] = [];
     let cacheRetryDocs: Recipe[] = [];
@@ -559,18 +649,24 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     const authSrc = readFileSync(resolve('src/app/providers/auth-context.tsx'), 'utf8');
     const serviceSrc = readFileSync(resolve('src/features/recipes/recipeService.ts'), 'utf8');
     const importSrc = readFileSync(resolve('src/features/recipes/import/recipeImportService.ts'), 'utf8');
+    const formSrc = readFileSync(resolve('src/features/recipes/components/RecipeForm.tsx'), 'utf8');
+    const librarySrc = readFileSync(resolve('src/features/recipes/RecipeLibrary.tsx'), 'utf8');
     const plannerSrc = readFileSync(resolve('src/features/meal-planning/MealPlanner.tsx'), 'utf8');
 
     assert.match(authSrc, /clearAllRecipeCaches\(\)/);
+    assert.match(authSrc, /recipe-cache-registry/, 'auth-context should import only the tiny registry on startup');
     assert.doesNotMatch(authSrc, /recipeService/, 'auth-context must not pull recipeService into the startup bundle');
     assert.match(serviceSrc, /registerRecipeCacheClear\(/);
     assert.match(serviceSrc, /classifyRecipeSnapshotPage\(/);
-    assert.match(serviceSrc, /sharedRecipeCache\.invalidate\(userId\)/);
-    assert.match(serviceSrc, /sharedRecipeCache\.patchRecipe\(userId,\s*recipeId,\s*updateData\)/);
-    assert.match(serviceSrc, /sharedRecipeCache\.removeRecipe\(userId,\s*recipeId\)/);
+    assert.match(serviceSrc, /sharedRecipeCache\.upsertRecipe\(userId,/);
+    assert.match(serviceSrc, /sharedRecipeCache\.invalidate\(userId,\s*startSession\)/);
+    assert.match(serviceSrc, /sharedRecipeCache\.patchRecipe\(userId,\s*recipeId,\s*updateData,\s*startSession\)/);
+    assert.match(serviceSrc, /sharedRecipeCache\.beginDelete\(userId,\s*recipeId,\s*startSession\)/);
     assert.match(importSrc, /getRecipeCacheSession\(\)/);
     assert.match(importSrc, /upsertCachedRecipe\(uid,/);
-    assert.match(importSrc, /invalidateRecipeCache\(uid\)/);
+    assert.match(importSrc, /invalidateRecipeCache\(uid,\s*startSession\)/);
+    assert.match(formSrc, /getRecipeCacheSession\(\)/, 'RecipeForm must guard late onSaved callbacks by session');
+    assert.match(librarySrc, /pendingFavoritesRef/, 'RecipeLibrary must preserve optimistic favorites across background refresh');
     assert.doesNotMatch(plannerSrc, /\bgetRecipes\(/, 'MealPlanner must not call uncached getRecipes eagerly on mount');
     assert.match(plannerSrc, /recipeSessionRef/);
     assert.match(plannerSrc, /isGeneratingPlanRef/);

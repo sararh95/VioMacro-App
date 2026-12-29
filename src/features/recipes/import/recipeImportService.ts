@@ -133,7 +133,7 @@ export async function runRecipeCardImport(uid: string, preview: Preview, save: b
         lines.push(...result.lines);
     }
     if (saved > 0 && getRecipeCacheSession() === startSession) {
-        invalidateRecipeCache(uid);
+        invalidateRecipeCache(uid, startSession);
     }
     return { saved, checked, matches, lines };
 }

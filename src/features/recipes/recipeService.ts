@@ -8,10 +8,10 @@ import {
     classifyRecipeSnapshotPage,
     createRecipeCache,
     isRecipeCacheCancelledError,
-    registerRecipeCacheClear,
     type RecipeCacheEntry,
     type RecipeLoadResult,
 } from './lib/recipe-cache';
+import { registerRecipeCacheClear } from './lib/recipe-cache-registry';
 
 export { buildRecipeAssetMetadata, isRecipeCacheCancelledError, RECIPE_ASSET_CACHE_CONTROL };
 export type { RecipeCacheEntry, RecipeLoadResult };
@@ -212,12 +212,15 @@ export function isRecipeCacheFresh(userId: string): boolean {
     return sharedRecipeCache.isFresh(userId);
 }
 
-export function loadCachedRecipes(userId: string, options?: { forceRefresh?: boolean }): Promise<RecipeLoadResult> {
+export function loadCachedRecipes(
+    userId: string,
+    options?: { forceRefresh?: boolean; expectedSession?: number },
+): Promise<RecipeLoadResult> {
     return sharedRecipeCache.load(userId, options);
 }
 
-export function invalidateRecipeCache(userId?: string): void {
-    sharedRecipeCache.invalidate(userId);
+export function invalidateRecipeCache(userId?: string, expectedSession?: number): void {
+    sharedRecipeCache.invalidate(userId, expectedSession);
 }
 
 export function upsertCachedRecipe(userId: string, recipe: Recipe, expectedSession?: number): void {
@@ -241,18 +244,28 @@ export async function addRecipe(userId: string, recipe: Omit<Recipe, 'id' | 'cre
     }
 
     const recipeData = withoutId(recipe as Recipe);
+    const startSession = sharedRecipeCache.getSession();
 
     const recipesRef = recipesCollection(db, userId);
+    const nowTimestamp = Timestamp.now();
     try {
         const docRef = await addDoc(recipesRef, {
             ...recipeData,
-            createdAt: Timestamp.now(),
-            updatedAt: Timestamp.now()
+            createdAt: nowTimestamp,
+            updatedAt: nowTimestamp
         });
-        sharedRecipeCache.invalidate(userId);
+        // Insert the server-acknowledged recipe into the cache while keeping
+        // `stale: true` so canonical ordering still revalidates online, yet the
+        // new recipe remains visible if connectivity drops before refresh.
+        sharedRecipeCache.upsertRecipe(userId, {
+            ...recipeData,
+            id: docRef.id,
+            createdAt: nowTimestamp,
+            updatedAt: nowTimestamp,
+        }, startSession);
         return docRef.id;
     } catch (error) {
-        sharedRecipeCache.invalidate(userId);
+        sharedRecipeCache.invalidate(userId, startSession);
         throw error;
     }
 }
@@ -263,6 +276,7 @@ export async function updateRecipe(userId: string, recipeId: string, updates: Pa
     }
 
     const updateData = withoutId(updates);
+    const startSession = sharedRecipeCache.getSession();
 
     const recipeRef = recipeDoc(db, userId, recipeId);
     try {
@@ -270,9 +284,9 @@ export async function updateRecipe(userId: string, recipeId: string, updates: Pa
             ...updateData,
             updatedAt: Timestamp.now()
         });
-        sharedRecipeCache.patchRecipe(userId, recipeId, updateData);
+        sharedRecipeCache.patchRecipe(userId, recipeId, updateData, startSession);
     } catch (error) {
-        sharedRecipeCache.invalidate(userId);
+        sharedRecipeCache.invalidate(userId, startSession);
         throw error;
     }
 }
@@ -369,25 +383,29 @@ async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: (
     if (gaveUp()) return;
 
     // 3. Delete the record first. Files deleted before it could not be brought
-    //    back when the record delete then failed.
+    //    back when the record delete then failed. Track the unacknowledged delete
+    //    in the cache so a concurrent query omitting the doc cannot treat the
+    //    collection as complete before Firestore confirms or rejects the delete.
+    const startSession = sharedRecipeCache.getSession();
+    const finishDelete = sharedRecipeCache.beginDelete(userId, recipeId, startSession);
     const recordDeleted = deleteDoc(recipeRef);
 
     // 4. Remove the files only once the server confirms the record is gone,
     //    even if that is after the deadline. A failure here leaves an unused
     //    file behind; it never brings the recipe back.
     void recordDeleted.then(
-        () => Promise.allSettled(unshared.map(file => deleteObject(file))).then(results => results.forEach(result => {
-            if (result.status === 'rejected') console.warn('Recipe deleted, but one of its files was not:', result.reason);
-        })),
-        () => { /* the record is still there, so its files stay */ },
+        () => {
+            finishDelete(true);
+            return Promise.allSettled(unshared.map(file => deleteObject(file))).then(results => results.forEach(result => {
+                if (result.status === 'rejected') console.warn('Recipe deleted, but one of its files was not:', result.reason);
+            }));
+        },
+        () => {
+            /* the record is still there, so its files and confirmed cache record stay */
+            finishDelete(false);
+        },
     );
-    try {
-        await recordDeleted;
-        sharedRecipeCache.removeRecipe(userId, recipeId);
-    } catch (error) {
-        sharedRecipeCache.invalidate(userId);
-        throw error;
-    }
+    await recordDeleted;
 }
 
 // Upload Asset (Image or PDF)

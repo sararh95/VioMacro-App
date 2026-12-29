@@ -11,7 +11,7 @@ import {
 } from 'firebase/auth';
 import { auth } from '../../services/firebase/firebase';
 import { initializeUser } from '../../services/userService';
-import { clearAllRecipeCaches } from '../../features/recipes/lib/recipe-cache';
+import { clearAllRecipeCaches } from '../../features/recipes/lib/recipe-cache-registry';
 
 interface AuthContextType {
     user: User | null;

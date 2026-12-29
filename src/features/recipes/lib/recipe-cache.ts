@@ -97,19 +97,6 @@ export function isRecipeCacheCancelledError(error: unknown): error is RecipeCach
     return error instanceof RecipeCacheCancelledError;
 }
 
-const registeredClears = new Set<() => void>();
-
-export function registerRecipeCacheClear(clearFn: () => void): () => void {
-    registeredClears.add(clearFn);
-    return () => { registeredClears.delete(clearFn); };
-}
-
-export function clearAllRecipeCaches(): void {
-    for (const clearFn of registeredClears) {
-        clearFn();
-    }
-}
-
 const MAX_MUTATION_RETRIES = 2;
 
 /**
@@ -127,6 +114,8 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
     let entry: RecipeCacheEntry | null = null;
     /** Individually server-confirmed records retained across partial refreshes until full server sync or deletion. */
     const confirmedRecords = new Map<string, Recipe>();
+    /** Unacknowledged deleteDoc operations for the current session; prevents premature authoritative replacement. */
+    const pendingDeletes = new Map<string, number>();
     let generation = 0;
     let inFlight: {
         uid: string;
@@ -142,7 +131,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
 
     function isFresh(uid: string): boolean {
         const current = getCached(uid);
-        if (!current || current.completeness !== 'complete' || current.stale) return false;
+        if (!current || current.completeness !== 'complete' || current.stale || pendingDeletes.size > 0) return false;
         return now() - current.updatedAt < freshTtlMs;
     }
 
@@ -152,10 +141,12 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         activeUid = null;
         entry = null;
         confirmedRecords.clear();
+        pendingDeletes.clear();
         inFlight = null;
     }
 
-    function invalidate(uid?: string): void {
+    function invalidate(uid?: string, expectedSession?: number): void {
+        if (expectedSession !== undefined && sessionId !== expectedSession) return;
         if (uid && activeUid !== null && activeUid !== uid) return;
         generation += 1;
         if (entry && (!uid || entry.uid === uid)) {
@@ -168,8 +159,9 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         }
     }
 
-    function patchRecipe(uid: string, recipeId: string, updates: Partial<Recipe>): void {
+    function patchRecipe(uid: string, recipeId: string, updates: Partial<Recipe>, expectedSession?: number): void {
         if (!uid || !recipeId) return;
+        if (expectedSession !== undefined && sessionId !== expectedSession) return;
         if (activeUid !== null && activeUid !== uid) return;
         generation += 1;
         if (inFlight && inFlight.uid === uid) {
@@ -194,8 +186,9 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         };
     }
 
-    function removeRecipe(uid: string, recipeId: string): void {
+    function removeRecipe(uid: string, recipeId: string, expectedSession?: number): void {
         if (!uid || !recipeId) return;
+        if (expectedSession !== undefined && sessionId !== expectedSession) return;
         if (activeUid !== null && activeUid !== uid) return;
         generation += 1;
         if (inFlight && inFlight.uid === uid) {
@@ -207,6 +200,47 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             ...entry,
             recipes: entry.recipes.filter((recipe) => recipe.id !== recipeId),
             generation,
+        };
+    }
+
+    /**
+     * Track an in-flight `deleteDoc` independently of Firestore query metadata
+     * (which omits deleted docs and can report `hasPendingWrites: false` before
+     * server acknowledgement). While any delete is pending, collection reads
+     * cannot perform an authoritative replacement that drops the unacknowledged
+     * recipe. Returns a one-shot finisher to call when `deleteDoc` settles.
+     */
+    function beginDelete(uid: string, recipeId: string, expectedSession?: number): (committed: boolean) => void {
+        if (!uid || !recipeId) return () => {};
+        const boundSession = expectedSession ?? sessionId;
+        if (sessionId !== boundSession) return () => {};
+        if (activeUid !== null && activeUid !== uid) return () => {};
+        activeUid = uid;
+        pendingDeletes.set(recipeId, (pendingDeletes.get(recipeId) ?? 0) + 1);
+        generation += 1;
+        if (entry && entry.uid === uid) {
+            entry = { ...entry, stale: true, generation };
+        }
+        if (inFlight && inFlight.uid === uid) {
+            inFlight = null;
+        }
+
+        let finished = false;
+        return (committed: boolean) => {
+            if (finished) return;
+            finished = true;
+            if (sessionId !== boundSession) return;
+            const remaining = (pendingDeletes.get(recipeId) ?? 0) - 1;
+            if (remaining > 0) {
+                pendingDeletes.set(recipeId, remaining);
+            } else {
+                pendingDeletes.delete(recipeId);
+            }
+            if (committed) {
+                removeRecipe(uid, recipeId, boundSession);
+            } else {
+                invalidate(uid, boundSession);
+            }
         };
     }
 
@@ -259,7 +293,13 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         uid: string,
         forceRefresh: boolean,
         retriesRemaining: number,
+        expectedSession?: number,
     ): Promise<RecipeLoadResult> {
+        // Reject superseded callbacks from a previous auth session BEFORE
+        // touching `activeUid` or clearing the current account's cache.
+        if (expectedSession !== undefined && sessionId !== expectedSession) {
+            throw new RecipeCacheCancelledError();
+        }
         // Enforce single active account in memory even while cold (inFlight only),
         // so switching accounts immediately supersedes any in-flight read (AUD-015).
         if (activeUid !== null && activeUid !== uid) {
@@ -286,11 +326,13 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
 
         const startSession = sessionId;
         const startGeneration = generation;
+        const hadPendingDeletesAtStart = pendingDeletes.size > 0;
 
         const request = (async (): Promise<RecipeLoadResult> => {
             let recipes: Recipe[];
             let completeness: RecipeCacheCompleteness;
             let readHasPendingWrites = false;
+            let confirmedEmptyAttempted = false;
             const pendingWriteIds = new Set<string>();
             const serverConfirmedById = new Map<string, Recipe>();
             const recordServerConfirmed = (list: readonly Recipe[], confirmedIds?: ReadonlySet<string>) => {
@@ -312,7 +354,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 const firstRead = await deps.fetchAll(uid);
                 recipes = firstRead.recipes;
                 recordPending(firstRead);
-                const firstUnconfirmed = firstRead.fromCache || firstRead.hasPendingWrites === true;
+                const firstUnconfirmed = firstRead.fromCache || firstRead.hasPendingWrites === true || hadPendingDeletesAtStart || pendingDeletes.size > 0;
                 completeness = firstUnconfirmed ? 'partial' : 'complete';
                 if (!firstUnconfirmed) {
                     for (const r of recipes) {
@@ -323,6 +365,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 }
 
                 if (recipes.length === 0) {
+                    confirmedEmptyAttempted = true;
                     const rawConfirmed = await deps.confirmEmptyFromServer(uid);
                     const confirmed = Array.isArray(rawConfirmed) ? rawConfirmed : rawConfirmed.recipes;
                     const confirmPending = !Array.isArray(rawConfirmed) && rawConfirmed.hasPendingWrites === true;
@@ -332,7 +375,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                         : rawConfirmed.serverConfirmedIds;
                     if (confirmed.length === 0) {
                         recipes = [];
-                        completeness = confirmPending ? 'partial' : 'complete';
+                        completeness = (confirmPending || hadPendingDeletesAtStart || pendingDeletes.size > 0) ? 'partial' : 'complete';
                     } else {
                         if (confirmIds) {
                             recordServerConfirmed(confirmed, confirmIds);
@@ -344,7 +387,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                         try {
                             const retryRead = await deps.fetchAll(uid);
                             recordPending(retryRead);
-                            const retryUnconfirmed = retryRead.fromCache || retryRead.hasPendingWrites === true;
+                            const retryUnconfirmed = retryRead.fromCache || retryRead.hasPendingWrites === true || hadPendingDeletesAtStart || pendingDeletes.size > 0;
                             if (!retryUnconfirmed) {
                                 recipes = retryRead.recipes;
                                 completeness = 'complete';
@@ -401,7 +444,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             // Same account mutated locally while this read was in flight:
             // never overwrite the cache AND never return obsolete pre-mutation data.
             if (generation !== startGeneration) {
-                if (entry && entry.uid === uid && !entry.stale) {
+                if (entry && entry.uid === uid && !entry.stale && pendingDeletes.size === 0) {
                     return {
                         recipes: entry.recipes,
                         completeness: entry.completeness,
@@ -409,9 +452,14 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                     };
                 }
                 if (retriesRemaining > 0) {
-                    return loadAttempt(uid, true, retriesRemaining - 1);
+                    return loadAttempt(uid, true, retriesRemaining - 1, startSession);
                 }
                 throw new RecipeCacheCancelledError('Recipe cache read was superseded by newer local changes.');
+            }
+
+            // Never perform authoritative replacement while any delete is unacknowledged.
+            if (hadPendingDeletesAtStart || pendingDeletes.size > 0) {
+                completeness = 'partial';
             }
 
             // Full, clean server read: authoritative replacement for the entire collection.
@@ -431,7 +479,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 return { recipes, completeness: 'complete', fromCache: false };
             }
 
-            // Partial read (fromCache and/or hasPendingWrites):
+            // Partial read (fromCache, hasPendingWrites, and/or unacknowledged deletes):
             // 1. Update individually confirmed records from any server-confirmed docs in this read.
             for (const [id, recipe] of serverConfirmedById) {
                 confirmedRecords.set(id, recipe);
@@ -481,6 +529,57 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 }
             }
 
+            // Pending-only cold read (e.g. offline snapshot containing only an uncommitted creation):
+            // never report an unconfirmed empty library to consumers; verify against the server or fail.
+            if (merged.length === 0 && !(entry && entry.uid === uid)) {
+                if (confirmedEmptyAttempted) {
+                    throw new Error('Could not confirm recipe library from server.');
+                }
+                const rawServerCheck = await deps.confirmEmptyFromServer(uid);
+                if (sessionId !== startSession || activeUid !== uid) {
+                    throw new RecipeCacheCancelledError();
+                }
+                if (generation !== startGeneration) {
+                    if (entry && entry.uid === uid && !entry.stale && pendingDeletes.size === 0) {
+                        return {
+                            recipes: entry.recipes,
+                            completeness: entry.completeness,
+                            fromCache: true,
+                        };
+                    }
+                    if (retriesRemaining > 0) {
+                        return loadAttempt(uid, true, retriesRemaining - 1, startSession);
+                    }
+                    throw new RecipeCacheCancelledError('Recipe cache read was superseded by newer local changes.');
+                }
+                const checkDocs = Array.isArray(rawServerCheck) ? rawServerCheck : rawServerCheck.recipes;
+                const checkFromCache = !Array.isArray(rawServerCheck) && rawServerCheck.fromCache === true;
+                const checkPending = !Array.isArray(rawServerCheck) && rawServerCheck.hasPendingWrites === true;
+                const checkPendingIds = !Array.isArray(rawServerCheck) ? rawServerCheck.pendingWriteIds : undefined;
+                const checkConfirmedIds = Array.isArray(rawServerCheck)
+                    ? new Set(checkDocs.map(r => r.id).filter((id): id is string => Boolean(id)))
+                    : rawServerCheck.serverConfirmedIds;
+                for (const doc of checkDocs) {
+                    const isDocPending = doc.id
+                        ? Boolean(checkPendingIds?.has(doc.id)) || (checkPending && !checkConfirmedIds?.has(doc.id))
+                        : checkPending;
+                    if (isDocPending) continue;
+                    if (doc.id && checkConfirmedIds?.has(doc.id)) {
+                        confirmedRecords.set(doc.id, doc);
+                    }
+                    if (!doc.id || !addedIds.has(doc.id)) {
+                        if (doc.id) addedIds.add(doc.id);
+                        merged.push(doc);
+                    }
+                }
+                if (merged.length === 0) {
+                    if (checkFromCache || checkPending || hadPendingDeletesAtStart || pendingDeletes.size > 0) {
+                        throw new Error('Could not confirm recipe library from server.');
+                    }
+                    return { recipes: [], completeness: 'partial', fromCache: false };
+                }
+            }
+
             const nextCompleteness: RecipeCacheCompleteness =
                 entry && entry.uid === uid && entry.completeness === 'complete' && entry.recipes.length > 0
                     ? 'complete'
@@ -517,11 +616,14 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         return request;
     }
 
-    async function load(uid: string, options: { forceRefresh?: boolean } = {}): Promise<RecipeLoadResult> {
+    async function load(
+        uid: string,
+        options: { forceRefresh?: boolean; expectedSession?: number } = {},
+    ): Promise<RecipeLoadResult> {
         if (!uid) {
             return { recipes: [], completeness: 'complete', fromCache: false };
         }
-        return loadAttempt(uid, options.forceRefresh === true, MAX_MUTATION_RETRIES);
+        return loadAttempt(uid, options.forceRefresh === true, MAX_MUTATION_RETRIES, options.expectedSession);
     }
 
     return {
@@ -533,6 +635,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         clear,
         patchRecipe,
         removeRecipe,
+        beginDelete,
         upsertRecipe,
     };
 }
