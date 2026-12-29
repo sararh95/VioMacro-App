@@ -1,5 +1,13 @@
 # VioMacro QA Ledger
 
+## 2026-12-28 Speed PR 4: Shared memory-only recipe cache and lazy Planner recipe loading
+
+Speed Wave 2, PR 4 (Hosting only; no rules, indexes, Storage or Functions changes; no `persistentLocalCache`).
+
+- **Cause:** `RecipeLibrary`, `MealPlanner` (on mount), and `RecipePicker` (on every open) each called uncached `getRecipes(user.uid)`, downloading the full 127-recipe collection (`1.21 MB`) repeatedly across normal meal-planning sessions.
+- **Change:** Added pure, account-scoped, memory-only `createRecipeCache` in `src/features/recipes/lib/recipe-cache.ts` with explicit `'complete' | 'partial'` completeness states, 30s freshness TTL, in-flight request deduplication, server empty-confirmation (preserving R3 unread-offline error behavior), and monotonic generation guards so stale reads never overwrite fresher local mutations or leak across accounts (`AUD-015`). Wired `addRecipe`/`updateRecipe`/`deleteRecipe` (`recipeService.ts`), `runRecipeCardImport` (`recipeImportService.ts`), and auth account changes (`auth-context.tsx`) to update/invalidate/clear the cache. Updated `RecipeLibrary.tsx` and `RecipePicker.tsx` to render cached recipes instantaneously (with quiet stale-while-revalidate refresh that never replaces valid cached data with an offline error). Removed eager `getRecipes` on `MealPlanner.tsx` mount, loading `userRecipes` lazily via the shared cache only when `GapSolverModal` (with a loading spinner on cold open) or `handleGeneratePlan` runs.
+- **Green:** `tests/unit/recipe-cache.test.ts` (4/4 pass), `recipe-performance.test.ts`, `eslint`, and `npm run build` verified locally; full CI (`check`, `rules`, `browser-public`, `browser-emulator 1..3`, `CodeQL`) runs on PR #44.
+
 ## 2026-12-28 Speed PR 3: Lazy recipe grid photos, memoized recipe filtering, and Storage cache headers
 
 Speed Wave 1, PR 3 (Hosting only; no rules, indexes, existing Storage data or Functions changes).

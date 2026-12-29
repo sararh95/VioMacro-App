@@ -4,8 +4,10 @@ import { db, storage } from '../../services/firebase/firebase';
 import { recipeAssetStoragePath, recipeDoc, recipesCollection } from '../../services/firebase/paths';
 import { getDocsFromServer } from 'firebase/firestore';
 import { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL } from './lib/recipe-grid-filter';
+import { createRecipeCache, registerRecipeCacheClear, type RecipeCacheEntry, type RecipeLoadResult } from './lib/recipe-cache';
 
 export { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL };
+export type { RecipeCacheEntry, RecipeLoadResult };
 
 export interface Ingredient {
     item: string;
@@ -156,6 +158,39 @@ export async function getRecipes(userId: string): Promise<Recipe[]> {
     }
 }
 
+const sharedRecipeCache = createRecipeCache({
+    fetchAll: (uid) => getRecipes(uid),
+    confirmEmptyFromServer: async (uid) => {
+        const confirmation = await getDocsFromServer(query(
+            recipesCollection(db, uid),
+            orderBy('createdAt', 'desc'),
+            limit(RECIPE_PAGE_SIZE),
+        ));
+        return confirmation.docs.map(doc => ({ id: doc.id, ...doc.data() } as Recipe));
+    },
+});
+registerRecipeCacheClear(() => sharedRecipeCache.clear());
+
+export function getCachedRecipes(userId: string): RecipeCacheEntry | null {
+    return sharedRecipeCache.getCached(userId);
+}
+
+export function isRecipeCacheFresh(userId: string): boolean {
+    return sharedRecipeCache.isFresh(userId);
+}
+
+export function loadCachedRecipes(userId: string, options?: { forceRefresh?: boolean }): Promise<RecipeLoadResult> {
+    return sharedRecipeCache.load(userId, options);
+}
+
+export function invalidateRecipeCache(userId?: string): void {
+    sharedRecipeCache.invalidate(userId);
+}
+
+export function clearRecipeCache(): void {
+    sharedRecipeCache.clear();
+}
+
 export async function getRecipe(userId: string, recipeId: string): Promise<Recipe | null> {
     const recipeRef = recipeDoc(db, userId, recipeId);
     const snapshot = await getDoc(recipeRef);
@@ -176,6 +211,7 @@ export async function addRecipe(userId: string, recipe: Omit<Recipe, 'id' | 'cre
         createdAt: Timestamp.now(),
         updatedAt: Timestamp.now()
     });
+    sharedRecipeCache.invalidate(userId);
     return docRef.id;
 }
 
@@ -191,6 +227,7 @@ export async function updateRecipe(userId: string, recipeId: string, updates: Pa
         ...updateData,
         updatedAt: Timestamp.now()
     });
+    sharedRecipeCache.patchRecipe(userId, recipeId, updateData);
 }
 
 // G-A (AUD-033): how long a whole delete may take before the user is told.
@@ -298,6 +335,7 @@ async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: (
         () => { /* the record is still there, so its files stay */ },
     );
     await recordDeleted;
+    sharedRecipeCache.removeRecipe(userId, recipeId);
 }
 
 // Upload Asset (Image or PDF)

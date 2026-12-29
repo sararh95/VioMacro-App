@@ -12136,3 +12136,72 @@ test.describe('Speed PR 3 lazy recipe photos and upload metadata', () => {
     expect(failures).toEqual([]);
   });
 });
+
+test.describe('Speed PR 4 shared memory recipe cache', () => {
+  test.afterEach(async ({ context }) => {
+    await context.setOffline(false);
+  });
+
+  test('RecipePicker reuses cached recipes offline after RecipeLibrary loads them, and sees newly created recipes', async ({ page, context }) => {
+    const { client, uid } = await g4Account(page, 1280, 'pr4-picker-cache');
+    const failures = collectConsoleFailures(page);
+    const seededTitle = 'PR4 Cached Chicken Bowl';
+    await seedRecipe(client.db, uid, seededTitle, { mealType: 'dinner', calories: 520, protein: 44 });
+
+    // Load library online (populates shared memory cache).
+    await clickNav(page, '/recipes');
+    await expect(page.getByRole('heading', { name: seededTitle, exact: true })).toBeVisible();
+
+    // Create a second recipe through the UI so write invalidation updates the shared cache.
+    const createdTitle = 'PR4 Newly Created Oats';
+    await page.getByRole('button', { name: 'New Recipe', exact: true }).click();
+    await page.getByPlaceholder('e.g., Mediterranean Chicken Bowl').fill(createdTitle);
+    await page.getByPlaceholder('450').fill('410');
+    await page.getByPlaceholder('35').fill('28');
+    await page.getByLabel('Cook Time (minutes)', { exact: true }).fill('10');
+    await page.getByLabel('Servings', { exact: true }).fill('1');
+    await page.getByLabel('Carbs (g)', { exact: true }).fill('50');
+    await page.getByLabel('Fat (g)', { exact: true }).fill('9');
+    await page.getByRole('button', { name: 'check Create Recipe', exact: true }).click();
+    await expect(page.getByRole('heading', { name: createdTitle, exact: true })).toBeVisible();
+
+    // Navigate to Planner, create an empty draft week, then go OFFLINE before opening RecipePicker.
+    await clickNav(page, '/plan');
+    await settlePlanner(page);
+    const scratchButton = page.getByRole('button', { name: /Start from Scratch/i });
+    if (await scratchButton.isVisible()) {
+      await scratchButton.click();
+    }
+    await expect(page.getByRole('button', { name: /Add Dinner/i }).first()).toBeVisible();
+
+    await context.setOffline(true);
+    await page.getByRole('button', { name: /Add Dinner/i }).first().click();
+    await expect(page.getByRole('heading', { name: seededTitle, exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: createdTitle, exact: true })).toBeVisible();
+    await expect(page.getByText('We could not load your recipes. Please try again.')).toBeHidden();
+    await page.getByRole('button', { name: 'Close recipe picker', exact: true }).click();
+
+    expect(failures).toEqual([]);
+  });
+
+  test('opening MealPlanner does not eagerly read the recipe library before it is needed', async ({ page, context }) => {
+    const { client, uid } = await g4Account(page, 1280, 'pr4-planner-lazy-recipes');
+    const title = 'PR4 Unread Recipe';
+    await seedRecipe(client.db, uid, title);
+    // Warm RecipeLibrary route chunk while online without reading recipes.
+    await page.evaluate(async (modulePath) => { await import(modulePath); }, '/src/features/recipes/RecipeLibrary.tsx');
+
+    // Open Planner online without triggering Magic Suggest or Generate Plan.
+    await clickNav(page, '/plan');
+    await settlePlanner(page);
+
+    // Go offline and visit Recipes: if Planner had eagerly fetched recipes, this would have cached them.
+    await context.setOffline(true);
+    await clickNav(page, '/recipes');
+    await expect(page.getByText('Could not load your recipes', { exact: true })).toBeVisible();
+
+    await context.setOffline(false);
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+  });
+});

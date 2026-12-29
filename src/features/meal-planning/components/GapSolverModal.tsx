@@ -11,10 +11,11 @@ interface GapSolverModalProps {
     target: { calories: number; protein: number; carbs: number; fat: number };
     current: { calories: number; protein: number; carbs: number; fat: number };
     recipes: Recipe[];
+    loading?: boolean;
     onSelectRecipe: (recipe: Recipe) => void;
 }
 
-export function GapSolverModal({ isOpen, onClose, dayName, target, current, recipes, onSelectRecipe }: GapSolverModalProps) {
+export function GapSolverModal({ isOpen, onClose, dayName, target, current, recipes, loading = false, onSelectRecipe }: GapSolverModalProps) {
     const [filter, setFilter] = useState<RecipeFilter>('all');
 
     const gap = useMemo(() => ({
@@ -93,7 +94,11 @@ export function GapSolverModal({ isOpen, onClose, dayName, target, current, reci
 
                 {/* Suggestions List */}
                 <div className="space-y-3 overflow-y-auto pr-1">
-                    {suggestions.length > 0 ? (
+                    {loading && suggestions.length === 0 ? (
+                        <div className="flex justify-center py-8" role="status" aria-label="Loading recipe suggestions">
+                            <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+                        </div>
+                    ) : suggestions.length > 0 ? (
                         suggestions.map(recipe => (
                             <button
                                 key={recipe.id}

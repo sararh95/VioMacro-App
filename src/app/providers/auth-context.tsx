@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import { auth } from '../../services/firebase/firebase';
 import { initializeUser } from '../../services/userService';
+import { clearAllRecipeCaches } from '../../features/recipes/lib/recipe-cache';
 
 interface AuthContextType {
     user: User | null;
@@ -46,7 +47,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [profileVersion, setProfileVersion] = useState(0);
 
     useEffect(() => {
+        let lastUid: string | null = null;
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
+            const nextUid = user?.uid ?? null;
+            if (nextUid !== lastUid) {
+                clearAllRecipeCaches();
+                lastUid = nextUid;
+            }
             setUser(user);
 
             if (user) {

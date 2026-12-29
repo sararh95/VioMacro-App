@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
-import { getRecipes, getRecipe, type Recipe } from '../recipes/recipeService';
+import { getCachedRecipes, getRecipe, isRecipeCacheFresh, loadCachedRecipes, type Recipe } from '../recipes/recipeService';
 import { batchBehavior } from '../recipes/card-view/portions';
 import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
 import { createEmptyPlan } from './lib/plan-generator';
@@ -263,6 +263,8 @@ function MealPlannerScreen() {
     const [showGuidedCooking, setShowGuidedCooking] = useState(false);
     const [cookingServings, setCookingServings] = useState<number | undefined>();
     const [userRecipes, setUserRecipes] = useState<Recipe[]>([]);
+    const [loadingUserRecipes, setLoadingUserRecipes] = useState(false);
+    const activeRecipeUidRef = useRef<string | null>(null);
 
     // Manual Planning State
     const [pickerOpen, setPickerOpen] = useState(false);
@@ -424,29 +426,49 @@ function MealPlannerScreen() {
     // Let's wait for userRecipes then trigger shell creation if needed, OR just show "Generate" button.
     // The previous code showed a shell.
 
-    // AUD-050 / AUD-015: see Dashboard.
+    // AUD-050 / AUD-015: clear account-scoped recipes on sign-out or user switch,
+    // and load them lazily from the shared cache only when Magic Suggest or
+    // plan generation actually needs the full library.
     useEffect(() => {
-        if (!user) return;
-        let cancelled = false;
-
-        async function loadRecipes() {
-            try {
-                // AUD-031: an empty library used to be filled with demo recipes,
-                // so a generated week could contain meals the user does not own
-                // and whose recipeId points at nothing. It is now honestly empty
-                // and generation is blocked until a real recipe exists.
-                const recipes = await getRecipes(user!.uid);
-                if (cancelled) return;
-                setUserRecipes(recipes);
-            } catch (error) {
-                if (cancelled) return;
-                console.error("Error loading recipes:", error);
-                setUserRecipes([]);
-            }
+        activeRecipeUidRef.current = user?.uid ?? null;
+        if (!user) {
+            setUserRecipes([]);
+            setLoadingUserRecipes(false);
+            return () => { activeRecipeUidRef.current = null; };
         }
-        loadRecipes();
+        const cached = getCachedRecipes(user.uid);
+        setUserRecipes(cached ? cached.recipes : []);
+        setLoadingUserRecipes(false);
+        return () => { activeRecipeUidRef.current = null; };
+    }, [user]);
 
-        return () => { cancelled = true; };
+    const ensureUserRecipes = useCallback(async (): Promise<Recipe[]> => {
+        if (!user) return [];
+        const uid = user.uid;
+        const cached = getCachedRecipes(uid);
+        if (cached && isRecipeCacheFresh(uid)) {
+            if (activeRecipeUidRef.current === uid) setUserRecipes(cached.recipes);
+            return cached.recipes;
+        }
+
+        if (cached && activeRecipeUidRef.current === uid) {
+            setUserRecipes(cached.recipes);
+        } else if (activeRecipeUidRef.current === uid) {
+            setLoadingUserRecipes(true);
+        }
+
+        try {
+            const { recipes } = await loadCachedRecipes(uid, { forceRefresh: Boolean(cached) });
+            if (activeRecipeUidRef.current === uid) setUserRecipes(recipes);
+            return recipes;
+        } catch (error) {
+            console.error("Error loading recipes:", error);
+            if (cached) return cached.recipes;
+            if (activeRecipeUidRef.current === uid) setUserRecipes([]);
+            return [];
+        } finally {
+            if (activeRecipeUidRef.current === uid) setLoadingUserRecipes(false);
+        }
     }, [user]);
 
     // Effect to fetch plan when viewDate changes
@@ -539,7 +561,8 @@ function MealPlannerScreen() {
             setBatchMealType(settings.batchMealType);
         }
 
-        console.log("Generating plan...", { settings: !!userSettings, recipes: userRecipes.length });
+        const availableRecipes = await ensureUserRecipes();
+        console.log("Generating plan...", { settings: !!userSettings, recipes: availableRecipes.length });
         if (!userSettings) {
             setPlannerNotice({
                 tone: 'error',
@@ -547,7 +570,7 @@ function MealPlannerScreen() {
             });
             return;
         }
-        if (userRecipes.length === 0) {
+        if (availableRecipes.length === 0) {
             setPlannerNotice({
                 tone: 'error',
                 message: 'Add at least one recipe before generating a week. Open Recipes from the sidebar to add or import one.'
@@ -582,7 +605,7 @@ function MealPlannerScreen() {
             // Use the viewDate which is already aligned to start of week
             const aiPlan = await generateAiMealPlan({
                 userSettings: aiSettings,
-                userRecipes,
+                userRecipes: availableRecipes,
                 preferences: {
                     batchLunch: settings.batchLunch,
                     batchMealType: settings.batchMealType,
@@ -857,6 +880,7 @@ function MealPlannerScreen() {
             current
         });
         setGapSolverOpen(true);
+        void ensureUserRecipes();
     };
 
     const handleGapRecipeSelect = (recipe: Recipe) => {
@@ -1515,6 +1539,7 @@ function MealPlannerScreen() {
                     target={goalOn(userSettings, displayPlan, displayPlan.days[gapSolverData.dayIndex]) || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
                     current={gapSolverData.current}
                     recipes={userRecipes}
+                    loading={loadingUserRecipes}
                     onSelectRecipe={handleGapRecipeSelect}
                 />
             )}

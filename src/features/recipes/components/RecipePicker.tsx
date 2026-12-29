@@ -1,7 +1,7 @@
 import RecipeThumb from './RecipeThumb';
-import { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import { useState, useEffect, useMemo, useDeferredValue, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { type Recipe, getRecipes } from '../recipeService';
+import { type Recipe, getCachedRecipes, isRecipeCacheFresh, loadCachedRecipes } from '../recipeService';
 import { filterPickerRecipes } from '../lib/recipe-grid-filter';
 import { useAuth } from '../../../app/providers/auth-context';
 
@@ -20,20 +20,54 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [reloadToken, setReloadToken] = useState(0);
+    const lastHandledReloadTokenRef = useRef(0);
     const [searchTerm, setSearchTerm] = useState('');
 
     // AUD-030: a failed read used to be answered with 11 demo recipes, so the
     // user could add food they do not own to a real plan. An empty library is
-    // now empty and a failed read now says so.
+    // now empty and a failed read now says so. Uses the shared memory cache so
+    // repeated picker opens reuse the loaded library without redundant reads.
     useEffect(() => {
-        if (!isOpen || !user) return;
+        if (!user) {
+            setRecipes([]);
+            setLoadError(null);
+            setLoading(false);
+            return;
+        }
+        if (!isOpen) return;
         let cancelled = false;
+        const uid = user.uid;
+        const cached = getCachedRecipes(uid);
+        const forceRefresh = reloadToken !== lastHandledReloadTokenRef.current;
+        lastHandledReloadTokenRef.current = reloadToken;
+
+        if (cached && !forceRefresh) {
+            setRecipes(cached.recipes);
+            setLoadError(null);
+            setLoading(false);
+
+            if (isRecipeCacheFresh(uid)) {
+                return () => { cancelled = true; };
+            }
+
+            void loadCachedRecipes(uid, { forceRefresh: true })
+                .then((result) => {
+                    if (cancelled) return;
+                    setRecipes(result.recipes);
+                    setLoadError(null);
+                })
+                .catch((err) => {
+                    if (cancelled) return;
+                    console.warn('Background picker recipe refresh failed; keeping cached list:', err);
+                });
+            return () => { cancelled = true; };
+        }
 
         async function load() {
             setLoading(true);
             setLoadError(null);
             try {
-                const all = await getRecipes(user!.uid);
+                const { recipes: all } = await loadCachedRecipes(uid, { forceRefresh });
                 if (cancelled) return;
                 setRecipes(all);
             } catch (err) {
@@ -45,7 +79,7 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
                 if (!cancelled) setLoading(false);
             }
         }
-        load();
+        void load();
         return () => { cancelled = true; };
     }, [isOpen, user, reloadToken]);
 

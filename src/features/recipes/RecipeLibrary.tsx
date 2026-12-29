@@ -2,16 +2,23 @@ import RecipeThumb from './components/RecipeThumb';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { httpsCallable } from 'firebase/functions';
-import { getDocsFromServer, query, orderBy, limit } from 'firebase/firestore';
 import { AI_ENABLED, AI_PAUSED_HINT } from '../../shared/constants';
-import { db, functions } from '../../services/firebase/firebase';
-import { recipesCollection } from '../../services/firebase/paths';
+import { functions } from '../../services/firebase/firebase';
 import { recipeFolders } from '../../dev/mock/mock-data';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
 import { createAiCallableRequestId } from '../../services/aiSpendService';
 import { plannedMealCount } from '../meal-planning/lib/cook-day';
-import { deleteRecipeAsset, getRecipes, updateRecipe, deleteRecipe, uploadRecipeAsset, RECIPE_PAGE_SIZE, type Recipe } from './recipeService';
+import {
+    deleteRecipeAsset,
+    getCachedRecipes,
+    isRecipeCacheFresh,
+    loadCachedRecipes,
+    updateRecipe,
+    deleteRecipe,
+    uploadRecipeAsset,
+    type Recipe,
+} from './recipeService';
 import { countRecipesByFolder, filterLibraryRecipes } from './lib/recipe-grid-filter';
 import { batchBehavior } from './card-view/portions';
 import RecipeForm from './components/RecipeForm';
@@ -175,6 +182,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
     const [loadAttempt, setLoadAttempt] = useState(0);
+    const lastHandledLoadAttemptRef = useRef(0);
     const [isCardImportOpen, setIsCardImportOpen] = useState(false);
     const [wasCardImportOpened, setWasCardImportOpened] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
@@ -415,10 +423,11 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         if (pendingImportAssetPathRef.current === recipe.originalAssetPath) {
             pendingImportAssetPathRef.current = null;
         }
-        // Reload recipes from Firestore
+        // Reload recipes from Firestore via the shared cache so newly saved recipes
+        // get canonical server ordering and immediately update other views.
         if (!user) return;
         try {
-            const firestoreRecipes = await getRecipes(user.uid);
+            const { recipes: firestoreRecipes } = await loadCachedRecipes(user.uid, { forceRefresh: true });
             setRecipes(firestoreRecipes);
             setLoadError(false);
         } catch (error) {
@@ -516,44 +525,67 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     // Effect to trigger keyword search when AI search is off
     // Existing loading logic...
 
-    // Load recipes from Firestore
-    // AUD-050 / AUD-015: see Dashboard.
+    // Load recipes through the shared account-scoped memory cache.
+    // AUD-050 / AUD-015: reset state on account change and ignore cancelled reads.
     useEffect(() => {
+        if (!user) {
+            setRecipes([]);
+            setLoading(false);
+            setLoadError(false);
+            return;
+        }
         let cancelled = false;
+        const uid = user.uid;
+        const cached = getCachedRecipes(uid);
+        const forceRefresh = loadAttempt !== lastHandledLoadAttemptRef.current;
+        lastHandledLoadAttemptRef.current = loadAttempt;
+
+        if (cached && !forceRefresh) {
+            setRecipes(cached.recipes);
+            setLoadError(false);
+            setLoading(false);
+
+            if (isRecipeCacheFresh(uid)) {
+                return () => { cancelled = true; };
+            }
+
+            // Stale or partial cache: show cached list immediately and refresh quietly.
+            // Never replace valid cached recipes with an error if the refresh fails (R3).
+            void loadCachedRecipes(uid, { forceRefresh: true })
+                .then((result) => {
+                    if (cancelled) return;
+                    setRecipes(result.recipes);
+                    setLoadError(false);
+                })
+                .catch((error) => {
+                    if (cancelled) return;
+                    console.warn('Background recipe refresh failed; keeping cached library:', error);
+                });
+            return () => { cancelled = true; };
+        }
 
         async function loadRecipes() {
-            if (!user) return;
-            setLoading(true);
+            if (!cached) {
+                setRecipes([]);
+                setLoading(true);
+            }
             setLoadError(false);
             try {
-                let firestoreRecipes = await getRecipes(user.uid);
-                if (firestoreRecipes.length === 0) {
-                    const confirmation = await getDocsFromServer(query(
-                        recipesCollection(db, user.uid),
-                        orderBy('createdAt', 'desc'),
-                        limit(RECIPE_PAGE_SIZE),
-                    ));
-                    firestoreRecipes = confirmation.docs.map(doc => ({ id: doc.id, ...doc.data() } as Recipe));
-                    if (!confirmation.empty) {
-                        try {
-                            firestoreRecipes = await getRecipes(user.uid);
-                        } catch (error) {
-                            console.warn('Could not load the full library. Showing confirmed recipes:', error);
-                        }
-                    }
-                }
+                const result = await loadCachedRecipes(uid, { forceRefresh });
                 if (cancelled) return;
-                setRecipes(firestoreRecipes);
+                setRecipes(result.recipes);
                 setLoadError(false);
             } catch (error) {
                 if (cancelled) return;
                 console.error('Failed to load recipes:', error);
-                setLoadError(true);
+                if (!cached) {
+                    setLoadError(true);
+                }
             } finally {
                 if (!cancelled) setLoading(false);
             }
         }
-        loadRecipes();
+        void loadRecipes();
 
         return () => { cancelled = true; };
     }, [user, loadAttempt]);
