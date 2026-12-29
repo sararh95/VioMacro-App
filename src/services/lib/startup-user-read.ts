@@ -31,7 +31,7 @@ export function createStartupUserDocHandoff<TResult = Record<string, unknown> | 
         uid: string;
         sessionId: number;
         promise: Promise<TResult>;
-        createdAt: number;
+        settledAt: number | null;
     } | null = null;
 
     function getSession(): number {
@@ -57,16 +57,26 @@ export function createStartupUserDocHandoff<TResult = Record<string, unknown> | 
             uid,
             sessionId: startSession,
             promise,
-            createdAt: now(),
+            settledAt: null as number | null,
         };
         handoff = entry;
 
-        // Clear failed reads immediately so Retry Saved Data always reads fresh.
-        void promise.catch(() => {
-            if (handoff === entry) {
-                handoff = null;
-            }
-        });
+        // Expiry applies only after settlement so a slow in-flight initialization
+        // (including its fallback transaction) never expires while still owning
+        // the authoritative settings result. Rejections clear immediately so
+        // Retry Saved Data always reads fresh.
+        void promise.then(
+            () => {
+                if (handoff === entry) {
+                    entry.settledAt = now();
+                }
+            },
+            () => {
+                if (handoff === entry) {
+                    handoff = null;
+                }
+            },
+        );
 
         return promise;
     }
@@ -77,7 +87,7 @@ export function createStartupUserDocHandoff<TResult = Record<string, unknown> | 
             current &&
             current.uid === uid &&
             current.sessionId === sessionId &&
-            now() - current.createdAt < ttlMs
+            (current.settledAt === null || now() - current.settledAt < ttlMs)
         ) {
             handoff = null;
             return current.promise;

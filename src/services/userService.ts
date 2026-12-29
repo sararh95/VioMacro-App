@@ -239,11 +239,11 @@ export async function getWeightHistory(
 
 const INITIAL_USER_READ_TIMEOUT_MS = 10_000;
 
-function withInitReadTimeout<T>(promise: Promise<T>): Promise<T> {
+function withInitReadTimeout<T>(promise: Promise<T>, timeoutMs: number = INITIAL_USER_READ_TIMEOUT_MS): Promise<T> {
     return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
             reject(new Error('Account setup timed out. Please check your connection and try again.'));
-        }, INITIAL_USER_READ_TIMEOUT_MS);
+        }, timeoutMs);
         promise.then(
             (value) => { clearTimeout(timer); resolve(value); },
             (error) => { clearTimeout(timer); reject(error); },
@@ -254,14 +254,16 @@ function withInitReadTimeout<T>(promise: Promise<T>): Promise<T> {
 export async function initializeUser(userId: string, email: string | null): Promise<void> {
     const userRef = userDoc(db, userId);
     const delayAfterRead = consumeDevDelay('initializeUserAfterRead');
+    const initTimeoutMs = INITIAL_USER_READ_TIMEOUT_MS + delayAfterRead;
 
-    await startupUserDocHandoff.beginInitRead(userId, async () => {
-        // Fast path for returning accounts: read once (bounded by a 10s deadline so
-        // a stalled Listen stream cannot trap SavedDataGate on Loading forever) and
-        // share the authoritative settings with `getUserSettings` so startup avoids
-        // a duplicate user-doc read AND skips an unnecessary transaction when
-        // settings already exist.
-        const existing = await withInitReadTimeout(getDoc(userRef));
+    // Bound the complete initialization operation (preliminary read + fallback
+    // transaction) with a single application deadline so a stalled transaction
+    // can never trap SavedDataGate on Loading forever or expose onboarding defaults.
+    await startupUserDocHandoff.beginInitRead(userId, () => withInitReadTimeout((async () => {
+        // Fast path for returning accounts: read once and share the authoritative
+        // settings with `getUserSettings` so startup avoids a duplicate user-doc
+        // read AND skips an unnecessary transaction when settings already exist.
+        const existing = await getDoc(userRef);
         if (existing.exists() && isSettingsRecord(existing.data()?.settings)) {
             return existing.data()!.settings as Record<string, unknown>;
         }
@@ -303,5 +305,5 @@ export async function initializeUser(userId: string, email: string | null): Prom
         });
 
         return authoritativeSettings;
-    });
+    })(), initTimeoutMs));
 }

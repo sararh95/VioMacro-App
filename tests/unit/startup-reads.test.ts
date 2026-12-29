@@ -81,18 +81,35 @@ test('startup user-doc handoff shares one read between initializeUser and getUse
     assert.equal(reads, 3, 'fast-settled init read must be consumed once by getUserSettings');
     assert.equal(consumedFast?.dailyCalorieTarget, 2300);
 
-    // 4. Expired handoff (past TTL) is ignored and reads fresh.
+    // 4. Pending handoff NEVER expires while still in flight (e.g. slow transaction > 5s),
+    //    and TTL starts counting only after settlement.
+    const slowPending = deferred<Record<string, unknown> | null>();
+    const pendingInit = handoff.beginInitRead('user-a', () => {
+        reads += 1;
+        return slowPending.promise;
+    });
+    now += 15_000; // > 5s TTL while still pending!
+    const joinedPending = handoff.consumeOrReadForSettings('user-a', async () => {
+        reads += 1;
+        return { dailyCalorieTarget: 9999 };
+    });
+    assert.equal(reads, 4, 'pending handoff must remain active past TTL until settled');
+    slowPending.resolve({ dailyCalorieTarget: 2250, onboardingCompleted: true });
+    assert.deepEqual(await pendingInit, { dailyCalorieTarget: 2250, onboardingCompleted: true });
+    assert.deepEqual(await joinedPending, { dailyCalorieTarget: 2250, onboardingCompleted: true });
+
+    // 5. Expired handoff (past TTL AFTER settlement) is ignored and reads fresh.
     await handoff.beginInitRead('user-a', async () => {
         reads += 1;
         return { dailyCalorieTarget: 1800 };
     });
     now += 6_000;
-    const expiredSettings = await handoff.consumeOrReadForSettings('user-a', async () => {
+    const expiredSnap = await handoff.consumeOrReadForSettings('user-a', async () => {
         reads += 1;
         return { dailyCalorieTarget: 1950 };
     });
-    assert.equal(reads, 5, 'expired handoff must not be reused');
-    assert.equal(expiredSettings?.dailyCalorieTarget, 1950);
+    assert.equal(reads, 6, 'settled handoff past TTL must not be reused');
+    assert.equal(expiredSnap?.dailyCalorieTarget, 1950);
     assert.equal(DEFAULT_STARTUP_HANDOFF_TTL_MS, 5_000);
 });
 
@@ -284,6 +301,178 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
     assert.equal(newSettings?.onboardingCompleted, false);
     assert.equal(newSettings?.dailyCalorieTarget, 0);
     assert.equal(harnessState.txWrites.length, 1);
+
+    // 4. Finding 4 (R4): A stalled fallback runTransaction hits the application timeout,
+    //    clears the handoff so neither initializeUser nor getUserSettings stalls or exposes
+    //    onboarding defaults, and a subsequent retry recovers cleanly.
+    const stalledTx = deferred<void>();
+    harnessState.waitForTxGate = true;
+    harnessState.txGate = stalledTx;
+    harnessState.txSnapshot = { exists: () => true, data: () => ({ settings: { dailyCalorieTarget: 2400, onboardingCompleted: true } }) };
+    const scheduled: Array<() => void> = [];
+    const origSetTimeout = globalThis.setTimeout;
+    const origClearTimeout = globalThis.clearTimeout;
+    Object.assign(globalThis, {
+        setTimeout: (fn: () => void, ms?: number) => {
+            if (ms && ms >= 10_000) {
+                scheduled.push(fn);
+                return scheduled.length;
+            }
+            return origSetTimeout(fn, ms);
+        },
+        clearTimeout: (id: unknown) => {
+            if (typeof id === 'number' && id <= scheduled.length) return;
+            origClearTimeout(id as ReturnType<typeof setTimeout>);
+        },
+    });
+    try {
+        const stalledInit = initializeUser('user-stalled-tx', 'stalled@example.com');
+        const stalledSettings = getUserSettings('user-stalled-tx');
+        await new Promise((r) => origSetTimeout(r, 15));
+        assert.equal(scheduled.length, 1, 'complete initializeUser including fallback transaction must schedule timeout');
+        scheduled[0]();
+        await assert.rejects(stalledInit, /Account setup timed out/);
+        await assert.rejects(stalledSettings, /Account setup timed out/);
+
+        // Subsequent retry runs fresh and returns authoritative settings even if the old tx settles later.
+        harnessState.waitForTxGate = false;
+        const freshInit = initializeUser('user-stalled-tx', 'stalled@example.com');
+        const freshSettings = await getUserSettings('user-stalled-tx');
+        await freshInit;
+        assert.deepEqual(freshSettings, { dailyCalorieTarget: 2400, onboardingCompleted: true });
+        stalledTx.resolve();
+    } finally {
+        Object.assign(globalThis, { setTimeout: origSetTimeout, clearTimeout: origClearTimeout });
+    }
+});
+
+test('behavioral (Finding 3 R4): overlapping Retry Saved Data and Retry setup never deadlock SavedDataGate initializing state', async () => {
+    const key = `authRetryOverlap_${Math.random()}`;
+    const firstRetry = deferred<void>();
+    const secondRetry = deferred<void>();
+    let initCalls = 0;
+    let authListener: ((u: { uid: string; email: string } | null) => void) | null = null;
+    const harnessState = {
+        get initCalls() { return initCalls; },
+        setListener(cb: (u: { uid: string; email: string } | null) => void) { authListener = cb; },
+        async runInit() {
+            initCalls += 1;
+            if (initCalls === 1) throw new Error('initial failure');
+            if (initCalls === 2) return firstRetry.promise;
+            return secondRetry.promise;
+        },
+    };
+    Object.assign(globalThis, { [key]: harnessState });
+
+    const reactStub = dataModule(`
+        let activeInstance = null;
+        export function createContext(defaultValue) {
+            return { _current: defaultValue, Provider({ value, children }) { this._current = value; if (activeInstance) activeInstance.latestValue = value; return children; } };
+        }
+        export function useContext(ctx) { return ctx._current; }
+        export function useRef(initial) {
+            const inst = activeInstance; const i = inst.cursor++;
+            if (!(i in inst.hooks)) inst.hooks[i] = { current: initial };
+            return inst.hooks[i];
+        }
+        export function useState(initial) {
+            const inst = activeInstance; const i = inst.cursor++;
+            if (!(i in inst.hooks)) inst.hooks[i] = typeof initial === 'function' ? initial() : initial;
+            const setState = (next) => { inst.hooks[i] = typeof next === 'function' ? next(inst.hooks[i]) : next; inst.scheduleRender(); };
+            return [inst.hooks[i], setState];
+        }
+        export function useCallback(fn, deps) {
+            const inst = activeInstance; const i = inst.cursor++; const prev = inst.hooks[i];
+            if (!prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]))) inst.hooks[i] = { fn, deps };
+            return inst.hooks[i].fn;
+        }
+        export function useMemo(fn, deps) {
+            const inst = activeInstance; const i = inst.cursor++; const prev = inst.hooks[i];
+            if (!prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]))) inst.hooks[i] = { value: fn(), deps };
+            return inst.hooks[i].value;
+        }
+        export function useEffect(fn, deps) {
+            const inst = activeInstance; const i = inst.cursor++; const prev = inst.effects[i];
+            const changed = !prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]));
+            if (changed) {
+                inst.effects[i] = { deps, cleanup: prev?.cleanup ?? null };
+                inst.pendingEffects.push(() => { prev?.cleanup?.(); const c = fn(); inst.effects[i] = { deps, cleanup: typeof c === 'function' ? c : null }; });
+            }
+        }
+        export function mountProvider(Component) {
+            const inst = {
+                hooks: {}, effects: {}, pendingEffects: [], cursor: 0, latestValue: null, rendering: false, dirty: false,
+                scheduleRender() { if (inst.rendering) { inst.dirty = true; return; } inst.render(); },
+                render() {
+                    inst.rendering = true;
+                    try {
+                        do {
+                            inst.dirty = false; activeInstance = inst; inst.cursor = 0;
+                            const el = Component({ children: null });
+                            if (el && el.props && 'value' in el.props) inst.latestValue = el.props.value;
+                            for (const run of inst.pendingEffects.splice(0)) run();
+                        } while (inst.dirty);
+                    } finally { inst.rendering = false; }
+                },
+            };
+            inst.render();
+            return inst;
+        }
+    `);
+    const jsxRuntimeStub = dataModule(`export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx;`);
+    const firebaseAuthStub = dataModule(`
+        const s = globalThis[${JSON.stringify(key)}];
+        export function onAuthStateChanged(_auth, cb) { s.setListener(cb); return () => {}; }
+        export class GoogleAuthProvider {}
+        export const signInWithPopup = async () => {};
+        export const signOut = async () => {};
+        export const signInWithEmailAndPassword = async () => {};
+        export const createUserWithEmailAndPassword = async () => {};
+        export const updateProfile = async () => {};
+    `);
+    const firebaseAppStub = dataModule(`export const auth = { currentUser: { uid: 'uid-overlap', email: 'o@example.com' } };`);
+    const userServiceStub = dataModule(`const s = globalThis[${JSON.stringify(key)}]; export const initializeUser = () => s.runInit();`);
+
+    const authSource = compileTs('src/app/providers/auth-context.tsx', true)
+        .replace(/(['"])react\/jsx-runtime\1/g, JSON.stringify(jsxRuntimeStub))
+        .replace(/(['"])react\1/g, JSON.stringify(reactStub))
+        .replace(/(['"])firebase\/auth\1/g, JSON.stringify(firebaseAuthStub))
+        .replace(/(['"])\.\.\/\.\.\/services\/firebase\/firebase\1/g, JSON.stringify(firebaseAppStub))
+        .replace(/(['"])\.\.\/\.\.\/services\/userService\1/g, JSON.stringify(userServiceStub))
+        .replace(/(['"])\.\.\/\.\.\/services\/lib\/startup-user-read\1/g, JSON.stringify(dataModule('export const clearStartupUserRead = () => {};')))
+        .replace(/(['"])\.\.\/\.\.\/features\/recipes\/lib\/recipe-cache-registry\1/g, JSON.stringify(dataModule('export const clearAllRecipeCaches = () => {};')));
+
+    const { AuthProvider } = await import(dataModule(authSource));
+    const { mountProvider } = await import(reactStub);
+    const inst = mountProvider(AuthProvider);
+
+    // Trigger initial sign-in -> initial initializeUser fails, initError set, initializing false.
+    authListener!({ uid: 'uid-overlap', email: 'o@example.com' });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(inst.latestValue.initializing, false);
+    assert.ok(inst.latestValue.initError);
+
+    // 1. Click Retry Saved Data (blockOutlet: true), then overlap Retry setup (blockOutlet: false).
+    const blockingRetry = inst.latestValue.retryInitialize({ blockOutlet: true });
+    assert.equal(inst.latestValue.initializing, true);
+    const nonBlockingOverlap = inst.latestValue.retryInitialize();
+    assert.equal(initCalls, 2, 'overlapping retry buttons must coalesce into one operation');
+
+    firstRetry.resolve();
+    await Promise.all([blockingRetry, nonBlockingOverlap]);
+    assert.equal(inst.latestValue.initializing, false, 'SavedDataGate must unlock once coalesced recovery settles');
+    assert.equal(inst.latestValue.initError, null);
+
+    // 2. Reverse order: non-blocking Retry setup starts first, then Retry Saved Data upgrades to blockOutlet: true.
+    const nonBlockingFirst = inst.latestValue.retryInitialize();
+    const blockingUpgrade = inst.latestValue.retryInitialize({ blockOutlet: true });
+    assert.equal(inst.latestValue.initializing, true);
+    assert.equal(initCalls, 3, 'upgraded retry must still coalesce onto the single in-flight operation');
+
+    secondRetry.resolve();
+    await Promise.all([nonBlockingFirst, blockingUpgrade]);
+    assert.equal(inst.latestValue.initializing, false, 'upgraded blocking retry must also release initializing on settle');
+    assert.equal(inst.latestValue.initError, null);
 });
 
 test('behavioral (Finding 5): getMealPlanByDate verifies cache-only empty snapshots against server without extra online reads', async () => {
@@ -690,9 +879,21 @@ test('behavioral (Finding 4 & Grocery header): ShoppingList stays usable on unve
     assert.match(unverifiedHtml, /Retry Grocery List/);
     assert.doesNotMatch(unverifiedHtml, /Loading list\.\.\./);
 
-    // 3. Failed plan refresh while an older activePlan exists: shows Weekly plan unavailable
+    // 3. Finding 5 (R4): Previously loaded empty list followed by a failed refresh after a write
+    //    must show the error + Retry button and NEVER render the definitive empty-list message.
+    storeState.groceryLoadedOnce = true;
+    storeState.groceryReady = false;
+    storeState.groceryError = 'Could not load your grocery list. Please try again.';
+    storeState.groceryItems = [];
+    const failedRefreshEmptyHtml = render();
+    assert.match(failedRefreshEmptyHtml, /Could not load your grocery list/);
+    assert.match(failedRefreshEmptyHtml, /Retry Grocery List/);
+    assert.doesNotMatch(failedRefreshEmptyHtml, /Your grocery list is empty/);
+
+    // 4. Failed plan refresh while an older activePlan exists: shows Weekly plan unavailable
     //    and NEVER renders "0 meals planned".
     storeState.groceryReady = true;
+    storeState.groceryError = null;
     storeState.planReady = false;
     storeState.planError = 'Could not load your weekly plan. Please try again.';
     storeState.activePlan = {

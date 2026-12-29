@@ -97,18 +97,16 @@ export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
 }
 
 /**
- * Returns the `mealPlanId` of every generated grocery item using the exact same
- * unbounded query scope as `replaceGeneratedGroceryItems`. Used by GA3 when
- * `getGroceryList()` hits `MAX_GROCERY_ITEMS` so a generated item beyond the
- * first 500 documents can never be replaced without confirmation.
+ * Returns the server-verified `mealPlanId` of every generated grocery item using
+ * the exact same unbounded query scope as `replaceGeneratedGroceryItems`. Used
+ * by GA3 before skipping cross-week replacement confirmation so items beyond the
+ * 500-item display limit (including after deleting a manual item) or items added
+ * in another tab can never be deleted without confirmation.
  */
 export async function getGeneratedGroceryPlanIds(userId: string): Promise<Array<string | undefined>> {
     const groceryRef = groceryItemsCollection(db, userId);
     const q = query(groceryRef, where('source', '==', 'generated'));
-    let snapshot = await getDocs(q);
-    if (snapshot.metadata?.fromCache) {
-        snapshot = await getDocsFromServer(q);
-    }
+    const snapshot = await getDocsFromServer(q);
     return snapshot.docs.map(doc => {
         const mealPlanId = doc.data().mealPlanId;
         return typeof mealPlanId === 'string' ? mealPlanId : undefined;
@@ -144,8 +142,19 @@ export async function deleteGroceryItem(userId: string, itemId: string): Promise
     await deleteDoc(itemRef);
 }
 
+export interface ReplaceGeneratedGroceryOptions {
+    /** Plan ID being generated; checked when `allowReplaceOtherWeeks` is false. */
+    currentPlanId?: string;
+    /** When false, abort before deleting if any server-verified generated item belongs to another plan. */
+    allowReplaceOtherWeeks?: boolean;
+}
+
 /** A refresh either replaces the entire generated list or leaves it intact. */
-export async function replaceGeneratedGroceryItems(userId: string, items: Omit<GroceryItem, 'id'>[]): Promise<void> {
+export async function replaceGeneratedGroceryItems(
+    userId: string,
+    items: Omit<GroceryItem, 'id'>[],
+    options?: ReplaceGeneratedGroceryOptions,
+): Promise<void> {
     if (items.length === 0) return;
 
     // Validate the complete replacement before reading or staging any deletion.
@@ -160,7 +169,16 @@ export async function replaceGeneratedGroceryItems(userId: string, items: Omit<G
     const groceryRef = groceryItemsCollection(db, userId);
     // Retain the existing refresh scope: generated items from all weeks only.
     // Manual and legacy items without a source are never part of replacement.
-    const existing = await getDocs(query(groceryRef, where('source', '==', 'generated')));
+    const generatedQuery = query(groceryRef, where('source', '==', 'generated'));
+    const existing = options?.allowReplaceOtherWeeks === false
+        ? await getDocsFromServer(generatedQuery)
+        : await getDocs(generatedQuery);
+    if (
+        options?.allowReplaceOtherWeeks === false &&
+        existing.docs.some(snapshot => snapshot.data().mealPlanId !== options.currentPlanId)
+    ) {
+        throw new Error("Your shopping list now has items from another week's plan. Please click Add to List again to confirm replacing them.");
+    }
     if (existing.docs.length + items.length >= 500) {
         throw new Error('Grocery refresh is too large for one atomic batch (maximum 499 writes). Your grocery list has not changed.');
     }

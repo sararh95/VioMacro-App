@@ -13,7 +13,7 @@ import {
 } from './lib/planner-week';
 import { generateAiMealPlan } from '../../services/aiService';
 import { generateGroceryList } from '../groceries/shopping-generator';
-import { getGeneratedGroceryPlanIds, MAX_GROCERY_ITEMS } from '../groceries/shoppingService';
+import { getGeneratedGroceryPlanIds } from '../groceries/shoppingService';
 import RecipeDetail from '../recipes/components/RecipeDetail';
 import RecipePicker from '../recipes/components/RecipePicker';
 import GuidedCooking from '../recipes/components/GuidedCooking';
@@ -1194,10 +1194,11 @@ function MealPlannerScreen() {
             let hasOtherWeekGenerated = currentGroceries.some(
                 item => item.source === 'generated' && item.mealPlanId !== listPlanId,
             );
-            // If the display read hit its 500-item ceiling without showing another
-            // week's generated item, check the exact generated-item replacement
-            // scope so item #501+ can never be deleted without confirmation.
-            if (!hasOtherWeekGenerated && currentGroceries.length >= MAX_GROCERY_ITEMS) {
+            // Always verify the exact server-side generated-item replacement scope
+            // before skipping confirmation, so items past the 500-item display limit
+            // (even after deleting a visible item) or items added in another tab can
+            // never be deleted without asking.
+            if (!hasOtherWeekGenerated) {
                 const generatedPlanIds = await getGeneratedGroceryPlanIds(startUid);
                 if (activeRecipeUidRef.current !== startUid || viewWeekRef.current !== startWeek) return;
                 hasOtherWeekGenerated = generatedPlanIds.some(planId => planId !== listPlanId);
@@ -1205,7 +1206,9 @@ function MealPlannerScreen() {
             if (hasOtherWeekGenerated
                 && !window.confirm(`Replace your shopping list with the week of ${formatDateKey(targetPlan.weekStart, { month: 'short', day: 'numeric' }, 'en-US')}? The items from another week's plan will be removed.`)) return;
 
-            const result = await generateGroceryList(startUid, targetPlan);
+            const result = await generateGroceryList(startUid, targetPlan, {
+                allowReplaceOtherWeeks: hasOtherWeekGenerated,
+            });
             // N6: meals whose recipe was deleted add nothing to the list. Say how
             // many, on success and also when nothing could be added.
             const leftOut = !result.missingRecipeMeals ? ''

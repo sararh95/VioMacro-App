@@ -16,7 +16,11 @@ function isRecipeDocumentId(id: string): boolean {
     return !id.includes('/') && id !== '.' && id !== '..' && !/^__.*__$/.test(id);
 }
 
-export async function generateGroceryList(userId: string, weekPlan: MealPlan):
+export async function generateGroceryList(
+    userId: string,
+    weekPlan: MealPlan,
+    options?: { allowReplaceOtherWeeks?: boolean },
+):
     Promise<{ success: boolean; count: number; skippedCount: number; message?: string; missingRecipeMeals?: number }> {
     console.log("Generating grocery list for user:", userId);
 
@@ -109,7 +113,11 @@ export async function generateGroceryList(userId: string, weekPlan: MealPlan):
             return payload;
         });
 
-        await replaceGeneratedGroceryItems(userId, items);
+        await replaceGeneratedGroceryItems(
+            userId,
+            items,
+            options ? { currentPlanId: weekPlan.id ?? weekPlan.weekStart, allowReplaceOtherWeeks: options.allowReplaceOtherWeeks } : undefined,
+        );
         console.log(`Successfully saved ${items.length} items to Firestore.`);
         return { success: true, count: items.length, skippedCount, ...missing };
 

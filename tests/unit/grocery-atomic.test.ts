@@ -94,7 +94,7 @@ async function harness(initial: Record<string, Item> = { old: item(), manual: it
         .replace(/(['"])\.\.\/\.\.\/shared\/ingredients\1/g, () => JSON.stringify(dataModule(compile('src/shared/ingredients.ts')))));
     const { generateGroceryList } = await import(generator);
     const { getGroceryList, getGeneratedGroceryPlanIds } = await import(service);
-    return { state, generate: (input = plan()) => generateGroceryList('synthetic-user', input), snapshot: () => [...records],
+    return { state, generate: (input = plan(), options?: { allowReplaceOtherWeeks?: boolean }) => generateGroceryList('synthetic-user', input, options), snapshot: () => [...records],
         list: (): Promise<{ id: string; name: string; source?: string; mealPlanId?: string }[]> => getGroceryList('synthetic-user'),
         generatedPlanIds: (): Promise<Array<string | undefined>> => getGeneratedGroceryPlanIds('synthetic-user') };
 }
@@ -701,7 +701,7 @@ test('PR 5: getGroceryList verifies cache-only snapshots against the server with
     await assert.rejects(h.list(), /server grocery read failed/);
 });
 
-test('PR 5 GA3: getGeneratedGroceryPlanIds detects other-week generated items beyond the 500-item display limit', async () => {
+test('PR 5 GA3: server-verified replacement scope catches hidden item #501 after deletion, cross-tab additions, and late races', async () => {
     const initial: Record<string, Item> = {};
     for (let i = 0; i < 500; i += 1) {
         initial[`manual-${String(i).padStart(3, '0')}`] = item(`Manual ${i}`, { source: 'manual', isChecked: false });
@@ -709,22 +709,47 @@ test('PR 5 GA3: getGeneratedGroceryPlanIds detects other-week generated items be
     initial['gen-501'] = item('Other Week Lentils', { source: 'generated', mealPlanId: '2026-12-07', isChecked: false });
 
     const h = await harness(initial);
-    // Display read is capped at 500 items and sees only manual items.
+    // 1. Display read is capped at 500 manual items; even after deleting 1 visible manual item
+    //    (leaving 499 displayed), server-verified getGeneratedGroceryPlanIds still sees item #501.
     const displayed = await h.list();
     assert.equal(displayed.length, 500);
     assert.equal(displayed.some(entry => entry.source === 'generated'), false);
+    h.state.records.delete('manual-000');
 
-    // Generated-scope verification finds item #501 with zero extra server reads when online.
     const planIds = await h.generatedPlanIds();
     assert.deepEqual(planIds, ['2026-12-07']);
-    assert.equal(h.state.serverReads, 0);
-
-    // When cache-only, generated-scope verification also checks the server.
-    h.state.cacheEmptySnapshot = true;
-    const serverPlanIds = await h.generatedPlanIds();
-    assert.deepEqual(serverPlanIds, ['2026-12-07']);
     assert.equal(h.state.serverReads, 1);
 
+    // 2. Unconfirmed replacement (allowReplaceOtherWeeks: false) MUST refuse to delete
+    //    another week's generated item (0 commits, item intact).
+    const before = h.snapshot();
+    await assert.rejects(
+        h.generate(plan(), { allowReplaceOtherWeeks: false }),
+        /another week's plan/i,
+    );
+    assert.deepEqual(h.snapshot(), before);
+    assert.deepEqual(h.state.commits, []);
+
+    // 3. Cross-tab addition after an empty startup read is also detected and blocked
+    //    when allowReplaceOtherWeeks is false.
+    const hCrossTab = await harness({});
+    assert.deepEqual(await hCrossTab.list(), []);
+    hCrossTab.state.records.set('other-tab-gen', item('Other Tab Oats', { source: 'generated', mealPlanId: '2026-12-14', isChecked: false }));
+    assert.deepEqual(await hCrossTab.generatedPlanIds(), ['2026-12-14']);
+    const beforeCrossTab = hCrossTab.snapshot();
+    await assert.rejects(
+        hCrossTab.generate(plan(), { allowReplaceOtherWeeks: false }),
+        /another week's plan/i,
+    );
+    assert.deepEqual(hCrossTab.snapshot(), beforeCrossTab);
+    assert.deepEqual(hCrossTab.state.commits, []);
+
+    // 4. Confirmed replacement (allowReplaceOtherWeeks: true) proceeds cleanly.
+    const confirmed = await hCrossTab.generate(plan(), { allowReplaceOtherWeeks: true });
+    assert.equal(confirmed.success, true);
+    assert.equal(hCrossTab.state.records.has('other-tab-gen'), false);
+
+    // 5. Server read failure propagates instead of falling back to empty cache.
     h.state.failServerRead = true;
     await assert.rejects(h.generatedPlanIds(), /server grocery read failed/);
 });
