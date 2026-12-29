@@ -860,11 +860,23 @@ export default function Dashboard() {
             </button>
           </div>
         ) : !isPlanReady ? (
-          <div role="status" className="bg-surface-dark border border-surface-border rounded-xl p-12 text-center">
+          <div role="status" className="bg-surface-dark border border-surface-border rounded-xl p-12 text-center space-y-4">
             <div className="inline-flex items-center gap-3 text-text-secondary">
               <span className="material-symbols-outlined animate-spin">progress_activity</span>
-              <span>Loading your weekly plan…</span>
+              <span>{loading.plan ? 'Loading your weekly plan…' : 'Syncing your weekly plan…'}</span>
             </div>
+            {!loading.plan && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => void refreshPlan()}
+                  className="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-bold px-5 py-2.5 rounded-lg transition-all"
+                >
+                  <span className="material-symbols-outlined">refresh</span>
+                  Retry Weekly Plan
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="bg-surface-dark border border-surface-border rounded-xl p-12 text-center">

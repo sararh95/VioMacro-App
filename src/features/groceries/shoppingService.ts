@@ -69,7 +69,7 @@ export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
     // rendered nowhere. getPantryItems sorts in memory for the same reason.
     const q = query(groceryRef, limit(MAX_GROCERY_ITEMS));
     let snapshot = await getDocs(q);
-    if (snapshot.metadata.fromCache) {
+    if (snapshot.metadata?.fromCache) {
         // A cache-only snapshot (empty or partial) cannot prove another week's
         // generated grocery items are absent (GA3); verify against the server.
         snapshot = await getDocsFromServer(q);
@@ -93,6 +93,25 @@ export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
         if (aMs === undefined) return 1;
         if (bMs === undefined) return -1;
         return aMs - bMs || byName(a, b);
+    });
+}
+
+/**
+ * Returns the `mealPlanId` of every generated grocery item using the exact same
+ * unbounded query scope as `replaceGeneratedGroceryItems`. Used by GA3 when
+ * `getGroceryList()` hits `MAX_GROCERY_ITEMS` so a generated item beyond the
+ * first 500 documents can never be replaced without confirmation.
+ */
+export async function getGeneratedGroceryPlanIds(userId: string): Promise<Array<string | undefined>> {
+    const groceryRef = groceryItemsCollection(db, userId);
+    const q = query(groceryRef, where('source', '==', 'generated'));
+    let snapshot = await getDocs(q);
+    if (snapshot.metadata?.fromCache) {
+        snapshot = await getDocsFromServer(q);
+    }
+    return snapshot.docs.map(doc => {
+        const mealPlanId = doc.data().mealPlanId;
+        return typeof mealPlanId === 'string' ? mealPlanId : undefined;
     });
 }
 

@@ -37,6 +37,7 @@ interface AppState {
     };
     planReady: boolean;
     groceryReady: boolean;
+    groceryLoadedOnce: boolean;
     planError: string | null;
     groceryError: string | null;
     error: string | null;
@@ -61,6 +62,7 @@ const initialState: AppState = {
     },
     planReady: false,
     groceryReady: false,
+    groceryLoadedOnce: false,
     planError: null,
     groceryError: null,
     error: null,
@@ -139,6 +141,7 @@ function appReducer(state: AppState, action: Action): AppState {
             return {
                 ...state,
                 ...next,
+                groceryLoadedOnce: false,
                 activePlan: null,
                 groceryItems: [],
                 error: null,
@@ -172,6 +175,7 @@ function appReducer(state: AppState, action: Action): AppState {
                 ...state,
                 groceryItems: action.payload,
                 groceryReady: true,
+                groceryLoadedOnce: true,
                 groceryError: null,
                 error: state.userSettings && !state.planError ? null : state.error,
                 loading: { ...state.loading, grocery: false },
@@ -187,6 +191,7 @@ function appReducer(state: AppState, action: Action): AppState {
             return {
                 ...state,
                 groceryReady: false,
+                loading: { ...state.loading, grocery: false },
             };
         case 'SET_SELECTED_DAY':
             return { ...state, selectedDay: action.payload };
@@ -699,6 +704,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // Prevent a delayed pre-tick startup/refresh plan read from overwriting
             // this tick with stale uneaten state on Dashboard.
             planReadSeqRef.current += 1;
+            if (supersededPlanRead) {
+                inFlightPlanRef.current = null;
+                if (!stateRef.current.planReady) {
+                    dispatch({ type: 'SET_LOADING_PLAN', payload: false });
+                }
+            }
         }
         const ownTicks = ownTicksRef.current.get(planId) ?? new Map<string, boolean>();
         ownTicks.set(mealId, isEaten);
@@ -737,10 +748,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // AUD-022: one key of the mealStatus map, no day index needed.
             await trackSave(planService.toggleMealStatus(user.uid, planId, mealId, isEaten));
             settleMealTick(pendingMealTicksRef.current, key, tap, true, isEaten);
-            await acknowledgeOwnTicks(planId, before);
+            // Reconcile the superseded startup plan read immediately (bounded by
+            // refreshPlan's 10s timeout) instead of waiting on unbounded acknowledgeOwnTicks.
             if (supersededPlanRead && sessionRef.current === user) {
                 void refreshPlan();
             }
+            await acknowledgeOwnTicks(planId, before);
             return true;
         } catch (err) {
             console.error(err);
@@ -758,10 +771,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
                         return { ...current, plan: withMealEaten(current.plan, mealId, saved) };
                     });
                 }
-                await acknowledgeOwnTicks(planId, before ? withMealEaten(before, mealId, saved) : undefined);
                 if (supersededPlanRead) {
                     void refreshPlan();
                 }
+                await acknowledgeOwnTicks(planId, before ? withMealEaten(before, mealId, saved) : undefined);
             }
             return false;
         }

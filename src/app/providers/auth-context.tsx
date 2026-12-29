@@ -21,7 +21,7 @@ interface AuthContextType {
     initializing: boolean;
     /** AUD-012: set when account setup failed, so the app can say so. */
     initError: string | null;
-    retryInitialize: () => Promise<void>;
+    retryInitialize: (options?: { blockOutlet?: boolean }) => Promise<void>;
     signInWithGoogle: () => Promise<void>;
     signInWithEmail: (email: string, pass: string) => Promise<void>;
     registerWithEmail: (email: string, pass: string) => Promise<void>;
@@ -39,6 +39,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [initializing, setInitializing] = useState(false);
     const [initError, setInitError] = useState<string | null>(null);
     const authSeqRef = useRef(0);
+    const initOpSeqRef = useRef(0);
     /**
      * AUD-011: `setUser({ ...auth.currentUser })` used to force a re-render after
      * a profile edit. The Firebase `User` is a class instance, so object spread
@@ -69,6 +70,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setLoading(false);
 
             if (user) {
+                const opSeq = ++initOpSeqRef.current;
                 setInitializing(true);
                 try {
                     await initializeUser(user.uid, user.email);
@@ -82,11 +84,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     console.error('Error initializing user:', error);
                     setInitError('We could not finish setting up your account. Some settings may not save until you retry.');
                 } finally {
-                    if (seq === authSeqRef.current) {
+                    if (seq === authSeqRef.current && initOpSeqRef.current === opSeq) {
                         setInitializing(false);
                     }
                 }
             } else {
+                initOpSeqRef.current += 1;
                 setInitializing(false);
                 setInitError(null);
             }
@@ -112,11 +115,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await createUserWithEmailAndPassword(auth, email, pass);
     }, []);
 
-    const retryInitialize = useCallback(async () => {
+    const retryInitialize = useCallback(async (options?: { blockOutlet?: boolean }) => {
         const current = auth.currentUser;
         if (!current) return;
         const startSeq = authSeqRef.current;
+        const opSeq = ++initOpSeqRef.current;
         const targetUid = current.uid;
+        const blockOutlet = options?.blockOutlet === true;
+        if (blockOutlet) {
+            setInitializing(true);
+        }
         try {
             await initializeUser(targetUid, current.email);
             if (authSeqRef.current === startSeq && auth.currentUser?.uid === targetUid) {
@@ -126,6 +134,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             console.error('Retry of user initialization failed:', error);
             if (authSeqRef.current === startSeq && auth.currentUser?.uid === targetUid) {
                 setInitError('Setup is still failing. Check your connection and try again.');
+            }
+        } finally {
+            if (blockOutlet && authSeqRef.current === startSeq && initOpSeqRef.current === opSeq) {
+                setInitializing(false);
             }
         }
     }, []);

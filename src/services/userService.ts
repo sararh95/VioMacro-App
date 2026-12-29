@@ -1,4 +1,4 @@
-import { getDoc, setDoc, Timestamp, query, orderBy, getDocs, runTransaction, increment, limit, writeBatch, type DocumentSnapshot } from 'firebase/firestore';
+import { getDoc, setDoc, Timestamp, query, orderBy, getDocs, runTransaction, increment, limit, writeBatch } from 'firebase/firestore';
 import { db } from './firebase/firebase';
 import { toLocalDateKey } from '../shared/date-utils';
 import { dailyMetricDoc, userDoc, weightHistoryCollection } from './firebase/paths';
@@ -98,17 +98,20 @@ export async function getUserSettings(userId: string): Promise<UserSettings | nu
     const delay = consumeDevDelay('getUserSettings');
 
     const settingsRef = userDoc(db, userId);
-    const snapshot = await startupUserDocHandoff.consumeOrReadForSettings(
+    const settings = await startupUserDocHandoff.consumeOrReadForSettings(
         userId,
-        () => getDoc(settingsRef),
-    ) as DocumentSnapshot;
+        async () => {
+            const snapshot = await getDoc(settingsRef);
+            if (!snapshot.exists()) return null;
+            const rawSettings = snapshot.data()?.settings;
+            return isSettingsRecord(rawSettings) ? rawSettings : null;
+        },
+    );
 
     if (delay > 0) {
         await wait(delay);
     }
 
-    if (!snapshot.exists()) return null;
-    const settings = snapshot.data()?.settings;
     return isSettingsRecord(settings) ? (settings as UserSettings) : null;
 }
 
@@ -252,41 +255,53 @@ export async function initializeUser(userId: string, email: string | null): Prom
     const userRef = userDoc(db, userId);
     const delayAfterRead = consumeDevDelay('initializeUserAfterRead');
 
-    // Fast path for returning accounts: read once (bounded by a 10s deadline so
-    // a stalled Listen stream cannot trap SavedDataGate on Loading forever) and
-    // share the snapshot with `getUserSettings` so startup avoids a duplicate
-    // user-doc read AND skips an unnecessary transaction when settings exist.
-    const existing = await startupUserDocHandoff.beginInitRead(
-        userId,
-        () => withInitReadTimeout(getDoc(userRef)),
-    );
-    if (existing.exists() && isSettingsRecord(existing.data()?.settings)) {
-        return;
-    }
+    await startupUserDocHandoff.beginInitRead(userId, async () => {
+        // Fast path for returning accounts: read once (bounded by a 10s deadline so
+        // a stalled Listen stream cannot trap SavedDataGate on Loading forever) and
+        // share the authoritative settings with `getUserSettings` so startup avoids
+        // a duplicate user-doc read AND skips an unnecessary transaction when
+        // settings already exist.
+        const existing = await withInitReadTimeout(getDoc(userRef));
+        if (existing.exists() && isSettingsRecord(existing.data()?.settings)) {
+            return existing.data()!.settings as Record<string, unknown>;
+        }
 
-    // Missing account or missing settings field: invalidate the pre-transaction
-    // snapshot and run the authoritative AUD-010 onboarding transaction.
-    startupUserDocHandoff.invalidate(userId);
-    await runTransaction(db, async (transaction) => {
-        const snapshot = await transaction.get(userRef);
+        // Missing account or missing settings field: run the authoritative
+        // AUD-010 onboarding transaction inside the shared startup promise so
+        // `getUserSettings` waits for and receives the exact settings read or
+        // created by the transaction (never resolving early with null/defaults).
+        let authoritativeSettings: Record<string, unknown> | null = null;
+        await runTransaction(db, async (transaction) => {
+            const snapshot = await transaction.get(userRef);
 
-        if (!snapshot.exists()) {
-            if (delayAfterRead > 0) {
-                await wait(delayAfterRead);
+            if (!snapshot.exists()) {
+                if (delayAfterRead > 0) {
+                    await wait(delayAfterRead);
+                }
+
+                const defaults = createDefaultUserSettings();
+                transaction.set(userRef, {
+                    email,
+                    createdAt: Timestamp.now(),
+                    settings: defaults
+                });
+                authoritativeSettings = defaults as Record<string, unknown>;
+                return;
             }
 
-            transaction.set(userRef, {
-                email,
-                createdAt: Timestamp.now(),
-                settings: createDefaultUserSettings()
-            });
-            return;
-        }
+            const existingSettings = snapshot.data()?.settings;
+            if (!isSettingsRecord(existingSettings)) {
+                const defaults = createDefaultUserSettings();
+                transaction.set(userRef, {
+                    settings: defaults
+                }, { merge: true });
+                authoritativeSettings = defaults as Record<string, unknown>;
+                return;
+            }
 
-        if (!snapshot.data()?.settings) {
-            transaction.set(userRef, {
-                settings: createDefaultUserSettings()
-            }, { merge: true });
-        }
+            authoritativeSettings = existingSettings;
+        });
+
+        return authoritativeSettings;
     });
 }

@@ -35,10 +35,17 @@ async function harness(initial: Record<string, Item> = { old: item(), manual: it
                 metadata: { fromCache },
             };
         }
+        function applyConstraints(entries, constraints) {
+            const list = constraints || [];
+            let filtered = entries.filter(([,v]) => list.every(c => !c.field || v[c.field] === c.value));
+            const lim = list.find(c => typeof c.count === 'number');
+            if (lim) filtered = filtered.slice(0, lim.count);
+            return filtered;
+        }
         export async function getDocs(q) {
             if (s.cacheEmptySnapshot) return buildSnapshot([], true);
             if (s.rawDocs) return buildSnapshot(s.rawDocs.map(([id,v]) => ({ id, ref: id, data: () => v })), Boolean(s.fromCache));
-            const docs = [...s.records].filter(([,v]) => (q.constraints || []).every(c => !c.field || v[c.field] === c.value))
+            const docs = applyConstraints([...s.records], q.constraints)
                 .map(([id,v]) => ({ id, ref: id, data: () => structuredClone(v) }));
             return buildSnapshot(docs, Boolean(s.fromCache));
         }
@@ -46,7 +53,7 @@ async function harness(initial: Record<string, Item> = { old: item(), manual: it
             s.serverReads = (s.serverReads || 0) + 1;
             if (s.failServerRead) throw Error('server grocery read failed');
             if (s.rawDocs) return buildSnapshot(s.rawDocs.map(([id,v]) => ({ id, ref: id, data: () => v })), false);
-            const docs = [...s.records].filter(([,v]) => (q.constraints || []).every(c => !c.field || v[c.field] === c.value))
+            const docs = applyConstraints([...s.records], q.constraints)
                 .map(([id,v]) => ({ id, ref: id, data: () => structuredClone(v) }));
             return buildSnapshot(docs, false);
         }
@@ -86,9 +93,10 @@ async function harness(initial: Record<string, Item> = { old: item(), manual: it
         .replaceAll("'./shoppingService'", JSON.stringify(service))
         .replace(/(['"])\.\.\/\.\.\/shared\/ingredients\1/g, () => JSON.stringify(dataModule(compile('src/shared/ingredients.ts')))));
     const { generateGroceryList } = await import(generator);
-    const { getGroceryList } = await import(service);
+    const { getGroceryList, getGeneratedGroceryPlanIds } = await import(service);
     return { state, generate: (input = plan()) => generateGroceryList('synthetic-user', input), snapshot: () => [...records],
-        list: (): Promise<{ id: string; name: string }[]> => getGroceryList('synthetic-user') };
+        list: (): Promise<{ id: string; name: string; source?: string; mealPlanId?: string }[]> => getGroceryList('synthetic-user'),
+        generatedPlanIds: (): Promise<Array<string | undefined>> => getGeneratedGroceryPlanIds('synthetic-user') };
 }
 
 test('VM-028: empty plan leaves checked generated and manual items untouched', async () => {
@@ -691,4 +699,32 @@ test('PR 5: getGroceryList verifies cache-only snapshots against the server with
     // 4. Offline server rejection propagates instead of silently returning stale/empty cache.
     h.state.failServerRead = true;
     await assert.rejects(h.list(), /server grocery read failed/);
+});
+
+test('PR 5 GA3: getGeneratedGroceryPlanIds detects other-week generated items beyond the 500-item display limit', async () => {
+    const initial: Record<string, Item> = {};
+    for (let i = 0; i < 500; i += 1) {
+        initial[`manual-${String(i).padStart(3, '0')}`] = item(`Manual ${i}`, { source: 'manual', isChecked: false });
+    }
+    initial['gen-501'] = item('Other Week Lentils', { source: 'generated', mealPlanId: '2026-12-07', isChecked: false });
+
+    const h = await harness(initial);
+    // Display read is capped at 500 items and sees only manual items.
+    const displayed = await h.list();
+    assert.equal(displayed.length, 500);
+    assert.equal(displayed.some(entry => entry.source === 'generated'), false);
+
+    // Generated-scope verification finds item #501 with zero extra server reads when online.
+    const planIds = await h.generatedPlanIds();
+    assert.deepEqual(planIds, ['2026-12-07']);
+    assert.equal(h.state.serverReads, 0);
+
+    // When cache-only, generated-scope verification also checks the server.
+    h.state.cacheEmptySnapshot = true;
+    const serverPlanIds = await h.generatedPlanIds();
+    assert.deepEqual(serverPlanIds, ['2026-12-07']);
+    assert.equal(h.state.serverReads, 1);
+
+    h.state.failServerRead = true;
+    await assert.rejects(h.generatedPlanIds(), /server grocery read failed/);
 });

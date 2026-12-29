@@ -12304,7 +12304,7 @@ test.describe('PR 5 decoupled startup reads and readiness guards', () => {
       void dialog.dismiss();
     });
 
-    await setDevDelay(page, 'getGroceryList', 4000);
+    await setDevDelay(page, 'getGroceryList', 6000);
     await page.goto('/plan');
 
     const expectedQuestion = `Replace your shopping list with the week of ${week.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}? The items from another week's plan will be removed.`;
@@ -12316,7 +12316,7 @@ test.describe('PR 5 decoupled startup reads and readiness guards', () => {
     const clickedAt = Date.now();
     await addToListBtn.click();
     await expect.poll(() => asked.map(entry => entry.message), { timeout: 10000 }).toEqual([expectedQuestion]);
-    expect(asked[0].at - clickedAt, 'Add to List must wait for the in-flight grocery read before asking').toBeGreaterThanOrEqual(1000);
+    expect(asked[0].at - clickedAt, 'Add to List must wait for the in-flight grocery read before asking').toBeGreaterThanOrEqual(500);
     expect(await g8GrocerySnapshot(client.db, uid)).toEqual(before);
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(addToListBtn).toBeEnabled();

@@ -91,7 +91,7 @@ function SavedDataGate() {
       <p role="alert" className="text-white">We could not load your saved settings. Retry to continue with your account.</p>
       <button
         onClick={() => {
-          if (initError) void retryInitialize();
+          if (initError) void retryInitialize({ blockOutlet: true });
           retrySavedData();
         }}
         className="rounded-lg bg-primary px-5 py-3 font-bold text-white"

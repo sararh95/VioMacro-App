@@ -19,7 +19,7 @@ export function isSettingsRecord(value: unknown): value is Record<string, unknow
  * - Immediately dropped on consumption, rejection, write invalidation, or auth
  *   session change so `Retry Saved Data` and account switches always read fresh.
  */
-export function createStartupUserDocHandoff<TSnapshot extends StartupDocSnapshotLike>(options?: {
+export function createStartupUserDocHandoff<TResult = Record<string, unknown> | null>(options?: {
     now?: () => number;
     ttlMs?: number;
 }) {
@@ -30,7 +30,7 @@ export function createStartupUserDocHandoff<TSnapshot extends StartupDocSnapshot
     let handoff: {
         uid: string;
         sessionId: number;
-        promise: Promise<TSnapshot>;
+        promise: Promise<TResult>;
         createdAt: number;
     } | null = null;
 
@@ -50,7 +50,7 @@ export function createStartupUserDocHandoff<TSnapshot extends StartupDocSnapshot
         }
     }
 
-    function beginInitRead(uid: string, reader: () => Promise<TSnapshot>): Promise<TSnapshot> {
+    function beginInitRead(uid: string, reader: () => Promise<TResult>): Promise<TResult> {
         const startSession = sessionId;
         const promise = reader();
         const entry = {
@@ -71,7 +71,7 @@ export function createStartupUserDocHandoff<TSnapshot extends StartupDocSnapshot
         return promise;
     }
 
-    function consumeOrReadForSettings(uid: string, reader: () => Promise<TSnapshot>): Promise<TSnapshot> {
+    function consumeOrReadForSettings(uid: string, reader: () => Promise<TResult>): Promise<TResult> {
         const current = handoff;
         if (
             current &&
@@ -94,7 +94,7 @@ export function createStartupUserDocHandoff<TSnapshot extends StartupDocSnapshot
     };
 }
 
-export const startupUserDocHandoff = createStartupUserDocHandoff<StartupDocSnapshotLike>();
+export const startupUserDocHandoff = createStartupUserDocHandoff<Record<string, unknown> | null>();
 
 export function clearStartupUserRead(): void {
     startupUserDocHandoff.clear();

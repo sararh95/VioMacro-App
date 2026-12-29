@@ -17,6 +17,7 @@ export default function ShoppingList() {
         planReady,
         planError,
         groceryReady,
+        groceryLoadedOnce,
         groceryError,
         refreshGrocery,
         addGroceryItem,
@@ -32,6 +33,7 @@ export default function ShoppingList() {
     const tickedCount = items.filter(item => item.isChecked).length;
     const isPlanReady = planReady ?? true;
     const isGroceryReady = groceryReady ?? true;
+    const isGroceryLoadedOnce = groceryLoadedOnce ?? true;
     const verifiedActivePlan = isPlanReady ? activePlan : null;
     const plannedMealsCount = verifiedActivePlan?.days.reduce((sum, day) => sum + day.meals.length, 0) || 0;
     const today = toLocalDateKey(new Date());
@@ -132,7 +134,7 @@ export default function ShoppingList() {
         return <div className="p-8 text-white" role="status">Loading list...</div>;
     }
 
-    if (!isGroceryReady && groceryError) {
+    if (!isGroceryLoadedOnce && !isGroceryReady && groceryError) {
         return (
             <div className="p-8 space-y-4">
                 <p role="alert" className="text-red-100">{groceryError}</p>
@@ -147,7 +149,7 @@ export default function ShoppingList() {
         );
     }
 
-    if (!isGroceryReady) {
+    if (!isGroceryLoadedOnce && !isGroceryReady) {
         return <div className="p-8 text-white" role="status">Loading list...</div>;
     }
 
@@ -161,7 +163,7 @@ export default function ShoppingList() {
                         <h1 className="text-3xl font-bold text-white mb-2">Smart Grocery List</h1>
                         <p className="text-text-secondary">
                             {weekLabel} - <span className="text-primary">{planSubtitle}</span>
-                            {listIsActivePlans && activePlan && ` · ${plannedMealsCount} ${plannedMealsCount === 1 ? 'meal' : 'meals'} planned${dailyTarget ? ` · ${dailyTarget} kcal / day` : ''}`}
+                            {listIsActivePlans && verifiedActivePlan && ` · ${plannedMealsCount} ${plannedMealsCount === 1 ? 'meal' : 'meals'} planned${dailyTarget ? ` · ${dailyTarget} kcal / day` : ''}`}
                             {' · '}
                             <Link to="/plan" className="text-primary underline hover:no-underline">View plan</Link>
                         </p>
@@ -198,6 +200,32 @@ export default function ShoppingList() {
                         <span className="material-symbols-outlined">add</span>
                     </button>
                 </div>
+
+                {!isGroceryReady && groceryError && (
+                    <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/50 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                        <span>{groceryError}</span>
+                        <button
+                            type="button"
+                            onClick={() => void refreshGrocery()}
+                            className="rounded-lg bg-red-500/20 px-3 py-1.5 text-xs font-bold text-red-50 transition-colors hover:bg-red-500/30"
+                        >
+                            Retry Grocery List
+                        </button>
+                    </div>
+                )}
+
+                {!isGroceryReady && !groceryError && (
+                    <div role="status" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+                        <span>{storeLoading.grocery ? 'Refreshing your grocery list…' : 'Syncing your latest grocery changes…'}</span>
+                        <button
+                            type="button"
+                            onClick={() => void refreshGrocery()}
+                            className="rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-50 transition-colors hover:bg-amber-500/30"
+                        >
+                            Retry Grocery List
+                        </button>
+                    </div>
+                )}
 
                 {listError && (
                     <div role="alert" className="mb-6 rounded-lg border border-red-500/50 bg-red-500/10 px-4 py-3 text-sm text-red-200">

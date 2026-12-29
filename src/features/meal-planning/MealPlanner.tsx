@@ -13,6 +13,7 @@ import {
 } from './lib/planner-week';
 import { generateAiMealPlan } from '../../services/aiService';
 import { generateGroceryList } from '../groceries/shopping-generator';
+import { getGeneratedGroceryPlanIds, MAX_GROCERY_ITEMS } from '../groceries/shoppingService';
 import RecipeDetail from '../recipes/components/RecipeDetail';
 import RecipePicker from '../recipes/components/RecipePicker';
 import GuidedCooking from '../recipes/components/GuidedCooking';
@@ -1190,7 +1191,18 @@ function MealPlannerScreen() {
                 currentGroceries = loaded;
             }
             const listPlanId = targetPlan.id ?? targetPlan.weekStart;
-            if (currentGroceries.some(item => item.source === 'generated' && item.mealPlanId !== listPlanId)
+            let hasOtherWeekGenerated = currentGroceries.some(
+                item => item.source === 'generated' && item.mealPlanId !== listPlanId,
+            );
+            // If the display read hit its 500-item ceiling without showing another
+            // week's generated item, check the exact generated-item replacement
+            // scope so item #501+ can never be deleted without confirmation.
+            if (!hasOtherWeekGenerated && currentGroceries.length >= MAX_GROCERY_ITEMS) {
+                const generatedPlanIds = await getGeneratedGroceryPlanIds(startUid);
+                if (activeRecipeUidRef.current !== startUid || viewWeekRef.current !== startWeek) return;
+                hasOtherWeekGenerated = generatedPlanIds.some(planId => planId !== listPlanId);
+            }
+            if (hasOtherWeekGenerated
                 && !window.confirm(`Replace your shopping list with the week of ${formatDateKey(targetPlan.weekStart, { month: 'short', day: 'numeric' }, 'en-US')}? The items from another week's plan will be removed.`)) return;
 
             const result = await generateGroceryList(startUid, targetPlan);

@@ -108,7 +108,7 @@ export async function getMealPlanByDate(
     const plansRef = mealPlansCollection(db, userId);
     const q = query(plansRef, where('weekStart', '==', weekStart));
     let snapshot = await getDocs(q);
-    if (snapshot.empty && options.confirmEmpty) {
+    if (snapshot.empty && (options.confirmEmpty || snapshot.metadata?.fromCache)) {
         snapshot = await getDocsFromServer(q);
     }
 
