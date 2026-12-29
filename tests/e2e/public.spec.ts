@@ -27,9 +27,15 @@ test.describe('public smoke', () => {
     const failures = collectConsoleFailures(page);
     const fontHostRequests: string[] = [];
     page.on('request', (req) => {
-      const url = req.url();
-      if (url.includes('fonts.googleapis.com') || url.includes('fonts.gstatic.com')) {
-        fontHostRequests.push(url);
+      // Ignore third-party requests from the reCAPTCHA iframe (which loads Roboto from Google).
+      if (req.frame() !== page.mainFrame()) return;
+      try {
+        const host = new URL(req.url()).hostname.toLowerCase();
+        if (host === 'fonts.googleapis.com' || host === 'fonts.gstatic.com') {
+          fontHostRequests.push(req.url());
+        }
+      } catch {
+        // Ignore non-URL schemes such as data: or blob:
       }
     });
 
