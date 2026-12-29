@@ -4,6 +4,7 @@ import { recipeDoc } from '../../../services/firebase/paths';
 import {
     consumeDevFailure,
     deleteRecipeAsset,
+    getRecipeCacheSession,
     invalidateRecipeCache,
     upsertCachedRecipe,
     uploadRecipeAsset,
@@ -104,6 +105,7 @@ async function saveRecipeCard(uid: string, entry: Importable): Promise<string[]>
 }
 
 export async function runRecipeCardImport(uid: string, preview: Preview, save: boolean) {
+    const startSession = getRecipeCacheSession();
     let saved = 0;
     let matches = 0;
     let checked = 0;
@@ -124,13 +126,13 @@ export async function runRecipeCardImport(uid: string, preview: Preview, save: b
         const result = await readRecipeCard(reference, entry.card, save, (record) => {
             confirmedRecord = record;
         });
-        if (save && confirmedRecord) {
-            upsertCachedRecipe(uid, { id: reference.id, ...confirmedRecord } as Recipe);
+        if (save && confirmedRecord && getRecipeCacheSession() === startSession) {
+            upsertCachedRecipe(uid, { id: reference.id, ...confirmedRecord } as Recipe, startSession);
         }
         if (result.matches) matches++;
         lines.push(...result.lines);
     }
-    if (saved > 0) {
+    if (saved > 0 && getRecipeCacheSession() === startSession) {
         invalidateRecipeCache(uid);
     }
     return { saved, checked, matches, lines };

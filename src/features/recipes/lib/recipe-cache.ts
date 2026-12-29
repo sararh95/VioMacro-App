@@ -41,6 +41,49 @@ export interface RecipeCacheFetcher {
     freshTtlMs?: number;
 }
 
+export interface RecipeSnapshotLike {
+    metadata?: { fromCache?: boolean; hasPendingWrites?: boolean };
+    docs: ReadonlyArray<{
+        id: string;
+        metadata?: { hasPendingWrites?: boolean };
+        data: () => Record<string, unknown>;
+    }>;
+}
+
+/**
+ * Classify a Firestore query snapshot page at per-document granularity so one
+ * pending write on a page never hides unrelated committed recipes on that page,
+ * while still marking the overall read unconfirmed (`hasPendingWrites: true`).
+ */
+export function classifyRecipeSnapshotPage(snapshot: RecipeSnapshotLike): RecipeFetchResponse {
+    const pageFromCache = Boolean(snapshot.metadata?.fromCache);
+    const pagePending = Boolean(snapshot.metadata?.hasPendingWrites);
+    let hasPendingWrites = pagePending;
+    const serverConfirmedIds = new Set<string>();
+    const pendingWriteIds = new Set<string>();
+    const recipes: Recipe[] = [];
+
+    for (const doc of snapshot.docs) {
+        const hasDocMetadata = typeof doc.metadata?.hasPendingWrites === 'boolean';
+        const docPending = hasDocMetadata ? Boolean(doc.metadata!.hasPendingWrites) : pagePending;
+        if (docPending) {
+            hasPendingWrites = true;
+            pendingWriteIds.add(doc.id);
+        } else if (!pageFromCache) {
+            serverConfirmedIds.add(doc.id);
+        }
+        recipes.push({ id: doc.id, ...doc.data() } as Recipe);
+    }
+
+    return {
+        recipes,
+        fromCache: pageFromCache,
+        hasPendingWrites,
+        serverConfirmedIds,
+        pendingWriteIds,
+    };
+}
+
 export const DEFAULT_RECIPE_CACHE_TTL_MS = 30_000;
 
 export class RecipeCacheCancelledError extends Error {
@@ -167,16 +210,22 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         };
     }
 
+    function getSession(): number {
+        return sessionId;
+    }
+
     /**
      * Upsert a server-confirmed recipe (e.g. from card import read-back) into
      * the cached collection while keeping `stale: true` so the next online open
      * still revalidates full ordering and completeness.
+     *
+     * Discards superseded callbacks from a previous account or auth session so
+     * a late import can never clear or overwrite another account's cache.
      */
-    function upsertRecipe(uid: string, recipe: Recipe): void {
+    function upsertRecipe(uid: string, recipe: Recipe, expectedSession?: number): void {
         if (!uid || !recipe.id) return;
-        if (activeUid !== null && activeUid !== uid) {
-            clear();
-        }
+        if (expectedSession !== undefined && sessionId !== expectedSession) return;
+        if (activeUid !== null && activeUid !== uid) return;
         activeUid = uid;
         generation += 1;
         if (inFlight && inFlight.uid === uid) {
@@ -394,6 +443,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 if (!recipe.id) return readHasPendingWrites;
                 if (serverConfirmedById.has(recipe.id)) return false;
                 if (pendingWriteIds.has(recipe.id)) return true;
+                if (pendingWriteIds.size > 0) return false;
                 return readHasPendingWrites;
             };
 
@@ -476,6 +526,7 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
 
     return {
         getCached,
+        getSession,
         isFresh,
         load,
         invalidate,

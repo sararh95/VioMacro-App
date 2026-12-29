@@ -5,6 +5,7 @@ import { recipeAssetStoragePath, recipeDoc, recipesCollection } from '../../serv
 import { getDocsFromServer } from 'firebase/firestore';
 import { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL } from './lib/recipe-grid-filter';
 import {
+    classifyRecipeSnapshotPage,
     createRecipeCache,
     isRecipeCacheCancelledError,
     registerRecipeCacheClear,
@@ -168,21 +169,12 @@ export async function getRecipesWithMetadata(userId: string): Promise<{
             ? query(recipesRef, orderBy('createdAt', 'desc'), startAfter(cursor), limit(RECIPE_PAGE_SIZE))
             : query(recipesRef, orderBy('createdAt', 'desc'), limit(RECIPE_PAGE_SIZE));
         const snapshot = await getDocs(page);
-        const pageFromCache = Boolean(snapshot.metadata?.fromCache);
-        const pagePending = Boolean(snapshot.metadata?.hasPendingWrites);
-        if (pageFromCache) fromCache = true;
-        if (pagePending) hasPendingWrites = true;
-        snapshot.docs.forEach((doc) => {
-            const docPending = Boolean(doc.metadata?.hasPendingWrites);
-            if (docPending) {
-                hasPendingWrites = true;
-                pendingWriteIds.add(doc.id);
-            }
-            if (!pageFromCache && !pagePending && !docPending) {
-                serverConfirmedIds.add(doc.id);
-            }
-            recipes.push({ id: doc.id, ...doc.data() } as Recipe);
-        });
+        const classified = classifyRecipeSnapshotPage(snapshot);
+        if (classified.fromCache) fromCache = true;
+        if (classified.hasPendingWrites) hasPendingWrites = true;
+        classified.serverConfirmedIds?.forEach(id => serverConfirmedIds.add(id));
+        classified.pendingWriteIds?.forEach(id => pendingWriteIds.add(id));
+        recipes.push(...classified.recipes);
         if (snapshot.docs.length < RECIPE_PAGE_SIZE) {
             return { recipes, fromCache, hasPendingWrites, serverConfirmedIds, pendingWriteIds };
         }
@@ -203,28 +195,17 @@ const sharedRecipeCache = createRecipeCache({
             orderBy('createdAt', 'desc'),
             limit(RECIPE_PAGE_SIZE),
         ));
-        const snapshotPending = Boolean(confirmation.metadata?.hasPendingWrites);
-        let hasPendingWrites = snapshotPending;
-        const serverConfirmedIds = new Set<string>();
-        const pendingWriteIds = new Set<string>();
-        const recipes = confirmation.docs.map((doc) => {
-            const docPending = Boolean(doc.metadata?.hasPendingWrites);
-            if (docPending) {
-                hasPendingWrites = true;
-                pendingWriteIds.add(doc.id);
-            }
-            if (!snapshotPending && !docPending) {
-                serverConfirmedIds.add(doc.id);
-            }
-            return { id: doc.id, ...doc.data() } as Recipe;
-        });
-        return { recipes, fromCache: false, hasPendingWrites, serverConfirmedIds, pendingWriteIds };
+        return classifyRecipeSnapshotPage(confirmation);
     },
 });
 registerRecipeCacheClear(() => sharedRecipeCache.clear());
 
 export function getCachedRecipes(userId: string): RecipeCacheEntry | null {
     return sharedRecipeCache.getCached(userId);
+}
+
+export function getRecipeCacheSession(): number {
+    return sharedRecipeCache.getSession();
 }
 
 export function isRecipeCacheFresh(userId: string): boolean {
@@ -239,8 +220,8 @@ export function invalidateRecipeCache(userId?: string): void {
     sharedRecipeCache.invalidate(userId);
 }
 
-export function upsertCachedRecipe(userId: string, recipe: Recipe): void {
-    sharedRecipeCache.upsertRecipe(userId, recipe);
+export function upsertCachedRecipe(userId: string, recipe: Recipe, expectedSession?: number): void {
+    sharedRecipeCache.upsertRecipe(userId, recipe, expectedSession);
 }
 
 export function clearRecipeCache(): void {

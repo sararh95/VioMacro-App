@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+    classifyRecipeSnapshotPage,
     createRecipeCache,
     DEFAULT_RECIPE_CACHE_TTL_MS,
     isRecipeCacheCancelledError,
@@ -337,16 +338,73 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     const afterCreateRejectOffline = await pendingCache.load('user-a');
     assert.deepEqual(afterCreateRejectOffline.recipes.map(r => r.id), ['r-0'], 'rejected creation must not remain selectable offline');
 
-    // Also on a cold cache: a pending-write read does not retain uncommitted docs, so reopening fetches server truth (400).
-    pendingCache.clear();
-    pendingPhase = 'pending-edit';
-    const coldPending = await pendingCache.load('user-a');
-    assert.equal(coldPending.completeness, 'partial');
-    assert.equal(pendingCache.isFresh('user-a'), false);
-    pendingPhase = 'after-reject';
-    const afterRejectionReopen = await pendingCache.load('user-a');
-    assert.equal(afterRejectionReopen.completeness, 'complete');
-    assert.equal(afterRejectionReopen.recipes[0].calories, 400);
+    // 5g. Real snapshot-page classification: a page with 2 committed docs + 1 pending creation
+    //     keeps BOTH committed docs (cold AND warm) while excluding the pending creation and staying partial.
+    const mixedPendingSnapshot = {
+        metadata: { fromCache: false, hasPendingWrites: true },
+        docs: [
+            { id: 'c-1', metadata: { hasPendingWrites: false }, data: () => ({ ...makeRecipe('c-1', 'Committed 1', { calories: 700 }) }) },
+            { id: 'c-2', metadata: { hasPendingWrites: false }, data: () => ({ ...makeRecipe('c-2', 'Committed 2', { calories: 550 }) }) },
+            { id: 'p-1', metadata: { hasPendingWrites: true }, data: () => ({ ...makeRecipe('p-1', 'Pending Create', { calories: 999 }) }) },
+        ],
+    };
+    const classifiedPage = classifyRecipeSnapshotPage(mixedPendingSnapshot);
+    assert.equal(classifiedPage.hasPendingWrites, true);
+    assert.deepEqual([...classifiedPage.serverConfirmedIds!].sort(), ['c-1', 'c-2']);
+    assert.deepEqual([...classifiedPage.pendingWriteIds!], ['p-1']);
+
+    // Cold cache using actual snapshot classifier returns the 2 committed docs (never empty, never pending).
+    let snapMode: 'mixed' | 'warm-initial' = 'mixed';
+    const snapCache = createRecipeCache({
+        fetchAll: async () => {
+            if (snapMode === 'warm-initial') {
+                return classifyRecipeSnapshotPage({
+                    metadata: { fromCache: false, hasPendingWrites: false },
+                    docs: [
+                        { id: 'c-1', metadata: { hasPendingWrites: false }, data: () => ({ ...makeRecipe('c-1', 'Committed 1', { calories: 400 }) }) },
+                    ],
+                });
+            }
+            return classifyRecipeSnapshotPage(mixedPendingSnapshot);
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    const coldMixed = await snapCache.load('user-a');
+    assert.deepEqual(coldMixed.recipes.map(r => r.id), ['c-1', 'c-2']);
+    assert.equal(coldMixed.completeness, 'partial');
+    assert.equal(snapCache.isFresh('user-a'), false);
+
+    // Warm cache (400 kcal) refreshed with the same mixed page upgrades c-1 to 700 kcal, adds c-2, excludes p-1.
+    snapCache.clear();
+    snapMode = 'warm-initial';
+    await snapCache.load('user-a');
+    snapMode = 'mixed';
+    const warmMixed = await snapCache.load('user-a', { forceRefresh: true });
+    assert.equal(warmMixed.recipes.find(r => r.id === 'c-1')?.calories, 700);
+    assert.ok(warmMixed.recipes.some(r => r.id === 'c-2'));
+    assert.ok(!warmMixed.recipes.some(r => r.id === 'p-1'));
+    assert.equal(snapCache.isFresh('user-a'), false);
+
+    // 5h. Late import upsert from Account A after switching to Account B MUST NOT clear or interrupt Account B.
+    const accountSwitchCache = createRecipeCache({
+        fetchAll: async (uid) => ({
+            recipes: [makeRecipe(`${uid}-saved`, `${uid} Dish`, { calories: 500 })],
+            fromCache: false,
+            serverConfirmedIds: new Set([`${uid}-saved`]),
+        }),
+        confirmEmptyFromServer: async () => [],
+    });
+    const sessionA = accountSwitchCache.getSession();
+    accountSwitchCache.clear(); // simulates auth switch A -> B
+    await accountSwitchCache.load('user-b');
+    accountSwitchCache.upsertRecipe('user-a', makeRecipe('card-1', 'Late A Import', { calories: 700 }), sessionA);
+    assert.equal(accountSwitchCache.getCached('user-a'), null, 'late import from A must not overwrite B');
+    assert.deepEqual(accountSwitchCache.getCached('user-b')?.recipes.map(r => r.id), ['user-b-saved']);
+    assert.equal(accountSwitchCache.isFresh('user-b'), true);
+
+    // Even without expectedSession, mismatched UID is a no-op when B is active.
+    accountSwitchCache.upsertRecipe('user-a', makeRecipe('card-2', 'Late A Import 2', { calories: 700 }));
+    assert.deepEqual(accountSwitchCache.getCached('user-b')?.recipes.map(r => r.id), ['user-b-saved']);
 
     // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
     let serverEmptyConfirm: Recipe[] = [];
@@ -506,11 +564,11 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     assert.match(authSrc, /clearAllRecipeCaches\(\)/);
     assert.doesNotMatch(authSrc, /recipeService/, 'auth-context must not pull recipeService into the startup bundle');
     assert.match(serviceSrc, /registerRecipeCacheClear\(/);
-    assert.match(serviceSrc, /snapshot\.metadata\?\.fromCache/);
-    assert.match(serviceSrc, /hasPendingWrites/);
+    assert.match(serviceSrc, /classifyRecipeSnapshotPage\(/);
     assert.match(serviceSrc, /sharedRecipeCache\.invalidate\(userId\)/);
     assert.match(serviceSrc, /sharedRecipeCache\.patchRecipe\(userId,\s*recipeId,\s*updateData\)/);
     assert.match(serviceSrc, /sharedRecipeCache\.removeRecipe\(userId,\s*recipeId\)/);
+    assert.match(importSrc, /getRecipeCacheSession\(\)/);
     assert.match(importSrc, /upsertCachedRecipe\(uid,/);
     assert.match(importSrc, /invalidateRecipeCache\(uid\)/);
     assert.doesNotMatch(plannerSrc, /\bgetRecipes\(/, 'MealPlanner must not call uncached getRecipes eagerly on mount');
