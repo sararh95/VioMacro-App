@@ -169,17 +169,29 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.equal(cache.getCached('user-a')?.recipes.length, 501);
     assert.equal(cache.getCached('user-a')?.stale, true, 'invalidated complete cache must remain stale until server refresh succeeds');
 
-    // 6. Server empty-confirm finds 2 docs, subsequent partial retry returns empty/fewer -> keep the 2 confirmed docs!
-    cache.clear();
-    let confirmDocs = [makeRecipe('c1', 'Confirmed 1'), makeRecipe('c2', 'Confirmed 2')];
-    let retryReturnsEmptyFromCache = true;
-    const partialRetryCache = createRecipeCache({
-        fetchAll: async () => ({ recipes: retryReturnsEmptyFromCache ? [] : [confirmDocs[0]], fromCache: true }),
-        confirmEmptyFromServer: async () => confirmDocs,
+    // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
+    let serverEmptyConfirm: Recipe[] = [];
+    let cacheRetryDocs: Recipe[] = [];
+    let callStep = 0;
+    const staleEmptyCache = createRecipeCache({
+        fetchAll: async () => {
+            callStep += 1;
+            if (callStep === 1) return { recipes: [], fromCache: true };
+            if (callStep === 2) return { recipes: [], fromCache: true };
+            return { recipes: cacheRetryDocs, fromCache: true };
+        },
+        confirmEmptyFromServer: async () => serverEmptyConfirm,
     });
-    const preservedConfirmed = await partialRetryCache.load('user-a');
-    assert.equal(preservedConfirmed.completeness, 'partial');
-    assert.deepEqual(preservedConfirmed.recipes.map(r => r.id), ['c1', 'c2']);
+    const initialEmpty = await staleEmptyCache.load('user-a');
+    assert.deepEqual(initialEmpty, { recipes: [], completeness: 'complete', fromCache: false });
+    staleEmptyCache.invalidate('user-a');
+    serverEmptyConfirm = [makeRecipe('c1', 'Confirmed 1'), makeRecipe('c2', 'Confirmed 2')];
+    cacheRetryDocs = [serverEmptyConfirm[0]];
+    const afterAddConfirmed = await staleEmptyCache.load('user-a');
+    assert.equal(afterAddConfirmed.completeness, 'partial');
+    assert.deepEqual(afterAddConfirmed.recipes.map(r => r.id), ['c1', 'c2']);
+    assert.deepEqual(staleEmptyCache.getCached('user-a')?.recipes.map(r => r.id), ['c1', 'c2']);
+    assert.equal(staleEmptyCache.isFresh('user-a'), false);
 
     // Also when the second full fetch rejects:
     cache.clear();
@@ -188,10 +200,6 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.equal(confirmedFallback.completeness, 'partial');
     assert.deepEqual(confirmedFallback.recipes, singleCached);
     assert.equal(cache.isFresh('user-a'), false);
-    confirmDocs = [];
-    retryReturnsEmptyFromCache = false;
-    assert.equal(confirmDocs.length, 0);
-    assert.equal(retryReturnsEmptyFromCache, false);
 });
 
 test('stale reads never return deleted/edited recipes to callers and cold account switches cancel superseded reads', async () => {

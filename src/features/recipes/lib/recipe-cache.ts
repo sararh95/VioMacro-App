@@ -254,14 +254,18 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 throw new RecipeCacheCancelledError('Recipe cache read was superseded by newer local changes.');
             }
 
-            // Never downgrade an existing complete cache entry with a cache-derived
-            // offline partial subset — even after invalidation (keep `entry.stale`
-            // intact so the next online open still revalidates from the server).
+            // Never downgrade an existing populated complete cache entry with a
+            // smaller cache-derived offline partial subset — even after
+            // invalidation (keep `entry.stale` intact so the next online open
+            // still revalidates from the server). Never let an obsolete empty
+            // cache suppress newly confirmed recipes.
             if (
                 completeness === 'partial' &&
                 entry &&
                 entry.uid === uid &&
-                entry.completeness === 'complete'
+                entry.completeness === 'complete' &&
+                entry.recipes.length > 0 &&
+                (!entry.stale || entry.recipes.length >= recipes.length)
             ) {
                 return {
                     recipes: entry.recipes,

@@ -44,15 +44,16 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
         let cancelled = false;
         const uid = user.uid;
         const cached = getCachedRecipes(uid);
+        const freshCache = isRecipeCacheFresh(uid);
         const forceRefresh = reloadToken !== lastHandledReloadTokenRef.current;
         lastHandledReloadTokenRef.current = reloadToken;
 
-        if (cached && !forceRefresh) {
+        if (cached && !forceRefresh && (freshCache || cached.recipes.length > 0)) {
             setRecipes(cached.recipes);
             setLoadError(null);
             setLoading(false);
 
-            if (isRecipeCacheFresh(uid)) {
+            if (freshCache) {
                 return () => { cancelled = true; };
             }
 
@@ -73,7 +74,7 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
             setLoading(true);
             setLoadError(null);
             try {
-                const { recipes: all } = await loadCachedRecipes(uid, { forceRefresh });
+                const { recipes: all } = await loadCachedRecipes(uid, { forceRefresh: forceRefresh || Boolean(cached) });
                 if (cancelled) return;
                 setRecipes(all);
             } catch (err) {

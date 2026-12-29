@@ -539,19 +539,20 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         let cancelled = false;
         const uid = user.uid;
         const cached = getCachedRecipes(uid);
+        const freshCache = isRecipeCacheFresh(uid);
         const forceRefresh = loadAttempt !== lastHandledLoadAttemptRef.current;
         lastHandledLoadAttemptRef.current = loadAttempt;
 
-        if (cached && !forceRefresh) {
+        if (cached && !forceRefresh && (freshCache || cached.recipes.length > 0)) {
             setRecipes(cached.recipes);
             setLoadError(false);
             setLoading(false);
 
-            if (isRecipeCacheFresh(uid)) {
+            if (freshCache) {
                 return () => { cancelled = true; };
             }
 
-            // Stale or partial cache: show cached list immediately and refresh quietly.
+            // Stale or partial populated cache: show cached list immediately and refresh quietly.
             // Never replace valid cached recipes with an error if the refresh fails (R3).
             void loadCachedRecipes(uid, { forceRefresh: true })
                 .then((result) => {
@@ -566,21 +567,23 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             return () => { cancelled = true; };
         }
 
+        const hasPopulatedCache = Boolean(cached && cached.recipes.length > 0);
+
         async function loadRecipes() {
-            if (!cached) {
+            if (!hasPopulatedCache) {
                 setRecipes([]);
                 setLoading(true);
             }
             setLoadError(false);
             try {
-                const result = await loadCachedRecipes(uid, { forceRefresh });
+                const result = await loadCachedRecipes(uid, { forceRefresh: forceRefresh || Boolean(cached) });
                 if (cancelled) return;
                 setRecipes(result.recipes);
                 setLoadError(false);
             } catch (error) {
                 if (cancelled || isRecipeCacheCancelledError(error)) return;
                 console.error('Failed to load recipes:', error);
-                if (!cached) {
+                if (!hasPopulatedCache) {
                     setLoadError(true);
                 }
             } finally {
