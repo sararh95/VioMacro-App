@@ -214,6 +214,53 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.equal(afterMixed1.recipes[0].calories, 700);
     assert.equal(mixedCache.getCached('user-a')?.stale, true);
 
+    // 5c. Larger partial result (502 docs: 2 new + 498 existing on server page + 2 cached) MUST still retain all 503 recipes
+    //     and remain stale until a full server read completes!
+    const newTwo = [makeRecipe('new-1', 'New 1'), makeRecipe('new-2', 'New 2')];
+    const page1WithNew = [...newTwo, ...full501.slice(0, 498)];
+    const largerPartialCache = createRecipeCache({
+        fetchAll: async () => {
+            if (largerPartialStep === 0) {
+                largerPartialStep += 1;
+                return { recipes: full501, fromCache: false, serverConfirmedIds: new Set(full501.map(r => r.id!)) };
+            }
+            return {
+                recipes: [...page1WithNew, full501[498], full501[499]], // 502 docs, missing r-500
+                fromCache: true,
+                serverConfirmedIds: new Set(page1WithNew.map(r => r.id!)),
+            };
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    let largerPartialStep = 0;
+    await largerPartialCache.load('user-a');
+    largerPartialCache.invalidate('user-a');
+    const afterLargerPartial = await largerPartialCache.load('user-a');
+    assert.equal(afterLargerPartial.recipes.length, 503, 'must retain all 501 existing + 2 new recipes');
+    assert.ok(afterLargerPartial.recipes.some(r => r.id === 'r-500'), 'oldest recipe r-500 must never be dropped');
+    assert.equal(largerPartialCache.getCached('user-a')?.stale, true);
+
+    // 5d. Empty initial read -> server confirmation finds updated 700 kcal -> cached retry returns stale 400 kcal with empty serverConfirmedIds:
+    //     MUST preserve the server-confirmed 700 kcal!
+    let confirmRetryStep = 0;
+    const confirmRetryCache = createRecipeCache({
+        fetchAll: async () => {
+            confirmRetryStep += 1;
+            if (confirmRetryStep === 1) {
+                return { recipes: [makeRecipe('r-0', 'Dish', { calories: 400 })], fromCache: false, serverConfirmedIds: new Set(['r-0']) };
+            }
+            if (confirmRetryStep === 2) {
+                return { recipes: [], fromCache: true, serverConfirmedIds: new Set() };
+            }
+            return { recipes: [makeRecipe('r-0', 'Dish', { calories: 400 })], fromCache: true, serverConfirmedIds: new Set() };
+        },
+        confirmEmptyFromServer: async () => [makeRecipe('r-0', 'Dish', { calories: 700 })],
+    });
+    await confirmRetryCache.load('user-a');
+    confirmRetryCache.invalidate('user-a');
+    const afterConfirmCachedRetry = await confirmRetryCache.load('user-a');
+    assert.equal(afterConfirmCachedRetry.recipes[0].calories, 700, 'cached retry must not overwrite server-confirmed 700 kcal with 400 kcal');
+
     // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
     let serverEmptyConfirm: Recipe[] = [];
     let cacheRetryDocs: Recipe[] = [];
