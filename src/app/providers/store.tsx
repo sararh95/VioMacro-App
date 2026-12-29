@@ -293,8 +293,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     initErrorRef.current = initError;
     const prevRecoveryVersionRef = useRef(initRecoveryVersion ?? 0);
     const storeSessionRef = useRef(0);
+    const settingsReadSeqRef = useRef(0);
     const planReadSeqRef = useRef(0);
     const groceryReadSeqRef = useRef(0);
+    const inFlightSettingsRef = useRef<{ uid: string; session: number; seq: number } | null>(null);
     const inFlightPlanRef = useRef<{ uid: string; session: number; seq: number } | null>(null);
     const inFlightGroceryRef = useRef<{
         uid: string;
@@ -334,8 +336,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         storeSessionRef.current += 1;
+        settingsReadSeqRef.current += 1;
         planReadSeqRef.current += 1;
         groceryReadSeqRef.current += 1;
+        inFlightSettingsRef.current = null;
         inFlightPlanRef.current = null;
         inFlightGroceryRef.current = null;
         dispatch({ type: 'RESET_FOR_NEW_USER' });
@@ -521,6 +525,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const uid = user.uid;
         const startSession = storeSessionRef.current;
         const weekStart = getWeekStartKey();
+        const mySettingsSeq = ++settingsReadSeqRef.current;
         const myPlanSeq = ++planReadSeqRef.current;
         const myGrocerySeq = ++groceryReadSeqRef.current;
 
@@ -539,11 +544,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         // 1. User Settings unlocks SavedDataGate as soon as it resolves without
         //    waiting for activePlan or groceryItems. Every dispatch checks `cancelled`
-        //    independently (AUD-015) and failed reads (or missing reads while
-        //    account initialization failed) never synthesize onboarding defaults.
+        //    and `settingsReadSeqRef` independently (AUD-015) so stale reads can never
+        //    overwrite newer saves, and failed/missing reads during init failure never
+        //    synthesize onboarding defaults.
+        const trackedSettings = { uid, session: startSession, seq: mySettingsSeq };
+        inFlightSettingsRef.current = trackedSettings;
         void withTimeout(userService.getUserSettings(uid), 'Settings load')
             .then((settings) => {
-                if (cancelled || storeSessionRef.current !== startSession) return;
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
                 if (!settings && initErrorRef.current) {
                     reportPartialLoadError();
                     dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
@@ -556,7 +565,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
             })
             .catch((error) => {
-                if (cancelled || storeSessionRef.current !== startSession) return;
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
                 console.error("Failed to load settings", error);
                 reportPartialLoadError();
                 dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
@@ -611,6 +621,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         return () => {
             cancelled = true;
+            if (inFlightSettingsRef.current === trackedSettings) {
+                inFlightSettingsRef.current = null;
+            }
             if (inFlightPlanRef.current === trackedPlan) {
                 inFlightPlanRef.current = null;
             }
@@ -620,33 +633,47 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
     }, [user, loadAttempt]);
 
-    // When `Retry setup` recovers after an initialization error, reconcile the
-    // store's userSettings from the authoritative initialization result so a
-    // returning account can never stay on missing/default settings.
+    // When `Retry setup` recovers after an initialization error while the store
+    // has no settings (and no initial/retry settings read is already in flight),
+    // reconcile userSettings from the authoritative initialization result.
+    // Guarded by `settingsReadSeqRef` so a delayed recovery response can never
+    // overwrite a newer committed settings edit, onboarding completion, or check-in.
     useEffect(() => {
         const nextVersion = initRecoveryVersion ?? 0;
         if (nextVersion === prevRecoveryVersionRef.current) return;
         prevRecoveryVersionRef.current = nextVersion;
         if (!user) return;
+        if (stateRef.current.userSettings !== null) return;
+        if (inFlightSettingsRef.current?.uid === user.uid && inFlightSettingsRef.current.session === storeSessionRef.current) {
+            return;
+        }
 
         let cancelled = false;
         const uid = user.uid;
         const startSession = storeSessionRef.current;
+        const mySettingsSeq = ++settingsReadSeqRef.current;
+        const trackedSettings = { uid, session: startSession, seq: mySettingsSeq };
+        inFlightSettingsRef.current = trackedSettings;
         void withTimeout(userService.getUserSettings(uid), 'Settings load')
             .then((settings) => {
-                if (cancelled || storeSessionRef.current !== startSession) return;
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
                 if (settings) {
                     dispatch({ type: 'SET_USER_SETTINGS', payload: settings });
                 }
                 dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
             })
             .catch((error) => {
-                if (cancelled || storeSessionRef.current !== startSession) return;
+                if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
                 console.error('Failed to reconcile settings after setup recovery', error);
             });
 
         return () => {
             cancelled = true;
+            if (inFlightSettingsRef.current === trackedSettings) {
+                inFlightSettingsRef.current = null;
+            }
         };
     }, [initRecoveryVersion, user]);
 
@@ -1046,6 +1073,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const sent = withGoalStart(stateRef.current.userSettings, settings);
         await userService.updateUserSettings(user!.uid, sent);
         assertSession();
+        // Supersede any earlier settings read/reconciliation so a late response
+        // can never overwrite this committed edit or reopen completed onboarding.
+        settingsReadSeqRef.current += 1;
         // Publishing completion early unmounts onboarding and destroys its
         // draft on rejection. Merge only the committed fields into current state.
         dispatch({ type: 'MERGE_USER_SETTINGS', payload: sent });
@@ -1059,6 +1089,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (sessionRef.current !== user || auth.currentUser !== user) {
             throw new Error('Your sign-in changed. Please retry from your current account.');
         }
+        settingsReadSeqRef.current += 1;
         dispatch({ type: 'MERGE_USER_SETTINGS', payload: { currentWeight: data.weight } });
     }, [user]);
 

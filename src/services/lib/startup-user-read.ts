@@ -16,8 +16,10 @@ export function isSettingsRecord(value: unknown): value is Record<string, unknow
  * - In-flight sharing + one-shot consumption (bounded by a short TTL) eliminates
  *   the duplicate startup read even when `initializeUser` resolves a few ms
  *   before `AppProvider`'s effect runs.
- * - Immediately dropped on consumption, rejection, write invalidation, or auth
- *   session change so `Retry Saved Data` and account switches always read fresh.
+ * - One-shot consumption (with TTL measured from settlement, and rejected
+ *   initializations retained until consumed once or replaced by a retry) drops
+ *   the handoff on consumption, write invalidation, or auth session change so
+ *   `Retry Saved Data` and account switches always read fresh.
  */
 export function createStartupUserDocHandoff<TResult = Record<string, unknown> | null>(options?: {
     now?: () => number;

@@ -102,7 +102,7 @@ export async function getUserSettings(userId: string): Promise<UserSettings | nu
         userId,
         async () => {
             let snapshot = await getDoc(settingsRef);
-            if (snapshot.metadata?.fromCache) {
+            if (snapshot.metadata?.fromCache || snapshot.metadata?.hasPendingWrites) {
                 snapshot = await getDocFromServer(settingsRef);
             }
             if (!snapshot.exists()) return null;
@@ -269,7 +269,7 @@ export async function initializeUser(userId: string, email: string | null): Prom
         // duplicate user-doc read AND skips an unnecessary transaction when
         // server-backed settings already exist.
         let existing = await getDoc(userRef);
-        if (existing.metadata?.fromCache) {
+        if (existing.metadata?.fromCache || existing.metadata?.hasPendingWrites) {
             existing = await getDocFromServer(userRef);
         }
         if (existing.exists() && isSettingsRecord(existing.data()?.settings)) {
