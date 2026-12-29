@@ -169,6 +169,51 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.equal(cache.getCached('user-a')?.recipes.length, 501);
     assert.equal(cache.getCached('user-a')?.stale, true, 'invalidated complete cache must remain stale until server refresh succeeds');
 
+    // 5b. Mixed server + cache pagination after re-import: 500 server-confirmed docs (with r-0 updated to 700 kcal)
+    //     + empty cached page 2 MUST preserve all 501 recipes AND keep the server-confirmed 700 kcal update!
+    const updatedFirstPage = partial500.map((r, i) => (i === 0 ? { ...r, calories: 700 } : r));
+    const serverIds500 = new Set(updatedFirstPage.map(r => r.id!));
+    let mixedPhase: 'initial' | 'mixed-500-plus-0' | 'mixed-500-plus-1' = 'initial';
+    const mixedCache = createRecipeCache({
+        fetchAll: async () => {
+            if (mixedPhase === 'initial') {
+                return {
+                    recipes: full501.map((r, i) => (i === 0 ? { ...r, calories: 400 } : r)),
+                    fromCache: false,
+                    serverConfirmedIds: new Set(full501.map(r => r.id!)),
+                };
+            }
+            if (mixedPhase === 'mixed-500-plus-0') {
+                return {
+                    recipes: updatedFirstPage,
+                    fromCache: true,
+                    serverConfirmedIds: serverIds500,
+                };
+            }
+            return {
+                recipes: [...updatedFirstPage, full501[500]],
+                fromCache: true,
+                serverConfirmedIds: serverIds500,
+            };
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    await mixedCache.load('user-a');
+    assert.equal(mixedCache.getCached('user-a')?.recipes[0].calories, 400);
+
+    mixedCache.invalidate('user-a');
+    mixedPhase = 'mixed-500-plus-0';
+    const afterMixed0 = await mixedCache.load('user-a');
+    assert.equal(afterMixed0.recipes.length, 501, 'all 501 recipes must be preserved');
+    assert.equal(afterMixed0.recipes[0].calories, 700, 'server-confirmed re-import macros must not revert to 400');
+    assert.equal(mixedCache.getCached('user-a')?.stale, true);
+
+    mixedPhase = 'mixed-500-plus-1';
+    const afterMixed1 = await mixedCache.load('user-a');
+    assert.equal(afterMixed1.recipes.length, 501);
+    assert.equal(afterMixed1.recipes[0].calories, 700);
+    assert.equal(mixedCache.getCached('user-a')?.stale, true);
+
     // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
     let serverEmptyConfirm: Recipe[] = [];
     let cacheRetryDocs: Recipe[] = [];

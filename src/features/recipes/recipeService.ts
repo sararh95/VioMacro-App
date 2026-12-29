@@ -147,9 +147,14 @@ function withoutId<T extends { id?: string }>(value: T): Omit<T, 'id'> {
  */
 export const RECIPE_PAGE_SIZE = 500;
 
-export async function getRecipesWithMetadata(userId: string): Promise<{ recipes: Recipe[]; fromCache: boolean }> {
+export async function getRecipesWithMetadata(userId: string): Promise<{
+    recipes: Recipe[];
+    fromCache: boolean;
+    serverConfirmedIds: Set<string>;
+}> {
     const recipesRef = recipesCollection(db, userId);
     const recipes: Recipe[] = [];
+    const serverConfirmedIds = new Set<string>();
     let fromCache = false;
     let cursor: QueryDocumentSnapshot | undefined;
     for (;;) {
@@ -159,9 +164,13 @@ export async function getRecipesWithMetadata(userId: string): Promise<{ recipes:
             ? query(recipesRef, orderBy('createdAt', 'desc'), startAfter(cursor), limit(RECIPE_PAGE_SIZE))
             : query(recipesRef, orderBy('createdAt', 'desc'), limit(RECIPE_PAGE_SIZE));
         const snapshot = await getDocs(page);
-        if (snapshot.metadata.fromCache) fromCache = true;
+        if (snapshot.metadata.fromCache) {
+            fromCache = true;
+        } else {
+            snapshot.docs.forEach(doc => serverConfirmedIds.add(doc.id));
+        }
         snapshot.docs.forEach(doc => recipes.push({ id: doc.id, ...doc.data() } as Recipe));
-        if (snapshot.docs.length < RECIPE_PAGE_SIZE) return { recipes, fromCache };
+        if (snapshot.docs.length < RECIPE_PAGE_SIZE) return { recipes, fromCache, serverConfirmedIds };
         cursor = snapshot.docs[snapshot.docs.length - 1];
     }
 }

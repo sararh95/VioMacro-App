@@ -21,6 +21,8 @@ export interface RecipeFetchResponse {
     recipes: Recipe[];
     /** True when any page came from Firestore's local cache instead of the server. */
     fromCache: boolean;
+    /** Document IDs read from pages where `snapshot.metadata.fromCache === false`. */
+    serverConfirmedIds?: ReadonlySet<string>;
 }
 
 export interface RecipeCacheFetcher {
@@ -189,32 +191,40 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         const request = (async (): Promise<RecipeLoadResult> => {
             let recipes: Recipe[];
             let completeness: RecipeCacheCompleteness;
+            let serverConfirmedIds: ReadonlySet<string> | undefined;
             try {
                 const firstRead = await deps.fetchAll(uid);
                 recipes = firstRead.recipes;
                 completeness = firstRead.fromCache ? 'partial' : 'complete';
+                serverConfirmedIds = firstRead.serverConfirmedIds;
 
                 if (recipes.length === 0) {
                     const confirmed = await deps.confirmEmptyFromServer(uid);
                     if (confirmed.length === 0) {
                         recipes = [];
                         completeness = 'complete';
+                        serverConfirmedIds = new Set();
                     } else {
+                        const confirmedIds = new Set(confirmed.map(r => r.id).filter((id): id is string => Boolean(id)));
                         try {
                             const retryRead = await deps.fetchAll(uid);
                             if (!retryRead.fromCache) {
                                 recipes = retryRead.recipes;
                                 completeness = 'complete';
+                                serverConfirmedIds = retryRead.serverConfirmedIds;
                             } else if (retryRead.recipes.length >= confirmed.length) {
                                 recipes = retryRead.recipes;
                                 completeness = 'partial';
+                                serverConfirmedIds = retryRead.serverConfirmedIds ?? confirmedIds;
                             } else {
                                 recipes = confirmed;
                                 completeness = 'partial';
+                                serverConfirmedIds = confirmedIds;
                             }
                         } catch {
                             recipes = confirmed;
                             completeness = 'partial';
+                            serverConfirmedIds = confirmedIds;
                         }
                     }
                 }
@@ -257,8 +267,9 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
             // Never downgrade an existing populated complete cache entry with a
             // smaller cache-derived offline partial subset — even after
             // invalidation (keep `entry.stale` intact so the next online open
-            // still revalidates from the server). Never let an obsolete empty
-            // cache suppress newly confirmed recipes.
+            // still revalidates from the server). When some pages ARE server-
+            // confirmed (mixed pagination), merge those server-confirmed updates
+            // into the complete collection so updated macros/titles are never lost.
             if (
                 completeness === 'partial' &&
                 entry &&
@@ -267,6 +278,32 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
                 entry.recipes.length > 0 &&
                 (!entry.stale || entry.recipes.length >= recipes.length)
             ) {
+                if (serverConfirmedIds && serverConfirmedIds.size > 0) {
+                    const confirmedById = new Map<string, Recipe>();
+                    const newConfirmed: Recipe[] = [];
+                    const existingIds = new Set(entry.recipes.map(r => r.id).filter((id): id is string => Boolean(id)));
+                    for (const recipe of recipes) {
+                        if (!recipe.id || !serverConfirmedIds.has(recipe.id)) continue;
+                        confirmedById.set(recipe.id, recipe);
+                        if (!existingIds.has(recipe.id)) newConfirmed.push(recipe);
+                    }
+                    if (confirmedById.size > 0) {
+                        const merged = [
+                            ...newConfirmed,
+                            ...entry.recipes.map((existing) =>
+                                existing.id && confirmedById.has(existing.id)
+                                    ? confirmedById.get(existing.id)!
+                                    : existing,
+                            ),
+                        ];
+                        entry = {
+                            ...entry,
+                            recipes: merged,
+                            stale: true,
+                            generation: startGeneration,
+                        };
+                    }
+                }
                 return {
                     recipes: entry.recipes,
                     completeness: 'complete',
