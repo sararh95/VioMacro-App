@@ -1,5 +1,15 @@
 # VioMacro QA Ledger
 
+## 2026-12-28 Speed PR 1: Self-hosted Inter and 94-icon Material Symbols font
+
+Speed Wave 1, PR 1 (Hosting only; no rules, indexes, Storage or Functions changes).
+
+- **Baseline on live `dd3717e` (2026-12-28):** `index.html` loaded external Google Fonts stylesheets (`Inter` + full variable `Material Symbols Outlined` WOFF2 = `1,120.2 KB`), `dist/index.html` preloaded `charts-DVEzxjBW.js` (`311.7 KB`), and `RecipeThumb` loaded all 127 recipe photos (`46.7 MB`) eagerly.
+- **Change:** Self-hosted `Inter` (`inter-latin.woff2` 47.2 KB + on-demand `inter-latin-ext.woff2` 83.2 KB, variable 400–800, `font-display: swap`) and a 94-icon static subset of `Material Symbols Outlined` (`material-symbols-outlined.woff2` 12.7 KB, `opsz=24, wght=400, FILL=1, GRAD=0`, `font-display: block`) with full OFL-1.1 and Apache-2.0 license texts distributed in `public/FONT-LICENSES.txt` (`dist/FONT-LICENSES.txt`) and checked manifest `src/assets/fonts/material-symbols-manifest.json`. Placed the full `.material-symbols-outlined` metrics rule outside `@layer` in `src/index.css`. Removed Google Fonts links and tightened CSP (`font-src 'self'`, `style-src 'self' 'unsafe-inline'`) and `tests/unit/no-external-hosts.test.ts`.
+- **Red on BASE `dd3717e`:** 4/4 tests in `tests/unit/material-symbols.test.ts` failed (missing font files, missing manifest, Google Fonts links in `index.html`, missing self-hosted `@font-face`).
+- **Astra 6.3 review round 1 catches (all 5 fixed):** (1) upgraded `material-symbols.test.ts` icon extraction to TypeScript AST so dynamic maps (`error`) and JSX after `accept="image/*"` (`image`, `picture_as_pdf`) are all caught (94/94); (2) added real WOFF2 Brotli + OpenType `cmap`/`GSUB` ligature binary verification for all 94 icons plus negative control (`alarm`); (3) replaced regex CSS checks with structural brace/layer CSS parsing + built-browser computed-style and `document.fonts` check in `tests/e2e/public.spec.ts`; (4) expanded `no-external-hosts.test.ts` to scan `.css` with token-aware comment stripping and asserted exact `font-src` + `style-src` in `tests/unit/csp-build.test.ts`; (5) shipped complete OFL-1.1 + Apache-2.0 texts in `public/FONT-LICENSES.txt`.
+- **Green:** `tests/unit/material-symbols.test.ts` 5/5 pass, `no-external-hosts.test.ts` 6/6 pass, `csp-build.test.ts` 3/3 pass; `eslint .` clean; `npm run build` emits `material-symbols-outlined-*.woff2` (12.7 KB, 88x smaller than 1,120.2 KB), `inter-latin-*.woff2` (47.2 KB), and `FONT-LICENSES.txt` with zero Google Fonts references in `dist/index.html`.
+
 ## 2026-12-27 Calorie button, step timer and the goal of a planned week
 
 CK21-2, CK21-3 and CK21-4 (P2). [PR #40](https://github.com/sararh95/VioMacro-App/pull/40)

@@ -66,6 +66,10 @@ for (const mode of ['production', 'development']) {
             'GAPI telemetry needs the exact apis.google.com connection source');
         assert.ok(policy.get('script-src')?.includes('https://apis.google.com'),
             'The Firebase Auth mobile gapi loader must remain permitted');
+        assert.deepEqual(policy.get('font-src'), ["'self'"],
+            'Built CSP font-src must permit only self-hosted fonts');
+        assert.deepEqual(policy.get('style-src'), ["'self'", "'unsafe-inline'"],
+            'Built CSP style-src must permit only self and inline styles');
         assert.deepEqual(policy.get('frame-src')?.filter(isLoopback), [],
             'A production build must not allow localhost or 127.0.0.1 frames, even with mode=development');
     });
@@ -76,6 +80,8 @@ test('built emulator CSP permits only the configured Auth port on both loopback 
     assert.ok(policy.get('connect-src')?.includes('https://www.google.com'));
     assert.ok(policy.get('connect-src')?.includes('https://apis.google.com'));
     assert.ok(policy.get('script-src')?.includes('https://apis.google.com'));
+    assert.deepEqual(policy.get('font-src'), ["'self'"]);
+    assert.deepEqual(policy.get('style-src'), ["'self'", "'unsafe-inline'"]);
     assert.deepEqual(policy.get('frame-src')?.filter(isLoopback).sort(), [
         `http://127.0.0.1:${authPort}`,
         `http://localhost:${authPort}`,

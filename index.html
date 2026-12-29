@@ -15,8 +15,8 @@
       are now generated locally (src/lib/visuals.ts).
 
       img-src is pinned so a new external image host cannot creep back in
-      unnoticed. Google Fonts stays on purpose — it is a deliberate typography
-      choice, not a decorative fallback.
+      unnoticed. Inter and Material Symbols are self-hosted (src/assets/fonts)
+      so the app makes no external Google Fonts requests.
 
       Firebase needs: connect-src for Firestore/Auth/Functions and their
       websockets, plus localhost for the emulators. frame-src covers the
@@ -36,8 +36,8 @@
       content="
         default-src 'self';
         img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://www.google.com http://127.0.0.1:* http://localhost:*;
-        font-src 'self' https://fonts.gstatic.com;
-        style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
+        font-src 'self';
+        style-src 'self' 'unsafe-inline';
         script-src 'self' 'unsafe-inline' https://www.google.com https://www.gstatic.com https://apis.google.com;
         connect-src 'self' https://www.google.com https://apis.google.com https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net wss://*.firebaseio.com http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*;
         frame-src 'self' https://*.firebaseapp.com https://www.google.com;
@@ -46,12 +46,6 @@
       "
     />
 
-    <!-- Google Fonts: Inter -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <!-- Material Symbols -->
-    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
   </head>
   <body>
     <div id="root"></div>

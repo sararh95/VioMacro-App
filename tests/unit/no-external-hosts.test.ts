@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import ts from 'typescript';
 
 /**
  * Guard tests for PR-3 — "cut the outside world".
@@ -11,16 +12,14 @@ import { join, relative, sep } from 'node:path';
  * dependency; both crept in as convenient fallbacks. They leak the viewer's
  * IP and referrer, and they break the day a photo id is retired.
  *
- * Google Fonts stays on purpose — it is a deliberate typography choice made
- * in index.html, not an accidental image fallback. It is allow-listed below.
+ * Fonts (Inter and Material Symbols) are self-hosted in src/assets/fonts so no
+ * external typography host is needed.
  */
 
 const SRC = join(process.cwd(), 'src');
 
 /** Hosts that live code may reference. Everything else is a failure. */
 const ALLOWED_HOSTS = [
-    'fonts.googleapis.com',
-    'fonts.gstatic.com',
     'www.w3.org',                 // SVG namespaces
     'firebasestorage.googleapis.com',
     'example.com',                // placeholder text in an input, not a request
@@ -36,7 +35,7 @@ function walk(dir: string): string[] {
     for (const entry of readdirSync(dir)) {
         const full = join(dir, entry);
         if (statSync(full).isDirectory()) out.push(...walk(full));
-        else if (/\.(ts|tsx)$/.test(full)) out.push(full);
+        else if (/\.(ts|tsx|css)$/.test(full)) out.push(full);
     }
     return out;
 }
@@ -44,15 +43,44 @@ function walk(dir: string): string[] {
 /**
  * Scan shipped code only. A comment explaining why a host was removed must not
  * count as the host still being referenced — same rule as no-invented-data.
+ * Uses token-aware stripping so string literals like `accept="image/*"` are
+ * never mistaken for block comment openings.
  */
-function stripComments(src: string): string {
-    return src
-        .replace(/\/\*[\s\S]*?\*\//g, ' ')
-        .replace(/(^|[^:])\/\/[^\r\n]*/g, '$1');
+function stripComments(src: string, filePath: string): string {
+    if (filePath.endsWith('.css')) {
+        let out = '';
+        let inString: '"' | "'" | null = null;
+        for (let i = 0; i < src.length; i++) {
+            const ch = src[i];
+            if (inString) {
+                out += ch;
+                if (ch === '\\' && i + 1 < src.length) { out += src[++i]; continue; }
+                if (ch === inString) inString = null;
+                continue;
+            }
+            if (ch === '"' || ch === "'") { inString = ch; out += ch; continue; }
+            if (ch === '/' && src[i + 1] === '*') {
+                i += 2;
+                while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++;
+                i++;
+                out += ' ';
+                continue;
+            }
+            out += ch;
+        }
+        return out;
+    }
+
+    const kind = filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const sf = ts.createSourceFile(filePath, src, ts.ScriptTarget.Latest, true, kind);
+    return ts.createPrinter({ removeComments: true }).printFile(sf);
 }
 
 const files = walk(SRC)
-    .map((f) => ({ path: relative(SRC, f).split(sep).join('/'), text: stripComments(readFileSync(f, 'utf8')) }))
+    .map((f) => {
+        const path = relative(SRC, f).split(sep).join('/');
+        return { path, text: stripComments(readFileSync(f, 'utf8'), path) };
+    })
     .filter((f) => !EXCLUDED_PATHS.some((p) => f.path.startsWith(p)));
 
 function externalHostsIn(text: string): string[] {
@@ -130,6 +158,18 @@ test('a stored image URL from an untrusted host is never requested', async () =>
 });
 
 // ------------------------------------------------------------------- the CSP
+
+test('comment stripping preserves template URLs and strings after accept="image/*"', () => {
+    const sample = `
+        // comment mentioning https://evil.example.com/ignored
+        const a = <input accept="image/*" />;
+        const b = \`prefix \${x} https://images.unsplash.com/\${formId} and https://cdn.evil.test/\${y}\`;
+    `;
+    const stripped = stripComments(sample, 'sample.tsx');
+    assert.deepEqual(externalHostsIn(stripped).sort(), ['cdn.evil.test', 'images.unsplash.com']);
+    const cssSample = `/* https://ignored.example.com */ @font-face { src: url("https://fonts.gstatic.com/x.woff2"); }`;
+    assert.deepEqual(externalHostsIn(stripComments(cssSample, 'sample.css')), ['fonts.gstatic.com']);
+});
 
 test('index.html carries a Content-Security-Policy that pins image sources', () => {
     const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
