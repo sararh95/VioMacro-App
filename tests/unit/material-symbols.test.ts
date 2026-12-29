@@ -546,13 +546,22 @@ test('actual WOFF2 binary contains a valid OpenType GSUB ligature glyph for ever
     );
 });
 
+function extractHtmlHosts(html: string): Set<string> {
+    return new Set(
+        [...html.matchAll(/(?:https?:)?\/\/([a-z0-9.-]+)/gi)].map((m) => m[1].toLowerCase()),
+    );
+}
+
 test('index.html loads no external Google Fonts stylesheets and pins font-src and style-src', () => {
     const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
-    const htmlHosts = new Set(
-        [...html.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)].map((m) => m[1].toLowerCase()),
-    );
+    const htmlHosts = extractHtmlHosts(html);
     assert.ok(!htmlHosts.has('fonts.googleapis.com'), 'index.html must not reference fonts.googleapis.com');
     assert.ok(!htmlHosts.has('fonts.gstatic.com'), 'index.html must not reference fonts.gstatic.com');
+
+    // Negative check: protocol-relative Google Fonts URLs are also caught.
+    const protoRel = extractHtmlHosts('<link href="//fonts.googleapis.com/css2" /><link href="//fonts.gstatic.com/x" />');
+    assert.ok(protoRel.has('fonts.googleapis.com'));
+    assert.ok(protoRel.has('fonts.gstatic.com'));
 
     const fontSrc = html.match(/(?:^|[;\r\n])\s*font-src\s+([^;]+);/)?.[1]?.trim().split(/\s+/);
     assert.deepEqual(fontSrc, ["'self'"], 'CSP font-src must allow only self-hosted fonts');
