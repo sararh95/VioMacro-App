@@ -28,7 +28,9 @@ async function importWithFixedSizeNotes(uid: string, preview: Preview, save: boo
         const note = fixedSizeNote(entry);
         if (cardResult.checked > 0 && note) result.fixedSizeNotes.push(note);
     }
-    if (save && result.needsRevalidate && getRecipeCacheSession() === startSession) {
+    if (save && result.needsRevalidate) {
+        // Route through session-aware invalidation so same-account reauthentication
+        // (A -> sign out -> A) reconciles while A -> B stays isolated.
         invalidateRecipeCache(uid, startSession);
     }
     return result;

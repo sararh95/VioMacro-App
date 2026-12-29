@@ -6,6 +6,7 @@ import {
     classifyRecipeSnapshotPage,
     createRecipeCache,
     DEFAULT_RECIPE_CACHE_TTL_MS,
+    findMissingRecipeIds,
     isRecipeCacheCancelledError,
 } from '../../src/features/recipes/lib/recipe-cache.ts';
 import { createFavoriteTracker } from '../../src/features/recipes/lib/favorite-tracker.ts';
@@ -751,6 +752,46 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.equal(reauthCache.isFresh('user-b'), true);
     unsubReauthB();
 
+    // 5w. Card import cross-session invalidation reconciles A -> sign out -> A while keeping A -> B isolated.
+    reauthCache.clear(); // back to A
+    const cardReauthEvents: string[] = [];
+    const unsubCardA = reauthCache.subscribe('user-a', (_e, reason) => { cardReauthEvents.push(reason); });
+    const oldCardSessionA = reauthCache.getSession();
+    reauthCache.clear(); // sign out
+    reauthCache.clear(); // sign back into A
+    await reauthCache.load('user-a');
+    cardReauthEvents.length = 0;
+    reauthCache.invalidate('user-a', oldCardSessionA);
+    assert.deepEqual(cardReauthEvents, ['invalidate'], 'cross-session card import invalidation reconciles same-account A');
+    unsubCardA();
+
+    reauthCache.clear(); // switch to B
+    const cardBEvents: string[] = [];
+    const unsubCardB = reauthCache.subscribe('user-b', (_e, reason) => { cardBEvents.push(reason); });
+    await reauthCache.load('user-b');
+    cardBEvents.length = 0;
+    reauthCache.invalidate('user-a', oldCardSessionA);
+    assert.deepEqual(cardBEvents, [], 'cross-session card import invalidation from A must never touch B');
+    assert.equal(reauthCache.isFresh('user-b'), true);
+    unsubCardB();
+
+    // 5x. findMissingRecipeIds catches recipes deleted while AI generation was in flight
+    //     while allowing generic meals with null/undefined recipeId.
+    assert.deepEqual(
+        findMissingRecipeIds(['x', null, undefined, 'y'], [makeRecipe('y', 'Kept Y')]),
+        ['x'],
+    );
+    assert.deepEqual(
+        findMissingRecipeIds([null, undefined, ''], [makeRecipe('y', 'Kept Y')]),
+        [],
+        'generic meals with no recipeId are always allowed',
+    );
+    assert.deepEqual(
+        findMissingRecipeIds(['x'], null),
+        ['x'],
+        'cleared cache rejects referenced recipe IDs',
+    );
+
     // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
     let serverEmptyConfirm: Recipe[] = [];
     let cacheRetryDocs: Recipe[] = [];
@@ -968,7 +1009,9 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     assert.match(serviceSrc, /subscribeRecipeCache\(/);
     assert.match(importSrc, /getRecipeCacheSession\(\)/);
     assert.match(importSrc, /upsertCachedRecipe\(uid,/);
-    assert.match(importSrc, /invalidateRecipeCache\(uid,\s*startSession\)/);
+    assert.match(importSrc, /if \(!options\?\.deferInvalidate && needsRevalidate\)\s*\{[\s\S]*?invalidateRecipeCache\(uid,\s*startSession\)/);
+    assert.match(importPanelSrc, /if \(save && result\.needsRevalidate\)\s*\{[\s\S]*?invalidateRecipeCache\(uid,\s*startSession\)/);
+    assert.match(plannerSrc, /findMissingRecipeIds\(/, 'MealPlanner must verify generated recipe IDs against current cache');
     assert.match(importSrc, /deferInvalidate/, 'card import must support batch-coalesced invalidation');
     assert.match(importSrc, /uncertain:\s*!definiteNoWrite/, 'ambiguous card import failures must trigger invalidation');
     assert.match(importPanelSrc, /deferInvalidate:\s*true/, 'batch panel must coalesce collection refresh to once per batch');

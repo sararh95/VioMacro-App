@@ -143,7 +143,9 @@ export async function runRecipeCardImport(
         if (result.matches) matches++;
         lines.push(...result.lines);
     }
-    if (!options?.deferInvalidate && needsRevalidate && getRecipeCacheSession() === startSession) {
+    if (!options?.deferInvalidate && needsRevalidate) {
+        // Route through session-aware invalidation so same-account reauthentication
+        // (A -> sign out -> A) reconciles via server refresh while A -> B stays isolated.
         invalidateRecipeCache(uid, startSession);
     }
     return { saved, checked, matches, lines, needsRevalidate };

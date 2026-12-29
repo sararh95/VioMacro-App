@@ -104,6 +104,26 @@ export function isRecipeCacheCancelledError(error: unknown): error is RecipeCach
     return error instanceof RecipeCacheCancelledError;
 }
 
+/**
+ * Return any referenced recipe IDs that are no longer present in the current
+ * account's recipe cache (ignoring generic/manual meals with no recipeId).
+ */
+export function findMissingRecipeIds(
+    recipeIds: Iterable<string | null | undefined>,
+    currentRecipes: ReadonlyArray<{ id?: string }> | null | undefined,
+): string[] {
+    const referenced = new Set<string>();
+    for (const id of recipeIds) {
+        if (typeof id === 'string' && id.trim().length > 0) {
+            referenced.add(id);
+        }
+    }
+    if (referenced.size === 0) return [];
+    if (!currentRecipes) return [...referenced];
+    const present = new Set(currentRecipes.map(r => r.id).filter((id): id is string => Boolean(id)));
+    return [...referenced].filter(id => !present.has(id));
+}
+
 const MAX_MUTATION_RETRIES = 2;
 
 /**

@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
 import { getCachedRecipes, getRecipe, getRecipeCacheSession, isRecipeCacheCancelledError, isRecipeCacheFresh, loadCachedRecipes, subscribeRecipeCache, type Recipe } from '../recipes/recipeService';
+import { findMissingRecipeIds } from '../recipes/lib/recipe-cache';
 import { batchBehavior } from '../recipes/card-view/portions';
 import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
 import { createEmptyPlan } from './lib/plan-generator';
@@ -769,6 +770,18 @@ function MealPlannerScreen() {
                     };
                 })
             };
+
+            const missingRecipeIds = findMissingRecipeIds(
+                hydratedPlan.days.flatMap(day => day.meals.map(meal => meal.recipeId)),
+                startUid ? getCachedRecipes(startUid)?.recipes : null,
+            );
+            if (missingRecipeIds.length > 0) {
+                setPlannerNotice({
+                    tone: 'error',
+                    message: 'A recipe in the generated plan was deleted while generating. Please try again.'
+                });
+                return;
+            }
 
             console.log("AI Plan generated:", hydratedPlan);
             setDraftPlan(keepPastGoals(userSettings, hydratedPlan, displayPlan));
