@@ -699,6 +699,58 @@ test('recipe cache classifies server vs cache-derived/interrupted 501-recipe rea
     assert.deepEqual(freshDelCache.getCached('user-a')?.recipes, []);
     assert.deepEqual(freshDelReasons, ['update']);
 
+    // 5v. Same-account reauthentication (A -> sign out -> A) reconciles a pending offline save
+    //     from the earlier session via fresh server invalidation (without trusting old payload),
+    //     while A -> B still leaves Account B completely untouched.
+    let reauthPhase: 'before-ack' | 'after-ack' = 'before-ack';
+    const reauthCache = createRecipeCache({
+        fetchAll: async (uid) => {
+            if (uid === 'user-b') {
+                return { recipes: [makeRecipe('b-1', 'User B Dish')], fromCache: false };
+            }
+            if (reauthPhase === 'before-ack') {
+                return classifyRecipeSnapshotPage({
+                    metadata: { fromCache: false, hasPendingWrites: true },
+                    docs: [
+                        { id: 'x', metadata: { hasPendingWrites: false }, data: () => ({ ...makeRecipe('x', 'Committed X') }) },
+                        { id: 'y', metadata: { hasPendingWrites: true }, data: () => ({ ...makeRecipe('y', 'Pending Y') }) },
+                    ],
+                });
+            }
+            return {
+                recipes: [makeRecipe('y', 'Committed Y'), makeRecipe('x', 'Committed X')],
+                fromCache: false,
+            };
+        },
+        confirmEmptyFromServer: async () => [],
+    });
+    const oldSessionA = reauthCache.getSession();
+    reauthCache.clear(); // sign out
+    reauthCache.clear(); // sign back into A
+    const reauthEvents: string[] = [];
+    const unsubReauthA = reauthCache.subscribe('user-a', (_e, reason) => { reauthEvents.push(reason); });
+    const loadedBeforeAck = await reauthCache.load('user-a');
+    assert.deepEqual(loadedBeforeAck.recipes.map(r => r.id), ['x'], 'pending Y excluded before ack');
+    // Offline create from oldSessionA now settles for A:
+    reauthPhase = 'after-ack';
+    reauthCache.upsertRecipe('user-a', makeRecipe('y', 'Old Payload Y'), oldSessionA);
+    assert.ok(reauthEvents.includes('invalidate'), 'same-account reauth must invalidate so mounted A revalidates');
+    assert.deepEqual(reauthCache.getCached('user-a')?.recipes.map(r => r.id), ['x'], 'old session payload is not injected directly');
+    const reconciledA = await reauthCache.load('user-a', { forceRefresh: true });
+    assert.deepEqual(reconciledA.recipes.map(r => r.id), ['y', 'x'], 'fresh server read surfaces acknowledged Y');
+    unsubReauthA();
+
+    // Contrast with A -> B: late settlement from oldSessionA must NOT invalidate or touch B.
+    reauthCache.clear(); // switch to B
+    const bEvents: string[] = [];
+    const unsubReauthB = reauthCache.subscribe('user-b', (_e, reason) => { bEvents.push(reason); });
+    await reauthCache.load('user-b');
+    bEvents.length = 0;
+    reauthCache.upsertRecipe('user-a', makeRecipe('y2', 'Late A Payload'), oldSessionA);
+    assert.deepEqual(bEvents, [], 'late A write must never notify or invalidate Account B');
+    assert.equal(reauthCache.isFresh('user-b'), true);
+    unsubReauthB();
+
     // 6. Invalidated empty cache MUST NOT suppress server-confirmed recipes when cache-derived retry returns fewer docs.
     let serverEmptyConfirm: Recipe[] = [];
     let cacheRetryDocs: Recipe[] = [];
@@ -928,9 +980,14 @@ test('recipe mutations and auth changes wire cache invalidation and cleanup with
     assert.match(plannerSrc, /subscribeRecipeCache\(/, 'MealPlanner must subscribe to account-scoped cache updates');
     assert.match(plannerSrc, /gapSolverOpenRef\.current/, 'MealPlanner must revalidate active Magic Suggest on cache invalidation');
     assert.match(plannerSrc, /isCurrentGeneration/, 'MealPlanner lazy generation must not overwrite newer manual drafts');
+    assert.match(plannerSrc, /activeGenerationIdRef/, 'MealPlanner busy ownership must be separated from draft cancellation');
+    assert.equal(
+        (plannerSrc.match(/<PlanGenerationWizard[\s\S]*?onClose=\{handleCloseWizard\}[\s\S]*?isGenerating=\{isGeneratingPlan\}/g) ?? []).length,
+        2,
+        'both empty-week and populated-week PlanGenerationWizard renders must wire handleCloseWizard and isGenerating',
+    );
     assert.match(plannerSrc, /cached && cached\.recipes\.length > 0 && !forceRefresh/, 'MealPlanner must show loading for stale empty cache');
     assert.match(wizardSrc, /isGenerating/, 'PlanGenerationWizard must disable conflicting actions while generating');
     assert.doesNotMatch(plannerSrc, /\bgetRecipes\(/, 'MealPlanner must not call uncached getRecipes eagerly on mount');
     assert.match(plannerSrc, /recipeSessionRef/);
-    assert.match(plannerSrc, /isGeneratingPlanRef/);
 });

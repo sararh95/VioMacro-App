@@ -212,7 +212,7 @@ function MealPlannerScreen() {
     }, [planDrafts, draftPlan, fetchedPlan, contextActivePlan, viewDate]);
 
     const setDraftPlan = useCallback((plan: MealPlan | null, options: PlanDraftOptions = {}) => {
-        generationSeqRef.current += 1;
+        generationCancelSeqRef.current += 1;
         const week = options.weekStart ?? plan?.weekStart;
         // G35: a draft carries the saved version of the plan it was made from, the one on
         // screen. Taking it from another copy let an old week pass the check in saveMealPlan.
@@ -227,13 +227,16 @@ function MealPlannerScreen() {
     const cloneRequestRef = useRef(0);
     const recipeRequestRef = useRef(0);
     const generationSeqRef = useRef(0);
+    const generationCancelSeqRef = useRef(0);
+    const activeGenerationIdRef = useRef<number | null>(null);
     displayPlanRef.current = displayPlan;
     viewWeekRef.current = getWeekStartKey(viewDate);
     draftMetadataRef.current = draftMetadata;
     useEffect(() => () => {
         cloneRequestRef.current += 1;
         recipeRequestRef.current += 1;
-        generationSeqRef.current += 1;
+        generationCancelSeqRef.current += 1;
+        activeGenerationIdRef.current = null;
     }, []);
 
     // Prompt State
@@ -273,7 +276,6 @@ function MealPlannerScreen() {
     const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
     const activeRecipeUidRef = useRef<string | null>(null);
     const recipeSessionRef = useRef(0);
-    const isGeneratingPlanRef = useRef(false);
 
     // Manual Planning State
     const [pickerOpen, setPickerOpen] = useState(false);
@@ -442,9 +444,9 @@ function MealPlannerScreen() {
     // plan generation actually needs the full library.
     useEffect(() => {
         recipeSessionRef.current += 1;
-        generationSeqRef.current += 1;
+        generationCancelSeqRef.current += 1;
+        activeGenerationIdRef.current = null;
         activeRecipeUidRef.current = user?.uid ?? null;
-        isGeneratingPlanRef.current = false;
         setIsGeneratingPlan(false);
         if (!user) {
             setUserRecipes([]);
@@ -452,9 +454,9 @@ function MealPlannerScreen() {
             setUserRecipesError(null);
             return () => {
                 recipeSessionRef.current += 1;
-                generationSeqRef.current += 1;
+                generationCancelSeqRef.current += 1;
+                activeGenerationIdRef.current = null;
                 activeRecipeUidRef.current = null;
-                isGeneratingPlanRef.current = false;
             };
         }
         const cached = getCachedRecipes(user.uid);
@@ -463,13 +465,18 @@ function MealPlannerScreen() {
         setUserRecipesError(null);
         const unsubscribe = subscribeRecipeCache(user.uid, (nextEntry, reason) => {
             if (activeRecipeUidRef.current !== user.uid) return;
-            if (reason === 'empty-partial' || reason === 'invalidate') {
+            if (reason === 'empty-partial') {
+                // Clear displayed suggestions immediately before revalidating so a
+                // deleted recipe cannot remain clickable while the server check runs.
+                setUserRecipes([]);
                 if (gapSolverOpenRef.current) {
                     void ensureUserRecipesRef.current({ forceRefresh: true });
-                    return;
                 }
-                if (reason === 'empty-partial') {
-                    setUserRecipes([]);
+                return;
+            }
+            if (reason === 'invalidate') {
+                if (gapSolverOpenRef.current) {
+                    void ensureUserRecipesRef.current({ forceRefresh: true });
                 }
                 return;
             }
@@ -480,9 +487,9 @@ function MealPlannerScreen() {
         return () => {
             unsubscribe();
             recipeSessionRef.current += 1;
-            generationSeqRef.current += 1;
+            generationCancelSeqRef.current += 1;
+            activeGenerationIdRef.current = null;
             activeRecipeUidRef.current = null;
-            isGeneratingPlanRef.current = false;
         };
     }, [user]);
 
@@ -635,71 +642,65 @@ function MealPlannerScreen() {
             setBatchMealType(settings.batchMealType);
         }
 
-        if (isGeneratingPlanRef.current) return;
+        if (activeGenerationIdRef.current !== null) return;
         const startSession = recipeSessionRef.current;
         const startUid = user?.uid ?? null;
         const startWeek = getWeekStartKey(viewDate);
         const startDraftRevision = draftMetadataRef.current[startWeek]?.revision ?? null;
-        const generationSeq = ++generationSeqRef.current;
+        const generationId = ++generationSeqRef.current;
+        const startCancelSeq = generationCancelSeqRef.current;
         const isCurrentSession = () =>
             startUid !== null && recipeSessionRef.current === startSession && activeRecipeUidRef.current === startUid;
         const isCurrentGeneration = () =>
             isCurrentSession()
-            && generationSeqRef.current === generationSeq
+            && activeGenerationIdRef.current === generationId
+            && generationCancelSeqRef.current === startCancelSeq
             && viewWeekRef.current === startWeek
             && (draftMetadataRef.current[startWeek]?.revision ?? null) === startDraftRevision;
 
-        isGeneratingPlanRef.current = true;
+        activeGenerationIdRef.current = generationId;
         setIsGeneratingPlan(true);
-        let availableRecipes: Recipe[];
         try {
-            const recipeResult = await ensureUserRecipes();
-            if (!isCurrentGeneration() || recipeResult.status === 'cancelled') {
+            let availableRecipes: Recipe[];
+            try {
+                const recipeResult = await ensureUserRecipes();
+                if (!isCurrentGeneration() || recipeResult.status === 'cancelled') {
+                    return;
+                }
+                if (recipeResult.status === 'error') {
+                    setPlannerNotice({
+                        tone: 'error',
+                        message: 'Could not load your recipes right now. Check your connection and try again.'
+                    });
+                    return;
+                }
+                availableRecipes = recipeResult.recipes;
+            } catch {
+                if (isCurrentGeneration()) {
+                    setPlannerNotice({
+                        tone: 'error',
+                        message: 'Could not load your recipes right now. Check your connection and try again.'
+                    });
+                }
                 return;
             }
-            if (recipeResult.status === 'error') {
+
+            console.log("Generating plan...", { settings: !!userSettings, recipes: availableRecipes.length });
+            if (!userSettings) {
                 setPlannerNotice({
                     tone: 'error',
-                    message: 'Could not load your recipes right now. Check your connection and try again.'
+                    message: 'Please set up your profile in Settings before generating a meal plan.'
                 });
                 return;
             }
-            availableRecipes = recipeResult.recipes;
-        } catch {
-            if (isCurrentGeneration()) {
+            if (availableRecipes.length === 0) {
                 setPlannerNotice({
                     tone: 'error',
-                    message: 'Could not load your recipes right now. Check your connection and try again.'
+                    message: 'Add at least one recipe before generating a week. Open Recipes from the sidebar to add or import one.'
                 });
+                return;
             }
-            return;
-        } finally {
-            if (isCurrentSession() && generationSeqRef.current === generationSeq) {
-                isGeneratingPlanRef.current = false;
-                setIsGeneratingPlan(false);
-            }
-        }
 
-        console.log("Generating plan...", { settings: !!userSettings, recipes: availableRecipes.length });
-        if (!userSettings) {
-            setPlannerNotice({
-                tone: 'error',
-                message: 'Please set up your profile in Settings before generating a meal plan.'
-            });
-            return;
-        }
-        if (availableRecipes.length === 0) {
-            setPlannerNotice({
-                tone: 'error',
-                message: 'Add at least one recipe before generating a week. Open Recipes from the sidebar to add or import one.'
-            });
-            return;
-        }
-
-        if (!isCurrentGeneration()) return;
-        isGeneratingPlanRef.current = true;
-        setIsGeneratingPlan(true);
-        try {
             if (!isCurrentGeneration()) return;
             // Resolve Targets for AI
             let aiSettings = {
@@ -785,21 +786,30 @@ function MealPlannerScreen() {
                 message: `Could not generate a meal plan: ${message}`
             });
         } finally {
-            if (isCurrentSession() && generationSeqRef.current === generationSeq) {
-                isGeneratingPlanRef.current = false;
+            // Release busy ownership unconditionally for this request, even if
+            // `setDraftPlan` or an intervening edit bumped `generationCancelSeqRef`.
+            if (activeGenerationIdRef.current === generationId) {
+                activeGenerationIdRef.current = null;
                 setIsGeneratingPlan(false);
             }
         }
     };
 
+    const handleCloseWizard = () => {
+        generationCancelSeqRef.current += 1;
+        activeGenerationIdRef.current = null;
+        setIsGeneratingPlan(false);
+        setWizardOpen(false);
+    };
+
     const handleWizardEmpty = () => {
         if (displayPlan?.days.some(day => day.meals.length > 0)
             && !window.confirm('Start from scratch? Your current meals will be replaced in the draft.')) {
-            setWizardOpen(false);
+            handleCloseWizard();
             return;
         }
-        generationSeqRef.current += 1;
-        isGeneratingPlanRef.current = false;
+        generationCancelSeqRef.current += 1;
+        activeGenerationIdRef.current = null;
         setIsGeneratingPlan(false);
         setWizardOpen(false);
         setPlannerNotice(null);
@@ -1017,7 +1027,11 @@ function MealPlannerScreen() {
     };
 
     const handleGapRecipeSelect = (recipe: Recipe) => {
-        if (!gapSolverData || !displayPlan) return;
+        if (!gapSolverData || !displayPlan || loadingUserRecipes) return;
+        if (user && recipe.id) {
+            const cached = getCachedRecipes(user.uid);
+            if (!cached || !cached.recipes.some(r => r.id === recipe.id)) return;
+        }
 
         // Add as a new meal; nothing is replaced (the pick fills a calorie gap).
         // GA1: a day shows one meal of each type and every snack. When the day already has
@@ -1307,12 +1321,7 @@ function MealPlannerScreen() {
 
                     <PlanGenerationWizard
                         isOpen={wizardOpen}
-                        onClose={() => {
-                            generationSeqRef.current += 1;
-                            isGeneratingPlanRef.current = false;
-                            setIsGeneratingPlan(false);
-                            setWizardOpen(false);
-                        }}
+                        onClose={handleCloseWizard}
                         onGenerate={handleWizardGenerate}
                         onEmpty={handleWizardEmpty}
                         isGenerating={isGeneratingPlan}
@@ -1537,9 +1546,10 @@ function MealPlannerScreen() {
 
             <PlanGenerationWizard
                 isOpen={wizardOpen}
-                onClose={() => setWizardOpen(false)}
+                onClose={handleCloseWizard}
                 onGenerate={handleWizardGenerate}
                 onEmpty={handleWizardEmpty}
+                isGenerating={isGeneratingPlan}
             />
 
             {showWeekendPrompt && (

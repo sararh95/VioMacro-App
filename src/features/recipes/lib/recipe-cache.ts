@@ -187,7 +187,10 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
     }
 
     function invalidate(uid?: string, expectedSession?: number): void {
-        if (expectedSession !== undefined && sessionId !== expectedSession) return;
+        if (expectedSession !== undefined && sessionId !== expectedSession) {
+            if (uid) reconcileCrossSessionWrite(uid);
+            return;
+        }
         if (uid && activeUid !== null && activeUid !== uid) return;
         const targetUid = uid ?? entry?.uid ?? activeUid;
         generation += 1;
@@ -204,9 +207,22 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         }
     }
 
+    function reconcileCrossSessionWrite(uid: string): void {
+        // If a Firestore write from a previous session of the SAME account settles
+        // after sign-out and same-account re-login (A -> sign out -> A), do not trust
+        // the old session's payload directly, but trigger a fresh server reconciliation
+        // ONLY when `uid` is the currently active account (never touching Account B).
+        if (activeUid === uid || (activeUid === null && subscribers.has(uid))) {
+            invalidate(uid);
+        }
+    }
+
     function patchRecipe(uid: string, recipeId: string, updates: Partial<Recipe>, expectedSession?: number): void {
         if (!uid || !recipeId) return;
-        if (expectedSession !== undefined && sessionId !== expectedSession) return;
+        if (expectedSession !== undefined && sessionId !== expectedSession) {
+            reconcileCrossSessionWrite(uid);
+            return;
+        }
         if (activeUid !== null && activeUid !== uid) return;
         generation += 1;
         if (inFlight && inFlight.uid === uid) {
@@ -234,7 +250,10 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
 
     function removeRecipe(uid: string, recipeId: string, expectedSession?: number): void {
         if (!uid || !recipeId) return;
-        if (expectedSession !== undefined && sessionId !== expectedSession) return;
+        if (expectedSession !== undefined && sessionId !== expectedSession) {
+            reconcileCrossSessionWrite(uid);
+            return;
+        }
         if (activeUid !== null && activeUid !== uid) return;
         generation += 1;
         if (inFlight && inFlight.uid === uid) {
@@ -282,7 +301,10 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
         return (committed: boolean) => {
             if (finished) return;
             finished = true;
-            if (sessionId !== boundSession) return;
+            if (sessionId !== boundSession) {
+                reconcileCrossSessionWrite(uid);
+                return;
+            }
             const remaining = (pendingDeletes.get(recipeId) ?? 0) - 1;
             if (remaining > 0) {
                 pendingDeletes.set(recipeId, remaining);
@@ -311,7 +333,10 @@ export function createRecipeCache(deps: RecipeCacheFetcher) {
      */
     function upsertRecipe(uid: string, recipe: Recipe, expectedSession?: number): void {
         if (!uid || !recipe.id) return;
-        if (expectedSession !== undefined && sessionId !== expectedSession) return;
+        if (expectedSession !== undefined && sessionId !== expectedSession) {
+            reconcileCrossSessionWrite(uid);
+            return;
+        }
         if (activeUid !== null && activeUid !== uid) return;
         activeUid = uid;
         generation += 1;
