@@ -14,6 +14,10 @@ export default function ShoppingList() {
         userSettings,
         groceryItems: items,
         loading: storeLoading,
+        planReady,
+        groceryReady,
+        groceryError,
+        refreshGrocery,
         addGroceryItem,
         toggleGroceryCheck,
         deleteGroceryItem,
@@ -35,9 +39,15 @@ export default function ShoppingList() {
     // No generated items, or all of them from the active plan: as before.
     const listIsActivePlans = listPlanIds.size === 0 || (!!listPlanId && listPlanId === activePlan?.id);
     // A new week's plan is saved under its week start, so a date key names the week.
+    const isPlanReady = planReady ?? true;
+    const isGroceryReady = groceryReady ?? true;
     const listWeek = listIsActivePlans ? activePlan?.weekStart : tryParseLocalDateKey(listPlanId) ? listPlanId : undefined;
     const listWeekDate = listWeek && formatDateKey(listWeek, { month: 'short', day: 'numeric' }, 'en-US');
-    const weekLabel = listWeekDate ? `Week of ${listWeekDate}` : listIsActivePlans ? 'Manual list' : 'Shopping list';
+    const weekLabel = listWeekDate
+        ? `Week of ${listWeekDate}`
+        : listIsActivePlans && (isPlanReady || !storeLoading.plan)
+            ? 'Manual list'
+            : 'Shopping list';
 
     const handleQuickAdd = async () => {
         if (!user || addingRef.current) return;
@@ -108,7 +118,26 @@ export default function ShoppingList() {
         items.filter(item => item.aisle === category);
 
     if (storeLoading.initial) {
-        return <div className="p-8 text-white">Loading list...</div>;
+        return <div className="p-8 text-white" role="status">Loading list...</div>;
+    }
+
+    if (!isGroceryReady && groceryError) {
+        return (
+            <div className="p-8 space-y-4">
+                <p role="alert" className="text-red-100">{groceryError}</p>
+                <button
+                    type="button"
+                    onClick={() => void refreshGrocery()}
+                    className="rounded-lg bg-primary px-5 py-3 font-bold text-white hover:bg-primary-hover transition-colors"
+                >
+                    Retry Grocery List
+                </button>
+            </div>
+        );
+    }
+
+    if (!isGroceryReady) {
+        return <div className="p-8 text-white" role="status">Loading list...</div>;
     }
 
     return (

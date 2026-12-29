@@ -1,0 +1,167 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+    createStartupUserDocHandoff,
+    DEFAULT_STARTUP_HANDOFF_TTL_MS,
+    isSettingsRecord,
+    type StartupDocSnapshotLike,
+} from '../../src/services/lib/startup-user-read.ts';
+
+function makeSnapshot(settings?: Record<string, unknown> | null): StartupDocSnapshotLike {
+    if (settings === undefined) {
+        return { exists: () => false, data: () => undefined };
+    }
+    return {
+        exists: () => true,
+        data: () => (settings === null ? {} : { settings }),
+    };
+}
+
+test('startup user-doc handoff shares one read between initializeUser and getUserSettings (in-flight and fast settle)', async () => {
+    let now = 1_000;
+    let reads = 0;
+    const handoff = createStartupUserDocHandoff({ now: () => now, ttlMs: 5_000 });
+
+    // 1. In-flight sharing: initializeUser and getUserSettings run concurrently -> 1 Firestore read.
+    let resolveFirst!: (snap: StartupDocSnapshotLike) => void;
+    const initPromise = handoff.beginInitRead('user-a', () => {
+        reads += 1;
+        return new Promise((resolve) => { resolveFirst = resolve; });
+    });
+    const settingsPromise = handoff.consumeOrReadForSettings('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 9999 });
+    });
+    assert.equal(reads, 1, 'concurrent startup reads must coalesce to 1 getDoc');
+    resolveFirst(makeSnapshot({ dailyCalorieTarget: 2100, onboardingCompleted: true }));
+    const [initSnap, settingsSnap] = await Promise.all([initPromise, settingsPromise]);
+    assert.equal(initSnap.data()?.settings && (initSnap.data()!.settings as Record<string, unknown>).dailyCalorieTarget, 2100);
+    assert.equal(settingsSnap, initSnap);
+
+    // 2. One-shot consumption: a second getUserSettings call (e.g. Retry Saved Data) reads fresh!
+    const retrySnap = await handoff.consumeOrReadForSettings('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 2250, onboardingCompleted: true });
+    });
+    assert.equal(reads, 2, 'retry after consumption must issue a fresh read');
+    assert.equal((retrySnap.data()!.settings as Record<string, unknown>).dailyCalorieTarget, 2250);
+
+    // 3. Fast-settle handoff: initializeUser finishes 2ms before AppProvider effect mounts -> still 1 read!
+    await handoff.beginInitRead('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 2300, onboardingCompleted: true });
+    });
+    now += 2;
+    const consumedFast = await handoff.consumeOrReadForSettings('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 9999 });
+    });
+    assert.equal(reads, 3, 'fast-settled init read must be consumed once by getUserSettings');
+    assert.equal((consumedFast.data()!.settings as Record<string, unknown>).dailyCalorieTarget, 2300);
+
+    // 4. Expired handoff (past TTL) is ignored and reads fresh.
+    await handoff.beginInitRead('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 1800 });
+    });
+    now += 6_000;
+    const expiredSnap = await handoff.consumeOrReadForSettings('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 1950 });
+    });
+    assert.equal(reads, 5, 'expired handoff must not be reused');
+    assert.equal((expiredSnap.data()!.settings as Record<string, unknown>).dailyCalorieTarget, 1950);
+    assert.equal(DEFAULT_STARTUP_HANDOFF_TTL_MS, 5_000);
+});
+
+test('startup user-doc handoff isolates accounts, clears rejections, and drops on write invalidation', async () => {
+    let reads = 0;
+    const handoff = createStartupUserDocHandoff();
+
+    // 1. Account switch clears Account A handoff so Account B never reads A's snapshot (AUD-015).
+    await handoff.beginInitRead('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 1111 });
+    });
+    handoff.clear();
+    const bSnap = await handoff.consumeOrReadForSettings('user-b', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 2222 });
+    });
+    assert.equal(reads, 2);
+    assert.equal((bSnap.data()!.settings as Record<string, unknown>).dailyCalorieTarget, 2222);
+
+    // 2. Same-account sign-out -> sign-in (clear) also drops prior session handoff.
+    await handoff.beginInitRead('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 1111 });
+    });
+    handoff.clear();
+    const freshA = await handoff.consumeOrReadForSettings('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 1500 });
+    });
+    assert.equal(reads, 4);
+    assert.equal((freshA.data()!.settings as Record<string, unknown>).dailyCalorieTarget, 1500);
+
+    // 3. Failed init read clears immediately so Retry Saved Data reads fresh (and late A rejection never clears B).
+    let rejectA!: (err: Error) => void;
+    const failingA = handoff.beginInitRead('user-a', () => new Promise((_resolve, reject) => { rejectA = reject; }));
+    handoff.clear();
+    await handoff.beginInitRead('user-b', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 2400 });
+    });
+    rejectA(new Error('offline A'));
+    await assert.rejects(failingA, /offline A/);
+    const bAfterAReject = await handoff.consumeOrReadForSettings('user-b', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 9999 });
+    });
+    assert.equal(reads, 5, 'late A rejection must not clear B handoff');
+    assert.equal((bAfterAReject.data()!.settings as Record<string, unknown>).dailyCalorieTarget, 2400);
+
+    // 4. Write invalidation drops unconsumed handoff so post-write read is fresh.
+    await handoff.beginInitRead('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 1700 });
+    });
+    handoff.invalidate('user-a');
+    const afterWrite = await handoff.consumeOrReadForSettings('user-a', async () => {
+        reads += 1;
+        return makeSnapshot({ dailyCalorieTarget: 2000 });
+    });
+    assert.equal(reads, 7);
+    assert.equal((afterWrite.data()!.settings as Record<string, unknown>).dailyCalorieTarget, 2000);
+
+    // 5. Settings-object check rejects null, undefined, primitives, and arrays.
+    assert.equal(isSettingsRecord({ onboardingCompleted: true }), true);
+    assert.equal(isSettingsRecord(null), false);
+    assert.equal(isSettingsRecord(undefined), false);
+    assert.equal(isSettingsRecord([]), false);
+    assert.equal(isSettingsRecord('invalid'), false);
+});
+
+test('PR 5 wires decoupled startup readiness across auth, store, Dashboard, ShoppingList, and MealPlanner GA3', () => {
+    const authSrc = readFileSync(resolve('src/app/providers/auth-context.tsx'), 'utf8');
+    const userSrc = readFileSync(resolve('src/services/userService.ts'), 'utf8');
+    const storeSrc = readFileSync(resolve('src/app/providers/store.tsx'), 'utf8');
+    const dashSrc = readFileSync(resolve('src/features/dashboard/Dashboard.tsx'), 'utf8');
+    const shopSrc = readFileSync(resolve('src/features/groceries/ShoppingList.tsx'), 'utf8');
+    const plannerSrc = readFileSync(resolve('src/features/meal-planning/MealPlanner.tsx'), 'utf8');
+
+    assert.match(authSrc, /clearStartupUserRead\(\)/, 'auth switch must clear startup user-doc handoff');
+    assert.match(authSrc, /if \(seq !== authSeq\) return;/, 'stale auth init callbacks must not clobber newer sessions');
+    assert.match(userSrc, /startupUserDocHandoff\.beginInitRead\(/, 'initializeUser must start shared user-doc read');
+    assert.match(userSrc, /startupUserDocHandoff\.consumeOrReadForSettings\(/, 'getUserSettings must consume shared user-doc read');
+    assert.match(userSrc, /startupUserDocHandoff\.invalidate\(userId\)/, 'writes and missing-account transactions must invalidate handoff');
+    assert.doesNotMatch(storeSrc, /Promise\.allSettled\(\[\s*withTimeout\(userService\.getUserSettings/, 'store must not block settings on plan and grocery reads');
+    assert.match(storeSrc, /planReady:\s*boolean/);
+    assert.match(storeSrc, /groceryReady:\s*boolean/);
+    assert.match(storeSrc, /inFlightGroceryRef/);
+    assert.match(dashSrc, /!isPlanReady\s*\?/, 'Dashboard must gate empty-week card on planReady');
+    assert.match(shopSrc, /if \(!isGroceryReady\)/, 'ShoppingList must gate empty list on groceryReady');
+    assert.match(plannerSrc, /if \(!\(groceryReady \?\? true\)\)[\s\S]*?refreshGrocery\(\{\s*reuseInFlight:\s*true\s*\}\)/, 'GA3 Add to List must ensure grocery list is loaded before deciding whether to confirm');
+});

@@ -1,5 +1,13 @@
 # VioMacro QA Ledger
 
+## 2026-12-29 Speed PR 5: Eliminate duplicate startup user read and decouple plan/grocery loading
+
+Speed Wave 2, PR 5 (Hosting only; no rules, indexes, Storage or Functions changes).
+
+- **Cause:** On every returning-user startup, `AuthProvider` ran `initializeUser()` (`runTransaction` read + commit) while `AppProvider` ran a second `getUserSettings()` read on the same `users/{uid}` document, and `AppProvider` blocked `SavedDataGate` with `Promise.allSettled([settings, activePlan, groceryItems])` so slow plan or grocery queries delayed the entire app shell.
+- **Change:** Added pure, account-scoped one-shot handoff `src/services/lib/startup-user-read.ts` shared between `initializeUser` and `getUserSettings` (`src/services/userService.ts`), skipping `runTransaction` for returning accounts whose `settings` already exist (while preserving the full `AUD-010` onboarding transaction for new/incomplete accounts, `AUD-012` `initError`, `AUD-015` cancellation, and `core-settings-recovery` retry behavior). Added stale-callback sequence guarding and handoff clearing to `src/app/providers/auth-context.tsx`. Decoupled `activePlan` and `groceryItems` in `src/app/providers/store.tsx` with independent `planReady` / `groceryReady` / `planError` / `groceryError` state and `inFlightGroceryRef` deduplication so `userSettings` unlocks `SavedDataGate` immediately while plan and grocery load in parallel with per-dispatch `cancelled` checks. Guarded `Dashboard.tsx` ("Ready to plan your week?"), `ShoppingList.tsx` (empty state & week label), and `MealPlanner.tsx` (`GA3` `Add to List`) with those independent readiness flags so slow or failed reads never flash false empty states or skip the cross-week replacement confirmation.
+- **Green:** `tests/unit/startup-reads.test.ts` (3/3 pass), full unit suite, `eslint`, and `npm run build` verified locally; full CI (`check`, `rules`, `browser-public`, `browser-emulator 1..3`, `CodeQL`) runs on PR #45.
+
 ## 2026-12-28 Speed PR 4: Shared memory-only recipe cache and lazy Planner recipe loading
 
 Speed Wave 2, PR 4 (Hosting only; no rules, indexes, Storage or Functions changes; no `persistentLocalCache`).

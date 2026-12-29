@@ -1,7 +1,8 @@
-import { getDoc, setDoc, Timestamp, query, orderBy, getDocs, runTransaction, increment, limit, writeBatch } from 'firebase/firestore';
+import { getDoc, setDoc, Timestamp, query, orderBy, getDocs, runTransaction, increment, limit, writeBatch, type DocumentSnapshot } from 'firebase/firestore';
 import { db } from './firebase/firebase';
 import { toLocalDateKey } from '../shared/date-utils';
 import { dailyMetricDoc, userDoc, weightHistoryCollection } from './firebase/paths';
+import { isSettingsRecord, startupUserDocHandoff } from './lib/startup-user-read';
 
 /** A daily goal and the time it was set. */
 export type TimedGoal = { calories: number; protein: number; carbs: number; fat: number; at: number };
@@ -92,23 +93,27 @@ export function createDefaultUserSettings(): UserSettings {
 
 export async function getUserSettings(userId: string): Promise<UserSettings | null> {
     // AUD-015: a test hook, one-shot and DEV-only like the others above. The
-    // store's initial load has no cancellation, so a slow settings read is the
-    // window in which one account's data can land in another account's state.
-    // Without a way to widen that window the leak cannot be reproduced.
+    // store's initial load has cancellation, and this delay stays AFTER the
+    // shared user-doc read so initializeUser never stalls behind it.
     const delay = consumeDevDelay('getUserSettings');
 
     const settingsRef = userDoc(db, userId);
-    const snapshot = await getDoc(settingsRef);
+    const snapshot = await startupUserDocHandoff.consumeOrReadForSettings(
+        userId,
+        () => getDoc(settingsRef),
+    ) as DocumentSnapshot;
 
     if (delay > 0) {
         await wait(delay);
     }
 
     if (!snapshot.exists()) return null;
-    return snapshot.data()?.settings as UserSettings;
+    const settings = snapshot.data()?.settings;
+    return isSettingsRecord(settings) ? (settings as UserSettings) : null;
 }
 
 export async function updateUserSettings(userId: string, settings: Partial<UserSettings>): Promise<void> {
+    startupUserDocHandoff.invalidate(userId);
     const delay = consumeDevDelay('updateUserSettings');
     if (delay > 0) await wait(delay);
     if (consumeDevFailure('updateUserSettings')) {
@@ -135,6 +140,7 @@ export async function addWeightLog(userId: string, data: Omit<WeightLog, 'id'>):
 }
 
 export async function saveWeightCheckIn(userId: string, data: WeightCheckIn): Promise<void> {
+    startupUserDocHandoff.invalidate(userId);
     if (!Number.isFinite(data.weight) || data.weight <= 0 || data.weight >= 1000) {
         throw new Error('Enter a weight greater than 0 and less than 1000.');
     }
@@ -232,6 +238,17 @@ export async function initializeUser(userId: string, email: string | null): Prom
     const userRef = userDoc(db, userId);
     const delayAfterRead = consumeDevDelay('initializeUserAfterRead');
 
+    // Fast path for returning accounts: read once and share the snapshot with
+    // `getUserSettings` so startup avoids a duplicate user-doc read AND skips
+    // an unnecessary Firestore transaction round-trip when settings already exist.
+    const existing = await startupUserDocHandoff.beginInitRead(userId, () => getDoc(userRef));
+    if (existing.exists() && isSettingsRecord(existing.data()?.settings)) {
+        return;
+    }
+
+    // Missing account or missing settings field: invalidate the pre-transaction
+    // snapshot and run the authoritative AUD-010 onboarding transaction.
+    startupUserDocHandoff.invalidate(userId);
     await runTransaction(db, async (transaction) => {
         const snapshot = await transaction.get(userRef);
 

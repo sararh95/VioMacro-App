@@ -21,7 +21,8 @@ const MAX_DAILY_WATER_ML = 10000;
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const { activePlan, userSettings, updateSettings, saveCheckIn, loading } = useAppStore(); // Destructure updateSettings
+  const { activePlan, userSettings, updateSettings, saveCheckIn, loading, planReady, planError, refreshPlan } = useAppStore(); // Destructure updateSettings
+  const isPlanReady = planReady ?? true;
   const [isCheckInOpen, setIsCheckInOpen] = useState(false);
   const [checkInMode, setCheckInMode] = useState<'full' | 'quick'>('full');
   const [isSleepModalOpen, setIsSleepModalOpen] = useState(false);
@@ -834,19 +835,40 @@ export default function Dashboard() {
 
       {/* Weekly Planner Preview */}
       {!activePlan ? (
-        <div className="bg-surface-dark border border-surface-border rounded-xl p-12 text-center">
-          <div className="w-16 h-16 bg-surface-border/50 rounded-full flex items-center justify-center mx-auto mb-4">
-            <span className="material-symbols-outlined text-text-secondary" style={{ fontSize: '32px' }}>calendar_month</span>
+        !isPlanReady && planError ? (
+          <div role="alert" className="bg-surface-dark border border-red-500/40 rounded-xl p-12 text-center space-y-4">
+            <p className="text-red-100">{planError}</p>
+            <button
+              type="button"
+              onClick={() => void refreshPlan()}
+              className="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-bold px-5 py-2.5 rounded-lg transition-all"
+            >
+              <span className="material-symbols-outlined">refresh</span>
+              Retry Weekly Plan
+            </button>
           </div>
-          <h3 className="text-xl font-bold text-white mb-2">Ready to plan your week?</h3>
-          <p className="text-text-secondary mb-6 max-w-md mx-auto">
-            Generate a meal plan based on your calorie goals and recipe library.
-          </p>
-          <Link to="/plan" className="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-bold px-6 py-3 rounded-lg transition-all">
-            <span className="material-symbols-outlined">auto_awesome</span>
-            Create New Plan
-          </Link>
-        </div>
+        ) : !isPlanReady ? (
+          <div role="status" className="bg-surface-dark border border-surface-border rounded-xl p-12 text-center">
+            <div className="inline-flex items-center gap-3 text-text-secondary">
+              <span className="material-symbols-outlined animate-spin">progress_activity</span>
+              <span>Loading your weekly plan…</span>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-surface-dark border border-surface-border rounded-xl p-12 text-center">
+            <div className="w-16 h-16 bg-surface-border/50 rounded-full flex items-center justify-center mx-auto mb-4">
+              <span className="material-symbols-outlined text-text-secondary" style={{ fontSize: '32px' }}>calendar_month</span>
+            </div>
+            <h3 className="text-xl font-bold text-white mb-2">Ready to plan your week?</h3>
+            <p className="text-text-secondary mb-6 max-w-md mx-auto">
+              Generate a meal plan based on your calorie goals and recipe library.
+            </p>
+            <Link to="/plan" className="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-bold px-6 py-3 rounded-lg transition-all">
+              <span className="material-symbols-outlined">auto_awesome</span>
+              Create New Plan
+            </Link>
+          </div>
+        )
       ) : (
         <div className="bg-surface-dark border border-surface-border rounded-xl overflow-hidden">
           <div className="p-6 border-b border-surface-border flex justify-between items-center">

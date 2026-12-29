@@ -73,6 +73,18 @@ function consumeDevFailure(key: string): boolean {
     return value === 'once' || value === 'always';
 }
 
+function consumeDevDelay(key: string): number {
+    if (!import.meta.env.DEV || typeof window === 'undefined') return 0;
+
+    const storageKey = `viomacro:e2e:delay:${key}`;
+    const value = window.sessionStorage.getItem(storageKey);
+    if (!value) return 0;
+
+    window.sessionStorage.removeItem(storageKey);
+    const delay = Number.parseInt(value, 10);
+    return Number.isFinite(delay) && delay > 0 ? delay : 0;
+}
+
 /**
  * G35: a read can hold our own tick that the server has not confirmed yet. Such a read
  * already shows the tick's new updatedAt, but not what another device saved meanwhile.
@@ -92,11 +104,16 @@ export async function getMealPlanByDate(
     weekStart: string,
     options: { confirmEmpty?: boolean } = {},
 ): Promise<MealPlan | null> {
+    const delay = consumeDevDelay('getMealPlanByDate');
     const plansRef = mealPlansCollection(db, userId);
     const q = query(plansRef, where('weekStart', '==', weekStart));
     let snapshot = await getDocs(q);
     if (snapshot.empty && options.confirmEmpty) {
         snapshot = await getDocsFromServer(q);
+    }
+
+    if (delay > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
     }
 
     if (snapshot.empty) return null;

@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import { auth } from '../../services/firebase/firebase';
 import { initializeUser } from '../../services/userService';
+import { clearStartupUserRead } from '../../services/lib/startup-user-read';
 import { clearAllRecipeCaches } from '../../features/recipes/lib/recipe-cache-registry';
 
 interface AuthContextType {
@@ -48,10 +49,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     useEffect(() => {
         let lastUid: string | null = null;
+        let authSeq = 0;
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
+            const seq = ++authSeq;
             const nextUid = user?.uid ?? null;
             if (nextUid !== lastUid) {
                 clearAllRecipeCaches();
+                clearStartupUserRead();
                 lastUid = nextUid;
             }
             setUser(user);
@@ -64,8 +68,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // -- still holding a transaction that saw no document -- would
                     // write createDefaultUserSettings() over the top of them.
                     await initializeUser(user.uid, user.email);
+                    if (seq !== authSeq) return;
                     setInitError(null);
                 } catch (error) {
+                    if (seq !== authSeq) return;
                     // AUD-012: this was swallowed to console, so a failed setup
                     // left the user on a working-looking app with no settings
                     // document -- and every later save failed confusingly.
@@ -76,9 +82,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 setInitError(null);
             }
 
-            setLoading(false);
+            if (seq === authSeq) {
+                setLoading(false);
+            }
         });
-        return unsubscribe;
+        return () => {
+            authSeq += 1;
+            unsubscribe();
+        };
     }, []);
 
     // AUD-013: these were rebuilt on every render, and so was the context value
@@ -97,13 +108,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     const retryInitialize = useCallback(async () => {
-        if (!auth.currentUser) return;
+        const current = auth.currentUser;
+        if (!current) return;
+        const targetUid = current.uid;
         try {
-            await initializeUser(auth.currentUser.uid, auth.currentUser.email);
-            setInitError(null);
+            await initializeUser(targetUid, current.email);
+            if (auth.currentUser?.uid === targetUid) {
+                setInitError(null);
+            }
         } catch (error) {
             console.error('Retry of user initialization failed:', error);
-            setInitError('Setup is still failing. Check your connection and try again.');
+            if (auth.currentUser?.uid === targetUid) {
+                setInitError('Setup is still failing. Check your connection and try again.');
+            }
         }
     }, []);
 

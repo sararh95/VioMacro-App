@@ -29,6 +29,10 @@ interface AppState {
         plan: boolean;
         grocery: boolean;
     };
+    planReady: boolean;
+    groceryReady: boolean;
+    planError: string | null;
+    groceryError: string | null;
     error: string | null;
     selectedDay: string | null; // ISO Date YYYY-MM-DD
     draftPlan: MealPlan | null; // For persisting unsaved work
@@ -49,6 +53,10 @@ const initialState: AppState = {
         plan: false,
         grocery: false,
     },
+    planReady: false,
+    groceryReady: false,
+    planError: null,
+    groceryError: null,
     error: null,
     selectedDay: toLocalDateKey(new Date()),
     draftPlan: null,
@@ -86,7 +94,9 @@ type Action =
     | { type: 'SET_USER_SETTINGS'; payload: UserSettings }
     | { type: 'MERGE_USER_SETTINGS'; payload: Partial<UserSettings> }
     | { type: 'SET_ACTIVE_PLAN'; payload: MealPlan | null }
+    | { type: 'SET_PLAN_ERROR'; payload: string | null }
     | { type: 'SET_GROCERY_ITEMS'; payload: GroceryItem[] }
+    | { type: 'SET_GROCERY_ERROR'; payload: string | null }
     | { type: 'SET_SELECTED_DAY'; payload: string }
     | { type: 'SET_ERROR'; payload: string | null }
     | { type: 'UPDATE_PLAN_OPTIMISTIC'; payload: MealPlan }
@@ -124,9 +134,35 @@ function appReducer(state: AppState, action: Action): AppState {
             return { ...state, userSettings: { ...state.userSettings, ...action.payload,
                 goalHistory: { ...state.userSettings?.goalHistory, ...action.payload.goalHistory } } };
         case 'SET_ACTIVE_PLAN':
-            return { ...state, activePlan: action.payload };
+            return {
+                ...state,
+                activePlan: action.payload,
+                planReady: true,
+                planError: null,
+                error: state.userSettings && !state.groceryError ? null : state.error,
+                loading: { ...state.loading, plan: false },
+            };
+        case 'SET_PLAN_ERROR':
+            return {
+                ...state,
+                planError: action.payload,
+                loading: { ...state.loading, plan: false },
+            };
         case 'SET_GROCERY_ITEMS':
-            return { ...state, groceryItems: action.payload };
+            return {
+                ...state,
+                groceryItems: action.payload,
+                groceryReady: true,
+                groceryError: null,
+                error: state.userSettings && !state.planError ? null : state.error,
+                loading: { ...state.loading, grocery: false },
+            };
+        case 'SET_GROCERY_ERROR':
+            return {
+                ...state,
+                groceryError: action.payload,
+                loading: { ...state.loading, grocery: false },
+            };
         case 'SET_SELECTED_DAY':
             return { ...state, selectedDay: action.payload };
         case 'SET_ERROR':
@@ -171,9 +207,16 @@ function appReducer(state: AppState, action: Action): AppState {
         }
         case 'SET_CONFIRMING_PLAN':
             return { ...state, confirmingPlanWeeks: { ...state.confirmingPlanWeeks, [action.payload.week]: action.payload.saving } };
-        case 'SET_PLAN_SAVED':
-            return { ...state, planSaveRevision: state.planSaveRevision + 1,
-                activePlan: action.payload.weekStart === getWeekStartKey() ? action.payload : state.activePlan };
+        case 'SET_PLAN_SAVED': {
+            const isCurrentWeek = action.payload.weekStart === getWeekStartKey();
+            return {
+                ...state,
+                planSaveRevision: state.planSaveRevision + 1,
+                activePlan: isCurrentWeek ? action.payload : state.activePlan,
+                planReady: isCurrentWeek ? true : state.planReady,
+                planError: isCurrentWeek ? null : state.planError,
+            };
+        }
         case 'READ_PLAN_AGAIN':
             return { ...state, planSaveRevision: state.planSaveRevision + 1 };
         default:
@@ -184,7 +227,7 @@ function appReducer(state: AppState, action: Action): AppState {
 // --- Context ---
 interface AppContextType extends AppState {
     refreshPlan: () => Promise<void>;
-    refreshGrocery: () => Promise<void>;
+    refreshGrocery: (options?: { reuseInFlight?: boolean }) => Promise<GroceryItem[] | null>;
     updatePlan: (updates: Partial<MealPlan>) => Promise<void>;
     /** Resolves false when the server refused the tick and it has been undone. */
     toggleMealCompletion: (planId: string, mealId: string, isEaten: boolean, before?: MealPlan) => Promise<boolean>;
@@ -215,6 +258,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const [loadAttempt, setLoadAttempt] = useState(0);
     const sessionRef = useRef(user);
     sessionRef.current = user;
+    const storeSessionRef = useRef(0);
+    const inFlightGroceryRef = useRef<{
+        uid: string;
+        session: number;
+        promise: Promise<GroceryItem[] | null>;
+    } | null>(null);
     const retrySavedData = useCallback(() => setLoadAttempt(attempt => attempt + 1), []);
     const planDraftsRef = useRef<PlanDrafts>({});
     const draftMetadataRef = useRef<Record<string, PlanDraftMetadata>>({});
@@ -246,6 +295,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, []);
 
     useEffect(() => {
+        storeSessionRef.current += 1;
+        inFlightGroceryRef.current = null;
         dispatch({ type: 'RESET_FOR_NEW_USER' });
         unkeptDraftsRef.current = {};
         unkeptStoredRevisionsRef.current = {};
@@ -421,75 +472,92 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         if (!user) {
             dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            dispatch({ type: 'SET_LOADING_PLAN', payload: false });
+            dispatch({ type: 'SET_LOADING_GROCERY', payload: false });
             return;
         }
 
-        const loadData = async () => {
-            try {
-                dispatch({ type: 'SET_INITIAL_LOADING', payload: true });
+        const uid = user.uid;
+        const startSession = storeSessionRef.current;
+        const weekStart = getWeekStartKey();
 
-                const weekStart = getWeekStartKey();
+        dispatch({ type: 'SET_INITIAL_LOADING', payload: true });
+        dispatch({ type: 'SET_LOADING_PLAN', payload: true });
+        dispatch({ type: 'SET_LOADING_GROCERY', payload: true });
+        dispatch({ type: 'SET_ERROR', payload: null });
 
-                // Parallelize requests
-                const [settingsResult, planResult, groceryResult] = await Promise.allSettled([
-                    withTimeout(userService.getUserSettings(user.uid), 'Settings load'),
-                    withTimeout(planService.getMealPlanByDate(user.uid, weekStart), 'Meal plan load'),
-                    withTimeout(shoppingService.getGroceryList(user.uid), 'Grocery list load')
-                ]);
-
-                // Everything below writes into state, so nothing below may run
-                // for a user who is no longer signed in.
-                if (cancelled) return;
-
-                // 1. User Settings
-                if (settingsResult.status === 'fulfilled' && settingsResult.value) {
-                    dispatch({ type: 'SET_USER_SETTINGS', payload: settingsResult.value });
-                } else if (settingsResult.status === 'fulfilled') {
-                    dispatch({ type: 'SET_USER_SETTINGS', payload: userService.createDefaultUserSettings() });
-                } else if (settingsResult.status === 'rejected') {
-                    console.error("Failed to load settings", settingsResult.reason);
-                }
-
-                // 2. Active Plan
-                if (planResult.status === 'fulfilled') {
-                    dispatch({ type: 'SET_ACTIVE_PLAN', payload: planResult.value });
-                } else {
-                    console.error("Failed to load plan", planResult.reason);
-                }
-
-                // 3. Grocery List
-                if (groceryResult.status === 'fulfilled') {
-                    dispatch({ type: 'SET_GROCERY_ITEMS', payload: groceryResult.value });
-                } else {
-                    console.error("Failed to load grocery list", groceryResult.reason);
-                }
-
-                if (settingsResult.status === 'rejected' ||
-                    planResult.status === 'rejected' ||
-                    groceryResult.status === 'rejected') {
-                    dispatch({
-                        type: 'SET_ERROR',
-                        payload: "Some saved data did not load. You can keep using the app and retry from the affected page."
-                    });
-                } else {
-                    dispatch({ type: 'SET_ERROR', payload: null });
-                }
-
-            } catch (err) {
-                if (cancelled) return;
-                console.error("Failed to load initial data", err);
-                dispatch({ type: 'SET_ERROR', payload: "Failed to load application data." });
-            } finally {
-                if (!cancelled) {
-                    dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
-                }
-            }
+        const reportPartialLoadError = () => {
+            if (cancelled) return;
+            dispatch({
+                type: 'SET_ERROR',
+                payload: "Some saved data did not load. You can keep using the app and retry from the affected page."
+            });
         };
 
-        loadData();
+        // 1. User Settings unlocks SavedDataGate as soon as it resolves without
+        //    waiting for activePlan or groceryItems. Every dispatch checks `cancelled`
+        //    independently (AUD-015) and failed reads never synthesize onboarding defaults.
+        void withTimeout(userService.getUserSettings(uid), 'Settings load')
+            .then((settings) => {
+                if (cancelled) return;
+                dispatch({
+                    type: 'SET_USER_SETTINGS',
+                    payload: settings ?? userService.createDefaultUserSettings(),
+                });
+                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            })
+            .catch((error) => {
+                if (cancelled) return;
+                console.error("Failed to load settings", error);
+                reportPartialLoadError();
+                dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+            });
+
+        // 2. Active Plan loads in parallel with its own readiness/error state.
+        void withTimeout(planService.getMealPlanByDate(uid, weekStart), 'Meal plan load')
+            .then((plan) => {
+                if (cancelled) return;
+                dispatch({ type: 'SET_ACTIVE_PLAN', payload: plan });
+            })
+            .catch((error) => {
+                if (cancelled) return;
+                console.error("Failed to load plan", error);
+                dispatch({ type: 'SET_PLAN_ERROR', payload: "Could not load your weekly plan. Please try again." });
+                reportPartialLoadError();
+            });
+
+        // 3. Grocery List loads in parallel and exposes its in-flight promise so
+        //    GA3 ("Add to List") can await it without issuing a duplicate read.
+        const groceryRequest: Promise<GroceryItem[] | null> = withTimeout(
+            shoppingService.getGroceryList(uid),
+            'Grocery list load',
+        )
+            .then((items) => {
+                if (cancelled || storeSessionRef.current !== startSession) return null;
+                dispatch({ type: 'SET_GROCERY_ITEMS', payload: items });
+                return items;
+            })
+            .catch((error) => {
+                if (cancelled || storeSessionRef.current !== startSession) return null;
+                console.error("Failed to load grocery list", error);
+                dispatch({ type: 'SET_GROCERY_ERROR', payload: "Could not load your grocery list. Please try again." });
+                reportPartialLoadError();
+                return null;
+            });
+
+        const trackedGrocery = { uid, session: startSession, promise: groceryRequest };
+        inFlightGroceryRef.current = trackedGrocery;
+        void groceryRequest.finally(() => {
+            if (inFlightGroceryRef.current === trackedGrocery) {
+                inFlightGroceryRef.current = null;
+            }
+        });
 
         return () => {
             cancelled = true;
+            if (inFlightGroceryRef.current === trackedGrocery) {
+                inFlightGroceryRef.current = null;
+            }
         };
     }, [user, loadAttempt]);
 
@@ -500,31 +568,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // there was no activePlan, every one of those rollbacks was a no-op.
     const refreshPlan = useCallback(async () => {
         if (!user) return;
+        const startSession = storeSessionRef.current;
         dispatch({ type: 'SET_LOADING_PLAN', payload: true });
         try {
             const activePlan = stateRef.current.activePlan;
             const plan = activePlan?.id
                 ? await planService.getMealPlan(user.uid, activePlan.id)
                 : await planService.getMealPlanByDate(user.uid, getWeekStartKey());
+            if (storeSessionRef.current !== startSession) return;
             dispatch({ type: 'SET_ACTIVE_PLAN', payload: plan });
         } catch (err) {
+            if (storeSessionRef.current !== startSession) return;
             console.error(err);
-        } finally {
-            dispatch({ type: 'SET_LOADING_PLAN', payload: false });
+            dispatch({ type: 'SET_PLAN_ERROR', payload: "Could not load your weekly plan. Please try again." });
         }
     }, [user]);
 
-    const refreshGrocery = useCallback(async () => {
-        if (!user) return;
-        dispatch({ type: 'SET_LOADING_GROCERY', payload: true });
-        try {
-            const list = await shoppingService.getGroceryList(user.uid);
-            dispatch({ type: 'SET_GROCERY_ITEMS', payload: list });
-        } catch (err) {
-            console.error(err);
-        } finally {
-            dispatch({ type: 'SET_LOADING_GROCERY', payload: false });
+    const refreshGrocery = useCallback(async (options?: { reuseInFlight?: boolean }): Promise<GroceryItem[] | null> => {
+        if (!user) return null;
+        const startSession = storeSessionRef.current;
+        if (
+            options?.reuseInFlight &&
+            inFlightGroceryRef.current &&
+            inFlightGroceryRef.current.uid === user.uid &&
+            inFlightGroceryRef.current.session === startSession
+        ) {
+            return inFlightGroceryRef.current.promise;
         }
+        dispatch({ type: 'SET_LOADING_GROCERY', payload: true });
+        const request = shoppingService.getGroceryList(user.uid)
+            .then((list) => {
+                if (storeSessionRef.current !== startSession) return null;
+                dispatch({ type: 'SET_GROCERY_ITEMS', payload: list });
+                return list;
+            })
+            .catch((err) => {
+                if (storeSessionRef.current !== startSession) return null;
+                console.error(err);
+                dispatch({ type: 'SET_GROCERY_ERROR', payload: "Could not load your grocery list. Please try again." });
+                return null;
+            });
+        const tracked = { uid: user.uid, session: startSession, promise: request };
+        inFlightGroceryRef.current = tracked;
+        void request.finally(() => {
+            if (inFlightGroceryRef.current === tracked) {
+                inFlightGroceryRef.current = null;
+            }
+        });
+        return request;
     }, [user]);
 
     const updatePlan = useCallback(async (updates: Partial<MealPlan>) => {

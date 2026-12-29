@@ -12227,3 +12227,97 @@ test.describe('Speed PR 4 shared memory recipe cache', () => {
     await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   });
 });
+
+test.describe('PR 5 decoupled startup reads and readiness guards', () => {
+  test('slow plan and grocery loads unlock Dashboard without flashing empty states', async ({ page }) => {
+    const failures = collectConsoleFailures(page);
+    const { client, uid } = await g4Account(page, 1280, 'pr5-decoupled-startup');
+    const meal = 'PR5 Startup Salmon';
+    const recipeId = await seedRecipe(client.db, uid, meal);
+    const currentWeekStart = getMondayWeekStart();
+    await seedMealPlanForWeek(client.db, uid, currentWeekStart, recipeId, meal);
+    await setDoc(doc(collection(client.db, 'users', uid, 'groceryItems'), 'pr5-milk'), {
+      name: 'PR5 Startup Milk',
+      quantity: 1,
+      unit: 'pcs',
+      aisle: 'Dairy',
+      isChecked: false,
+      source: 'manual',
+      createdAt: Timestamp.now(),
+    });
+
+    await setDevDelay(page, 'getMealPlanByDate', 2500);
+    await setDevDelay(page, 'getGroceryList', 2500);
+    await page.reload();
+
+    // Dashboard unlocks immediately from userSettings while activePlan is still loading,
+    // and never flashes the empty-week card ("Ready to plan your week?").
+    await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening),/ })).toBeVisible();
+    await expect(page.getByText('Loading your weekly plan…')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Ready to plan your week?', exact: true })).toBeHidden();
+
+    // Navigating to Grocery while groceryItems is still loading shows Loading list...
+    // and never flashes the empty grocery list state.
+    await clickNav(page, '/grocery');
+    await expect(page.getByText('Loading list...')).toBeVisible();
+    await expect(page.getByText('Your grocery list is empty', { exact: false })).toBeHidden();
+
+    // Once the delayed reads resolve, real grocery items and weekly plan appear cleanly.
+    await expect(page.getByRole('heading', { name: /PR5 Startup Milk/ })).toBeVisible({ timeout: 10000 });
+    await clickNav(page, '/');
+    await expect(page.getByRole('heading', { name: 'Weekly Planner', exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('heading', { name: 'Ready to plan your week?', exact: true })).toBeHidden();
+
+    expect(failures).toEqual([]);
+  });
+
+  test('GA3 Add to List waits for a slow grocery read and still asks before replacing another week', async ({ page }) => {
+    const failures = collectConsoleFailures(page);
+    const { client, uid } = await g4Account(page, 390, 'pr5-ga3-slow-grocery');
+    const meal = 'PR5 GA3 Dinner';
+    const recipeId = await seedRecipe(client.db, uid, meal);
+    const week = getMondayWeekStart();
+    const lastWeek = new Date(week);
+    lastWeek.setDate(lastWeek.getDate() - 7);
+    await seedMealPlanForWeek(client.db, uid, week, recipeId, meal);
+    const groceries = collection(client.db, 'users', uid, 'groceryItems');
+    await setDoc(doc(groceries, 'pr5-other-week'), {
+      name: 'PR5 Other Week Oats',
+      quantity: 2,
+      unit: 'cups',
+      aisle: 'Pantry',
+      isChecked: false,
+      source: 'generated',
+      mealPlanId: toDateKey(lastWeek),
+      createdAt: Timestamp.now(),
+    });
+    const before = await g8GrocerySnapshot(client.db, uid);
+
+    const wednesday = new Date(week);
+    wednesday.setDate(wednesday.getDate() + 2);
+    wednesday.setHours(12);
+    await page.clock.setFixedTime(wednesday);
+
+    const asked: string[] = [];
+    page.on('dialog', dialog => {
+      asked.push(dialog.message());
+      void dialog.dismiss();
+    });
+
+    await setDevDelay(page, 'getGroceryList', 2500);
+    await page.goto('/plan');
+    await settlePlanner(page);
+
+    const expectedQuestion = `Replace your shopping list with the week of ${week.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}? The items from another week's plan will be removed.`;
+    const addToListBtn = page.getByRole('button', { name: 'Add to List', exact: true });
+
+    // Click Add to List while the initial grocery read is still in flight.
+    await addToListBtn.click();
+    await expect.poll(() => asked, { timeout: 10000 }).toEqual([expectedQuestion]);
+    expect(await g8GrocerySnapshot(client.db, uid)).toEqual(before);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(addToListBtn).toBeEnabled();
+
+    expect(failures).toEqual([]);
+  });
+});

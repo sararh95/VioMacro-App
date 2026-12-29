@@ -35,6 +35,18 @@ function consumeDevFailure(key: string): boolean {
     return value === 'once' || value === 'always';
 }
 
+function consumeDevDelay(key: string): number {
+    if (!import.meta.env.DEV || typeof window === 'undefined') return 0;
+
+    const storageKey = `viomacro:e2e:delay:${key}`;
+    const value = window.sessionStorage.getItem(storageKey);
+    if (!value) return 0;
+
+    window.sessionStorage.removeItem(storageKey);
+    const delay = Number.parseInt(value, 10);
+    return Number.isFinite(delay) && delay > 0 ? delay : 0;
+}
+
 /**
  * AUD-029: a safety ceiling, not a page size. A real grocery list is tens of
  * items; this exists so a runaway generator cannot turn one page load into an
@@ -43,6 +55,7 @@ function consumeDevFailure(key: string): boolean {
 export const MAX_GROCERY_ITEMS = 500;
 
 export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
+    const delay = consumeDevDelay('getGroceryList');
     const groceryRef = groceryItemsCollection(db, userId);
 
     // AUD-027: this read had no order at all -- the old comment admitted the
@@ -55,6 +68,9 @@ export async function getGroceryList(userId: string): Promise<GroceryItem[]> {
     // regression AUD-095 caused in the pantry -- rows that saved fine and then
     // rendered nowhere. getPantryItems sorts in memory for the same reason.
     const snapshot = await getDocs(query(groceryRef, limit(MAX_GROCERY_ITEMS)));
+    if (delay > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+    }
     const items = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as GroceryItem));
 
     // GA7: one refresh gives every generated item the same createdAt, and a tie
