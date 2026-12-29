@@ -3,12 +3,14 @@ export type PreloadIntent = 'active' | 'hover' | 'idle';
 export interface PreloadOptions {
     intent?: PreloadIntent;
     saveData?: boolean;
+    online?: boolean;
 }
 
 type RouteLoader = () => Promise<unknown>;
 
-function normalizePreloadPath(pathname: string): string {
-    const clean = pathname.split(/[?#]/, 1)[0] || '/';
+export function normalizePreloadPath(pathname: string): string {
+    const raw = (pathname.split(/[?#]/, 1)[0] || '/').toLowerCase();
+    const clean = raw.length > 1 ? raw.replace(/\/+$/, '') : raw;
     if (clean === '/recipes/import') return '/recipes';
     return clean;
 }
@@ -19,12 +21,20 @@ function isDataSaverEnabled(): boolean {
     return connection?.saveData === true;
 }
 
+function isBrowserOnline(): boolean {
+    if (typeof navigator === 'undefined' || typeof navigator.onLine !== 'boolean') return true;
+    return navigator.onLine;
+}
+
 /**
  * Deduplicated, failure-safe route preloader.
  *
- * `/settings` is deliberately NOT registered for preloading: lazy-load error
- * recovery tests intercept the first Settings chunk request after clicking the
- * Settings link, and preloading it early would defeat that coverage.
+ * `/settings` is deliberately NOT preloaded: lazy-load error recovery tests
+ * intercept the first Settings chunk request after clicking the Settings link,
+ * and preloading it early would defeat that coverage.
+ *
+ * Speculative preloads (`hover` / `idle`) are skipped while offline or under
+ * Data Saver so an offline hover never triggers a failing module fetch.
  */
 export function createRoutePreloader(loaders: Record<string, RouteLoader>) {
     const started = new Set<string>();
@@ -38,7 +48,8 @@ export function createRoutePreloader(loaders: Record<string, RouteLoader>) {
 
         const intent = options.intent ?? 'hover';
         const saveData = options.saveData ?? isDataSaverEnabled();
-        if (saveData && intent !== 'active') return false;
+        const online = options.online ?? isBrowserOnline();
+        if (intent !== 'active' && (saveData || !online)) return false;
 
         if (started.has(key)) return false;
         started.add(key);

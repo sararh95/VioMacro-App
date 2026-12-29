@@ -205,7 +205,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
                 <nav className="flex-1 px-4 overflow-y-auto space-y-8">
                     <div className="flex flex-col gap-1.5">
-                        <Link to="/recipes" className="w-full bg-primary hover:bg-primary-hover text-white font-bold py-3 px-4 rounded-lg flex items-center justify-center gap-2 transition-all shadow-lg shadow-primary/20 mb-4 group">
+                        <Link
+                            to="/recipes"
+                            onMouseEnter={() => preloadRoute('/recipes', { intent: 'hover' })}
+                            onFocus={() => preloadRoute('/recipes', { intent: 'hover' })}
+                            onTouchStart={() => preloadRoute('/recipes', { intent: 'hover' })}
+                            className="w-full bg-primary hover:bg-primary-hover text-white font-bold py-3 px-4 rounded-lg flex items-center justify-center gap-2 transition-all shadow-lg shadow-primary/20 mb-4 group"
+                        >
                             <span className="material-symbols-outlined group-hover:scale-110 transition-transform" style={{ fontSize: '20px' }}>add_circle</span>
                             <span>Create Recipe</span>
                         </Link>
@@ -341,6 +347,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                         <Link
                             to="/recipes"
                             onClick={() => setMobileMenuOpen(false)}
+                            onMouseEnter={() => preloadRoute('/recipes', { intent: 'hover' })}
+                            onFocus={() => preloadRoute('/recipes', { intent: 'hover' })}
+                            onTouchStart={() => preloadRoute('/recipes', { intent: 'hover' })}
                             className="w-full bg-primary hover:bg-primary-hover text-white font-bold py-3 px-4 rounded-lg flex items-center justify-center gap-2 transition-all shadow-lg shadow-primary/20 mb-4"
                         >
                             <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>add_circle</span>

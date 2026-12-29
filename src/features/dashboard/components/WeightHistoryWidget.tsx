@@ -1,10 +1,48 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../../../app/providers/auth-context'; // Fixed import path
 import { getWeightHistory, type WeightLog } from '../../../services/userService';
 import { useAppStore } from '../../../app/providers/store';
 import { weightSuffix } from '../../../shared/units';
 
-const WeightChart = lazy(() => import('./WeightChart'));
+const loadWeightChart = () => import('./WeightChart');
+
+interface ChartErrorBoundaryProps {
+    onRetry: () => void;
+    children: ReactNode;
+}
+
+interface ChartErrorBoundaryState {
+    hasError: boolean;
+}
+
+class ChartErrorBoundary extends Component<ChartErrorBoundaryProps, ChartErrorBoundaryState> {
+    state: ChartErrorBoundaryState = { hasError: false };
+
+    static getDerivedStateFromError(): ChartErrorBoundaryState {
+        return { hasError: true };
+    }
+
+    override render() {
+        if (this.state.hasError) {
+            return (
+                <div role="alert" className="h-full flex flex-col items-center justify-center gap-2 rounded-lg border border-surface-border/60 bg-background-dark/40 px-4 text-center">
+                    <p className="text-sm text-text-secondary">Weight chart could not load right now.</p>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            this.setState({ hasError: false });
+                            this.props.onRetry();
+                        }}
+                        className="rounded-lg bg-primary/20 px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/30 transition-colors"
+                    >
+                        Retry Chart
+                    </button>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
+}
 
 interface WeightHistoryWidgetProps {
     onLogWeight?: () => void;
@@ -22,6 +60,11 @@ export default function WeightHistoryWidget({ onLogWeight, refreshTrigger = 0, d
     const [internalLoading, setInternalLoading] = useState(!data);
     const chartContainerRef = useRef<HTMLDivElement | null>(null);
     const [chartWidth, setChartWidth] = useState(0);
+    const [ChartComponent, setChartComponent] = useState(() => lazy(loadWeightChart));
+
+    const handleRetryChart = () => {
+        setChartComponent(() => lazy(loadWeightChart));
+    };
 
     const history = data || internalHistory;
     const loading = data ? false : user ? internalLoading : false;
@@ -113,13 +156,15 @@ export default function WeightHistoryWidget({ onLogWeight, refreshTrigger = 0, d
 
             <div ref={chartContainerRef} className="h-48 min-h-[192px] w-full min-w-0">
                 {history.length > 0 && chartWidth > 0 ? (
-                    <Suspense
-                        fallback={
-                            <div className="h-full animate-pulse rounded-lg bg-background-dark/50" aria-label="Loading weight chart" />
-                        }
-                    >
-                        <WeightChart data={history} width={chartWidth} />
-                    </Suspense>
+                    <ChartErrorBoundary onRetry={handleRetryChart}>
+                        <Suspense
+                            fallback={
+                                <div className="h-full animate-pulse rounded-lg bg-background-dark/50" aria-label="Loading weight chart" />
+                            }
+                        >
+                            <ChartComponent data={history} width={chartWidth} />
+                        </Suspense>
+                    </ChartErrorBoundary>
                 ) : history.length > 0 ? (
                     <div className="h-full animate-pulse rounded-lg bg-background-dark/50" aria-label="Loading weight chart" />
                 ) : (

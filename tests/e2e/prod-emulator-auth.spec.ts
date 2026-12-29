@@ -140,4 +140,69 @@ test.describe('production build with Firebase emulators', () => {
 
     expect(failures).toEqual([]);
   });
+
+  test('dashboard isolates a failed lazy WeightChart load and recovers on Retry Chart', async ({ page }) => {
+    let chartRequests = 0;
+    const isWeightChart = (url: URL) => /\/assets\/WeightChart-[^/]+\.js$/.test(url.pathname);
+    await page.route(isWeightChart, (route) => {
+      chartRequests += 1;
+      return route.abort('failed');
+    });
+
+    await signIn(page);
+
+    await page.getByRole('button', { name: 'Log weight' }).click();
+    await page.getByPlaceholder('e.g. 185').fill('175');
+    await page.getByRole('button', { name: 'Complete Check-In' }).click();
+
+    await expect(page.getByText('Weight chart could not load right now.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Retry Chart' })).toBeVisible();
+    expect(chartRequests).toBeGreaterThanOrEqual(1);
+
+    // Dashboard shell and controls remain usable while the chart chunk is unavailable.
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Log weight' })).toBeVisible();
+    await expect(page.getByText('175').first()).toBeVisible();
+    await expect(page.getByText("We couldn't open this page.")).toBeHidden();
+
+    const recoveryFailures = collectConsoleFailures(page);
+    await page.unroute(isWeightChart);
+    await page.getByRole('button', { name: 'Retry Chart' }).click();
+
+    const chartSvg = page.locator('svg.recharts-surface').first();
+    await expect(chartSvg).toBeVisible();
+    const box = await chartSvg.boundingBox();
+    expect(box, 'WeightChart SVG should render with non-zero size').not.toBeNull();
+    expect(box!.width).toBeGreaterThan(100);
+    expect(box!.height).toBeGreaterThan(100);
+    await expect(page.getByText('Weight chart could not load right now.')).toBeHidden();
+    expect(recoveryFailures).toEqual([]);
+  });
+
+  test('failed hover preload on a navigation link does not break subsequent navigation', async ({ page }) => {
+    const failures = collectConsoleFailures(page);
+
+    await signIn(page);
+
+    let abortedRequests = 0;
+    const isRecipeLibrary = (url: URL) => /\/assets\/RecipeLibrary-[^/]+\.js$/.test(url.pathname);
+    await page.route(isRecipeLibrary, (route) => {
+      abortedRequests += 1;
+      return route.abort('failed');
+    });
+
+    const failedRequest = page.waitForEvent('requestfailed', (req) => isRecipeLibrary(new URL(req.url())));
+    const recipesLink = page.locator('aside a[href="/recipes"]').first();
+    await recipesLink.hover();
+    await failedRequest;
+    expect(abortedRequests).toBeGreaterThanOrEqual(1);
+
+    await page.unroute(isRecipeLibrary);
+    await recipesLink.click();
+
+    await expect(page).toHaveURL(/\/recipes$/);
+    await expect(page.getByRole('heading', { name: 'My Kitchen' })).toBeVisible();
+    await expect(page.getByText("We couldn't open this page.")).toBeHidden();
+    expect(failures).toEqual([]);
+  });
 });
