@@ -1,10 +1,107 @@
-import { useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../../../app/providers/auth-context'; // Fixed import path
 import { getWeightHistory, type WeightLog } from '../../../services/userService';
-import { Area, AreaChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts';
-import { formatDateKey } from '../../../shared/date-utils';
 import { useAppStore } from '../../../app/providers/store';
 import { weightSuffix } from '../../../shared/units';
+
+const WeightChart = lazy(() => import('./WeightChart'));
+
+// Chromium retains a failed module URL in the document's module map until a
+// fresh document loads, so in-place dynamic import retries cannot recover.
+// Check that the app origin is reachable first so reloading while still offline
+// does not replace a working Dashboard with the browser's offline page.
+async function isAppOriginReachable(signal: AbortSignal): Promise<boolean> {
+    try {
+        const response = await fetch('/', { cache: 'no-store', signal });
+        return response.ok;
+    } catch {
+        return false;
+    }
+}
+
+function ChartLoadError() {
+    const [status, setStatus] = useState<'idle' | 'checking' | 'unreachable'>('idle');
+    const mountedRef = useRef(true);
+    const probeControllerRef = useRef<AbortController | null>(null);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            probeControllerRef.current?.abort();
+            probeControllerRef.current = null;
+        };
+    }, []);
+
+    const handleReload = async () => {
+        probeControllerRef.current?.abort();
+        const controller = new AbortController();
+        probeControllerRef.current = controller;
+        const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+
+        setStatus('checking');
+        try {
+            const reachable = await isAppOriginReachable(controller.signal);
+            if (!mountedRef.current || probeControllerRef.current !== controller) {
+                return;
+            }
+            if (controller.signal.aborted || !reachable) {
+                setStatus('unreachable');
+                return;
+            }
+            // Restore idle before requesting reload so dismissing a beforeunload
+            // prompt never leaves the recovery button permanently disabled.
+            setStatus('idle');
+            window.location.reload();
+        } finally {
+            window.clearTimeout(timeoutId);
+            if (probeControllerRef.current === controller) {
+                probeControllerRef.current = null;
+            }
+        }
+    };
+
+    return (
+        <div role="alert" className="h-full flex flex-col items-center justify-center gap-2 rounded-lg border border-surface-border/60 bg-background-dark/40 px-4 text-center">
+            <p className="text-sm text-text-secondary">
+                {status === 'unreachable'
+                    ? 'Still no connection. Try again in a moment.'
+                    : 'Weight chart could not load right now.'}
+            </p>
+            <button
+                type="button"
+                disabled={status === 'checking'}
+                onClick={() => void handleReload()}
+                className="rounded-lg bg-primary/20 px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/30 transition-colors disabled:opacity-60"
+            >
+                {status === 'checking' ? 'Checking...' : 'Reload page'}
+            </button>
+        </div>
+    );
+}
+
+interface ChartErrorBoundaryProps {
+    children: ReactNode;
+}
+
+interface ChartErrorBoundaryState {
+    hasError: boolean;
+}
+
+class ChartErrorBoundary extends Component<ChartErrorBoundaryProps, ChartErrorBoundaryState> {
+    state: ChartErrorBoundaryState = { hasError: false };
+
+    static getDerivedStateFromError(): ChartErrorBoundaryState {
+        return { hasError: true };
+    }
+
+    override render() {
+        if (this.state.hasError) {
+            return <ChartLoadError />;
+        }
+        return this.props.children;
+    }
+}
 
 interface WeightHistoryWidgetProps {
     onLogWeight?: () => void;
@@ -113,46 +210,15 @@ export default function WeightHistoryWidget({ onLogWeight, refreshTrigger = 0, d
 
             <div ref={chartContainerRef} className="h-48 min-h-[192px] w-full min-w-0">
                 {history.length > 0 && chartWidth > 0 ? (
-                    <AreaChart data={history} width={chartWidth} height={192}>
-                        <defs>
-                            <linearGradient id="colorWeight" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#A78BFA" stopOpacity={0.3} />
-                                <stop offset="95%" stopColor="#A78BFA" stopOpacity={0} />
-                            </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#333" />
-                        <XAxis
-                            dataKey="date"
-                            tickFormatter={(str) => formatDateKey(str, { month: 'short', day: 'numeric' })}
-                            stroke="#666"
-                            fontSize={10}
-                            tickLine={false}
-                            axisLine={false}
-                        />
-                        <YAxis
-                            domain={['auto', 'auto']}
-                            stroke="#666"
-                            fontSize={10}
-                            tickLine={false}
-                            axisLine={false}
-                            tickFormatter={(val) => Math.round(val).toString()}
-                            width={30}
-                        />
-                        <Tooltip
-                            contentStyle={{ backgroundColor: '#1F1F1F', borderColor: '#333', borderRadius: '8px', color: '#FFF' }}
-                            itemStyle={{ color: '#FFF' }}
-                            labelStyle={{ color: '#999', marginBottom: '4px' }}
-                            labelFormatter={(label) => formatDateKey(String(label), { year: 'numeric', month: 'short', day: 'numeric' })}
-                        />
-                        <Area
-                            type="monotone"
-                            dataKey="weight"
-                            stroke="#A78BFA"
-                            strokeWidth={3}
-                            fillOpacity={1}
-                            fill="url(#colorWeight)"
-                        />
-                    </AreaChart>
+                    <ChartErrorBoundary>
+                        <Suspense
+                            fallback={
+                                <div className="h-full animate-pulse rounded-lg bg-background-dark/50" aria-label="Loading weight chart" />
+                            }
+                        >
+                            <WeightChart data={history} width={chartWidth} />
+                        </Suspense>
+                    </ChartErrorBoundary>
                 ) : history.length > 0 ? (
                     <div className="h-full animate-pulse rounded-lg bg-background-dark/50" aria-label="Loading weight chart" />
                 ) : (

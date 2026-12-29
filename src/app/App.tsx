@@ -1,7 +1,8 @@
-import { lazy, Suspense } from 'react'
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
+import { lazy, Suspense, useEffect } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom'
 import AppLayout from './AppLayout'
 import ErrorBoundary from './ErrorBoundary'
+import { preloadActiveRoute, routeImports } from './route-loaders'
 
 /**
  * AUD-109: the app shipped as one 1.24 MB chunk, so every visitor downloaded the
@@ -22,14 +23,14 @@ import ErrorBoundary from './ErrorBoundary'
  */
 import AuthPage from '../features/auth/AuthPage'
 
-const Dashboard = lazy(() => import('../features/dashboard/Dashboard'))
-const RecipeLibrary = lazy(() => import('../features/recipes/RecipeLibrary'))
-const MealPlanner = lazy(() => import('../features/meal-planning/MealPlanner'))
-const ShoppingList = lazy(() => import('../features/groceries/ShoppingList'))
-const Pantry = lazy(() => import('../features/pantry/Pantry'))
-const History = lazy(() => import('../features/progress/History'))
-const Settings = lazy(() => import('../features/settings/Settings'))
-const ScreenMap = lazy(() => import('../dev/ScreenMap'))
+const Dashboard = lazy(routeImports.dashboard)
+const RecipeLibrary = lazy(routeImports.recipes)
+const MealPlanner = lazy(routeImports.plan)
+const ShoppingList = lazy(routeImports.grocery)
+const Pantry = lazy(routeImports.pantry)
+const History = lazy(routeImports.progress)
+const Settings = lazy(routeImports.settings)
+const ScreenMap = lazy(routeImports.screenMap)
 import { AuthProvider, useAuth } from './providers/auth-context'
 import { AppProvider, useAppStore } from './providers/store'
 
@@ -96,6 +97,15 @@ function SavedDataGate() {
 
 function AppRoutes() {
   const showInternalRoutes = import.meta.env.DEV || import.meta.env.VITE_ENABLE_INTERNAL_QA_ROUTES === 'true';
+  const { user } = useAuth();
+  const location = useLocation();
+
+  // Overlap the active protected route's chunk download with initial user/settings
+  // loading instead of waiting for SavedDataGate to mount <Outlet />.
+  useEffect(() => {
+    if (!user) return;
+    preloadActiveRoute(location.pathname);
+  }, [user, location.pathname]);
 
   return (
     <Routes>

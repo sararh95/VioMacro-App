@@ -41,25 +41,17 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        // AUD-109: the app shipped as one 1.24 MB chunk, so every visitor
-        // downloaded the charting library and all eight pages before the login
-        // screen could render.
-        //
-        // Splitting the vendors out is the half that matters for repeat visits:
-        // these change only when a dependency is upgraded, so a browser that has
-        // been here before re-downloads only the app code.
+        // AUD-109 / Speed PR 2: split stable vendor libraries (firebase, router)
+        // for repeat-visit caching. Recharts is intentionally NOT forced into a
+        // manual chunk: forcing Recharts into a `charts` chunk caused Rollup to
+        // hoist shared React modules into `charts`, making the entry chunk and
+        // index.html modulepreload ~330 KB of charting code on every page
+        // including login. Letting Rollup place Recharts inside the lazy
+        // WeightChart chunk keeps it off login and initial Dashboard paint.
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
-          if (id.includes('recharts') || id.includes('d3-') || id.includes('victory-vendor')) {
-            return 'charts';
-          }
           if (id.includes('firebase') || id.includes('@firebase')) return 'firebase';
           if (id.includes('react-router')) return 'router';
-          // React itself is deliberately NOT split out. Pulling it into its own
-          // chunk produced "Circular chunk: react -> charts -> react", because
-          // the charting library imports React at module-eval time. A circular
-          // chunk is a load-order hazard for a saving that does not exist --
-          // React is needed on the very first paint either way.
           return undefined;
         },
       },
