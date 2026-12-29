@@ -6,9 +6,10 @@ interface PlanGenerationWizardProps {
     onClose: () => void;
     onGenerate: (settings: { batchLunch: boolean; batchMealType?: string; includeSmoothie: boolean; includeTea: boolean; includeSnacks: boolean }) => void;
     onEmpty: () => void;
+    isGenerating?: boolean;
 }
 
-export function PlanGenerationWizard({ isOpen, onClose, onGenerate, onEmpty }: PlanGenerationWizardProps) {
+export function PlanGenerationWizard({ isOpen, onClose, onGenerate, onEmpty, isGenerating = false }: PlanGenerationWizardProps) {
     const [batchType, setBatchType] = useState<'none' | 'breakfast' | 'lunch' | 'dinner'>('lunch');
     const [includeSmoothie, setIncludeSmoothie] = useState(false);
     const [includeTea, setIncludeTea] = useState(false);
@@ -112,12 +113,12 @@ export function PlanGenerationWizard({ isOpen, onClose, onGenerate, onEmpty }: P
                             includeTea,
                             includeSnacks
                         })}
-                        disabled={!AI_ENABLED}
+                        disabled={!AI_ENABLED || isGenerating}
                         title={AI_ENABLED ? undefined : AI_PAUSED_HINT}
-                        className={`w-full py-4 bg-primary text-white font-black rounded-xl shadow-lg shadow-primary/25 transition-all flex items-center justify-center gap-2 ${AI_ENABLED ? 'hover:bg-primary-hover transform hover:scale-[1.02]' : 'cursor-not-allowed opacity-60'}`}
+                        className={`w-full py-4 bg-primary text-white font-black rounded-xl shadow-lg shadow-primary/25 transition-all flex items-center justify-center gap-2 ${AI_ENABLED && !isGenerating ? 'hover:bg-primary-hover transform hover:scale-[1.02]' : 'cursor-not-allowed opacity-60'}`}
                     >
                         <span className="material-symbols-outlined">auto_awesome</span>
-                        {AI_ENABLED ? 'Auto-Generate Week' : 'Auto-Generate paused'}
+                        {!AI_ENABLED ? 'Auto-Generate paused' : isGenerating ? 'Generating…' : 'Auto-Generate Week'}
                     </button>
                     <div className="relative py-2">
                         <div className="absolute inset-0 flex items-center">
@@ -129,7 +130,8 @@ export function PlanGenerationWizard({ isOpen, onClose, onGenerate, onEmpty }: P
                     </div>
                     <button
                         onClick={onEmpty}
-                        className="w-full py-3 bg-surface-dark border border-surface-border hover:bg-white/5 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2"
+                        disabled={isGenerating}
+                        className="w-full py-3 bg-surface-dark border border-surface-border hover:bg-white/5 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         <span className="material-symbols-outlined">grid_on</span>
                         Start from Scratch (Empty Grid)

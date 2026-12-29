@@ -2,10 +2,22 @@ import { getDoc, getDocs, addDoc, updateDoc, deleteDoc, query, where, orderBy, T
 import { ref, uploadBytes, getDownloadURL, deleteObject, type StorageReference } from 'firebase/storage';
 import { db, storage } from '../../services/firebase/firebase';
 import { recipeAssetStoragePath, recipeDoc, recipesCollection } from '../../services/firebase/paths';
-import { getDocsFromServer } from 'firebase/firestore';
+import { getDocFromServer, getDocsFromServer } from 'firebase/firestore';
 import { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL } from './lib/recipe-grid-filter';
+import {
+    classifyRecipeSnapshotPage,
+    createRecipeCache,
+    isRecipeCacheCancelledError,
+    RecipeCacheCancelledError,
+    type RecipeCacheEntry,
+    type RecipeCacheListener,
+    type RecipeLoadResult,
+} from './lib/recipe-cache';
+import { createFavoriteTracker } from './lib/favorite-tracker';
+import { registerRecipeCacheClear } from './lib/recipe-cache-registry';
 
-export { buildRecipeAssetMetadata, RECIPE_ASSET_CACHE_CONTROL };
+export { buildRecipeAssetMetadata, isRecipeCacheCancelledError, RECIPE_ASSET_CACHE_CONTROL };
+export type { RecipeCacheEntry, RecipeLoadResult };
 
 export interface Ingredient {
     item: string;
@@ -139,9 +151,19 @@ function withoutId<T extends { id?: string }>(value: T): Omit<T, 'id'> {
  */
 export const RECIPE_PAGE_SIZE = 500;
 
-export async function getRecipes(userId: string): Promise<Recipe[]> {
+export async function getRecipesWithMetadata(userId: string): Promise<{
+    recipes: Recipe[];
+    fromCache: boolean;
+    hasPendingWrites: boolean;
+    serverConfirmedIds: Set<string>;
+    pendingWriteIds: Set<string>;
+}> {
     const recipesRef = recipesCollection(db, userId);
     const recipes: Recipe[] = [];
+    const serverConfirmedIds = new Set<string>();
+    const pendingWriteIds = new Set<string>();
+    let fromCache = false;
+    let hasPendingWrites = false;
     let cursor: QueryDocumentSnapshot | undefined;
     for (;;) {
         // A snapshot cursor also orders by document id, so recipes sharing a
@@ -150,10 +172,94 @@ export async function getRecipes(userId: string): Promise<Recipe[]> {
             ? query(recipesRef, orderBy('createdAt', 'desc'), startAfter(cursor), limit(RECIPE_PAGE_SIZE))
             : query(recipesRef, orderBy('createdAt', 'desc'), limit(RECIPE_PAGE_SIZE));
         const snapshot = await getDocs(page);
-        snapshot.docs.forEach(doc => recipes.push({ id: doc.id, ...doc.data() } as Recipe));
-        if (snapshot.docs.length < RECIPE_PAGE_SIZE) return recipes;
+        const classified = classifyRecipeSnapshotPage(snapshot);
+        if (classified.fromCache) fromCache = true;
+        if (classified.hasPendingWrites) hasPendingWrites = true;
+        classified.serverConfirmedIds?.forEach(id => serverConfirmedIds.add(id));
+        classified.pendingWriteIds?.forEach(id => pendingWriteIds.add(id));
+        recipes.push(...classified.recipes);
+        if (snapshot.docs.length < RECIPE_PAGE_SIZE) {
+            return { recipes, fromCache, hasPendingWrites, serverConfirmedIds, pendingWriteIds };
+        }
         cursor = snapshot.docs[snapshot.docs.length - 1];
     }
+}
+
+export async function getRecipes(userId: string): Promise<Recipe[]> {
+    const { recipes } = await getRecipesWithMetadata(userId);
+    return recipes;
+}
+
+const sharedRecipeCache = createRecipeCache({
+    fetchAll: (uid) => getRecipesWithMetadata(uid),
+    confirmEmptyFromServer: async (uid) => {
+        const confirmation = await getDocsFromServer(query(
+            recipesCollection(db, uid),
+            orderBy('createdAt', 'desc'),
+            limit(RECIPE_PAGE_SIZE),
+        ));
+        return classifyRecipeSnapshotPage(confirmation);
+    },
+});
+const sharedFavoriteTracker = createFavoriteTracker();
+registerRecipeCacheClear(() => {
+    sharedRecipeCache.clear();
+    sharedFavoriteTracker.clear();
+});
+
+export function getCachedRecipes(userId: string): RecipeCacheEntry | null {
+    return sharedRecipeCache.getCached(userId);
+}
+
+export function getRecipeCacheSession(): number {
+    return sharedRecipeCache.getSession();
+}
+
+export function isRecipeCacheFresh(userId: string): boolean {
+    return sharedRecipeCache.isFresh(userId);
+}
+
+export function loadCachedRecipes(
+    userId: string,
+    options?: { forceRefresh?: boolean; expectedSession?: number },
+): Promise<RecipeLoadResult> {
+    return sharedRecipeCache.load(userId, options);
+}
+
+export function invalidateRecipeCache(userId?: string, expectedSession?: number): void {
+    sharedRecipeCache.invalidate(userId, expectedSession);
+}
+
+export function upsertCachedRecipe(userId: string, recipe: Recipe, expectedSession?: number): void {
+    sharedRecipeCache.upsertRecipe(userId, recipe, expectedSession);
+}
+
+export function clearRecipeCache(): void {
+    sharedRecipeCache.clear();
+    sharedFavoriteTracker.clear();
+}
+
+export function subscribeRecipeCache(
+    userId: string,
+    listener: RecipeCacheListener,
+): () => void {
+    return sharedRecipeCache.subscribe(userId, listener);
+}
+
+export function startOptimisticFavorite(
+    recipeId: string,
+    currentValue: boolean,
+    nextValue: boolean,
+): { value: boolean; settle: (accepted: boolean) => boolean } {
+    return sharedFavoriteTracker.start(recipeId, currentValue, nextValue);
+}
+
+export function applyOptimisticFavorites<T extends { id?: string; isFavorite?: boolean }>(recipes: T[]): T[] {
+    return sharedFavoriteTracker.apply(recipes);
+}
+
+export function subscribeOptimisticFavorites(listener: () => void): () => void {
+    return sharedFavoriteTracker.subscribe(listener);
 }
 
 export async function getRecipe(userId: string, recipeId: string): Promise<Recipe | null> {
@@ -163,20 +269,61 @@ export async function getRecipe(userId: string, recipeId: string): Promise<Recip
     return { id: snapshot.id, ...snapshot.data() } as Recipe;
 }
 
+/**
+ * Verify directly against Firestore server that every referenced recipe ID
+ * still exists (ignoring null/undefined generic meals). Catches cross-tab
+ * deletions that occurred before or during AI plan generation.
+ */
+export async function getMissingServerRecipeIds(
+    userId: string,
+    recipeIds: Iterable<string | null | undefined>,
+): Promise<string[]> {
+    const uniqueIds = new Set<string>();
+    for (const id of recipeIds) {
+        if (typeof id === 'string' && id.trim().length > 0) {
+            uniqueIds.add(id);
+        }
+    }
+    if (uniqueIds.size === 0) return [];
+    const checks = await Promise.all(
+        [...uniqueIds].map(async (id) => {
+            const snapshot = await getDocFromServer(recipeDoc(db, userId, id));
+            return snapshot.exists() ? null : id;
+        }),
+    );
+    return checks.filter((id): id is string => id !== null);
+}
+
 export async function addRecipe(userId: string, recipe: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> {
     if (consumeDevFailure('addRecipe')) {
         throw new Error('Injected addRecipe failure');
     }
 
     const recipeData = withoutId(recipe as Recipe);
+    const startSession = sharedRecipeCache.getSession();
 
     const recipesRef = recipesCollection(db, userId);
-    const docRef = await addDoc(recipesRef, {
-        ...recipeData,
-        createdAt: Timestamp.now(),
-        updatedAt: Timestamp.now()
-    });
-    return docRef.id;
+    const nowTimestamp = Timestamp.now();
+    try {
+        const docRef = await addDoc(recipesRef, {
+            ...recipeData,
+            createdAt: nowTimestamp,
+            updatedAt: nowTimestamp
+        });
+        // Insert the server-acknowledged recipe into the cache while keeping
+        // `stale: true` so canonical ordering still revalidates online, yet the
+        // new recipe remains visible if connectivity drops before refresh.
+        sharedRecipeCache.upsertRecipe(userId, {
+            ...recipeData,
+            id: docRef.id,
+            createdAt: nowTimestamp,
+            updatedAt: nowTimestamp,
+        }, startSession);
+        return docRef.id;
+    } catch (error) {
+        sharedRecipeCache.invalidate(userId, startSession);
+        throw error;
+    }
 }
 
 export async function updateRecipe(userId: string, recipeId: string, updates: Partial<Recipe>): Promise<void> {
@@ -185,12 +332,19 @@ export async function updateRecipe(userId: string, recipeId: string, updates: Pa
     }
 
     const updateData = withoutId(updates);
+    const startSession = sharedRecipeCache.getSession();
 
     const recipeRef = recipeDoc(db, userId, recipeId);
-    await updateDoc(recipeRef, {
-        ...updateData,
-        updatedAt: Timestamp.now()
-    });
+    try {
+        await updateDoc(recipeRef, {
+            ...updateData,
+            updatedAt: Timestamp.now()
+        });
+        sharedRecipeCache.patchRecipe(userId, recipeId, updateData, startSession);
+    } catch (error) {
+        sharedRecipeCache.invalidate(userId, startSession);
+        throw error;
+    }
 }
 
 // G-A (AUD-033): how long a whole delete may take before the user is told.
@@ -250,6 +404,7 @@ async function usedByAnotherRecipe(userId: string, recipeId: string, file: Stora
  * delete had not started yet, it never does, and every file is kept.
  */
 export async function deleteRecipe(userId: string, recipeId: string): Promise<void> {
+    const startSession = sharedRecipeCache.getSession();
     let gaveUp = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
@@ -258,10 +413,15 @@ export async function deleteRecipe(userId: string, recipeId: string): Promise<vo
             reject(new Error('The server did not confirm the recipe delete in time.'));
         }, DELETE_CONFIRM_TIMEOUT_MS);
     });
-    await Promise.race([deleteRecordThenFiles(userId, recipeId, () => gaveUp), deadline]).finally(() => clearTimeout(timer));
+    await Promise.race([deleteRecordThenFiles(userId, recipeId, () => gaveUp, startSession), deadline]).finally(() => clearTimeout(timer));
 }
 
-async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: () => boolean): Promise<void> {
+async function deleteRecordThenFiles(
+    userId: string,
+    recipeId: string,
+    gaveUp: () => boolean,
+    startSession: number,
+): Promise<void> {
     const recipeRef = recipeDoc(db, userId, recipeId);
     const data = (await getDoc(recipeRef)).data() ?? {};
 
@@ -280,22 +440,34 @@ async function deleteRecordThenFiles(userId: string, recipeId: string, gaveUp: (
         if (!(await usedByAnotherRecipe(userId, recipeId, file, urls))) unshared.push(file);
     }
 
-    // 2. If the deadline has passed, the user was already told the delete is
-    //    unconfirmed. Delete nothing; the record and every file stay.
+    // 2. If the deadline has passed or the user switched accounts while checks
+    //    were running, abandon the delete before touching the cache or Firestore.
     if (gaveUp()) return;
+    if (sharedRecipeCache.getSession() !== startSession) {
+        throw new RecipeCacheCancelledError('Your sign-in changed before the recipe delete started.');
+    }
 
     // 3. Delete the record first. Files deleted before it could not be brought
-    //    back when the record delete then failed.
+    //    back when the record delete then failed. Track the unacknowledged delete
+    //    in the cache so a concurrent query omitting the doc cannot treat the
+    //    collection as complete before Firestore confirms or rejects the delete.
+    const finishDelete = sharedRecipeCache.beginDelete(userId, recipeId, startSession);
     const recordDeleted = deleteDoc(recipeRef);
 
     // 4. Remove the files only once the server confirms the record is gone,
     //    even if that is after the deadline. A failure here leaves an unused
     //    file behind; it never brings the recipe back.
     void recordDeleted.then(
-        () => Promise.allSettled(unshared.map(file => deleteObject(file))).then(results => results.forEach(result => {
-            if (result.status === 'rejected') console.warn('Recipe deleted, but one of its files was not:', result.reason);
-        })),
-        () => { /* the record is still there, so its files stay */ },
+        () => {
+            finishDelete(true);
+            return Promise.allSettled(unshared.map(file => deleteObject(file))).then(results => results.forEach(result => {
+                if (result.status === 'rejected') console.warn('Recipe deleted, but one of its files was not:', result.reason);
+            }));
+        },
+        () => {
+            /* the record is still there, so its files and confirmed cache record stay */
+            finishDelete(false);
+        },
     );
     await recordDeleted;
 }

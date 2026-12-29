@@ -2,16 +2,29 @@ import RecipeThumb from './components/RecipeThumb';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { httpsCallable } from 'firebase/functions';
-import { getDocsFromServer, query, orderBy, limit } from 'firebase/firestore';
 import { AI_ENABLED, AI_PAUSED_HINT } from '../../shared/constants';
-import { db, functions } from '../../services/firebase/firebase';
-import { recipesCollection } from '../../services/firebase/paths';
+import { functions } from '../../services/firebase/firebase';
 import { recipeFolders } from '../../dev/mock/mock-data';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
 import { createAiCallableRequestId } from '../../services/aiSpendService';
 import { plannedMealCount } from '../meal-planning/lib/cook-day';
-import { deleteRecipeAsset, getRecipes, updateRecipe, deleteRecipe, uploadRecipeAsset, RECIPE_PAGE_SIZE, type Recipe } from './recipeService';
+import {
+    applyOptimisticFavorites,
+    deleteRecipeAsset,
+    getCachedRecipes,
+    getRecipeCacheSession,
+    isRecipeCacheCancelledError,
+    isRecipeCacheFresh,
+    loadCachedRecipes,
+    startOptimisticFavorite,
+    subscribeOptimisticFavorites,
+    subscribeRecipeCache,
+    updateRecipe,
+    deleteRecipe,
+    uploadRecipeAsset,
+    type Recipe,
+} from './recipeService';
 import { countRecipesByFolder, filterLibraryRecipes } from './lib/recipe-grid-filter';
 import { batchBehavior } from './card-view/portions';
 import RecipeForm from './components/RecipeForm';
@@ -175,6 +188,12 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
     const [loadAttempt, setLoadAttempt] = useState(0);
+    const lastHandledLoadAttemptRef = useRef(0);
+    const activeUidRef = useRef<string | null>(user?.uid ?? null);
+    const applyPendingFavorites = useCallback(
+        (list: Recipe[]): Recipe[] => applyOptimisticFavorites(list),
+        [],
+    );
     const [isCardImportOpen, setIsCardImportOpen] = useState(false);
     const [wasCardImportOpened, setWasCardImportOpened] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
@@ -415,14 +434,34 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         if (pendingImportAssetPathRef.current === recipe.originalAssetPath) {
             pendingImportAssetPathRef.current = null;
         }
-        // Reload recipes from Firestore
+        // Reload recipes from Firestore via the shared cache so newly saved recipes
+        // get canonical server ordering and immediately update other views.
         if (!user) return;
+        const uid = user.uid;
+        if (uid !== activeUidRef.current) return;
+        const startSession = getRecipeCacheSession();
+        const cachedBeforeRefresh = getCachedRecipes(uid);
+        if (cachedBeforeRefresh) {
+            setRecipes(applyPendingFavorites(cachedBeforeRefresh.recipes));
+            setLoadError(false);
+        }
         try {
-            const firestoreRecipes = await getRecipes(user.uid);
-            setRecipes(firestoreRecipes);
+            const { recipes: firestoreRecipes } = await loadCachedRecipes(uid, {
+                forceRefresh: true,
+                expectedSession: startSession,
+            });
+            if (uid !== activeUidRef.current || getRecipeCacheSession() !== startSession) return;
+            setRecipes(applyPendingFavorites(firestoreRecipes));
             setLoadError(false);
         } catch (error) {
+            if (isRecipeCacheCancelledError(error)) return;
             console.error('Failed to reload recipes:', error);
+            if (uid !== activeUidRef.current || getRecipeCacheSession() !== startSession) return;
+            const latestCached = getCachedRecipes(uid);
+            if (latestCached) {
+                setRecipes(applyPendingFavorites(latestCached.recipes));
+                setLoadError(false);
+            }
         }
     };
 
@@ -477,6 +516,7 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
             setIsDeleteModalOpen(false);
             setRecipeToDelete(null);
         } catch (error) {
+            if (isRecipeCacheCancelledError(error)) return;
             console.error('Failed to delete recipe:', error);
             // G-A: a delete the server never confirmed may still land later, so
             // this says what is known rather than claiming it failed.
@@ -516,59 +556,151 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
     // Effect to trigger keyword search when AI search is off
     // Existing loading logic...
 
-    // Load recipes from Firestore
-    // AUD-050 / AUD-015: see Dashboard.
+    // Load recipes through the shared account-scoped memory cache and subscribe
+    // to cache updates so acknowledged offline creates/edits/deletes reconcile
+    // immediately even after navigating away and remounting within the TTL window.
+    // AUD-050 / AUD-015: reset state on account change and ignore cancelled reads.
     useEffect(() => {
+        const nextUid = user?.uid ?? null;
+        activeUidRef.current = nextUid;
+        if (!user) {
+            setRecipes([]);
+            setLoading(false);
+            setLoadError(false);
+            return;
+        }
         let cancelled = false;
+        const uid = user.uid;
+        const startSession = getRecipeCacheSession();
+        const unsubscribe = subscribeRecipeCache(uid, (nextEntry, reason) => {
+            if (cancelled) return;
+            if (reason === 'empty-partial') {
+                // Deleting the last visible recipe from an incomplete cache cannot
+                // confirm an empty library; revalidate against the server.
+                setLoadAttempt(attempt => attempt + 1);
+                return;
+            }
+            if (reason === 'invalidate') {
+                if (!nextEntry || nextEntry.recipes.length === 0) {
+                    setLoadAttempt(attempt => attempt + 1);
+                    return;
+                }
+                void loadCachedRecipes(uid, { forceRefresh: true, expectedSession: getRecipeCacheSession() })
+                    .then((result) => {
+                        if (cancelled) return;
+                        setRecipes(applyPendingFavorites(result.recipes));
+                        setLoadError(false);
+                    })
+                    .catch((error) => {
+                        if (cancelled || isRecipeCacheCancelledError(error)) return;
+                        console.warn('Revalidation after recipe cache invalidation failed:', error);
+                    });
+                return;
+            }
+            if (!nextEntry) return;
+            setRecipes(applyPendingFavorites(nextEntry.recipes));
+            setLoadError(false);
+            setLoading(false);
+        });
+        const unsubscribeFavorites = subscribeOptimisticFavorites(() => {
+            if (cancelled) return;
+            const latest = getCachedRecipes(uid);
+            if (latest) {
+                setRecipes(applyPendingFavorites(latest.recipes));
+            }
+        });
+        const cached = getCachedRecipes(uid);
+        const freshCache = isRecipeCacheFresh(uid);
+        const forceRefresh = loadAttempt !== lastHandledLoadAttemptRef.current;
+        lastHandledLoadAttemptRef.current = loadAttempt;
+
+        if (cached && !forceRefresh && (freshCache || cached.recipes.length > 0)) {
+            setRecipes(applyPendingFavorites(cached.recipes));
+            setLoadError(false);
+            setLoading(false);
+
+            if (freshCache) {
+                return () => {
+                    cancelled = true;
+                    unsubscribe();
+                    unsubscribeFavorites();
+                };
+            }
+
+            // Stale or partial populated cache: show cached list immediately and refresh quietly.
+            // Never replace valid cached recipes with an error if the refresh fails (R3).
+            void loadCachedRecipes(uid, { forceRefresh: true, expectedSession: startSession })
+                .then((result) => {
+                    if (cancelled) return;
+                    setRecipes(applyPendingFavorites(result.recipes));
+                    setLoadError(false);
+                })
+                .catch((error) => {
+                    if (cancelled || isRecipeCacheCancelledError(error)) return;
+                    console.warn('Background recipe refresh failed; keeping cached library:', error);
+                });
+            return () => {
+                cancelled = true;
+                unsubscribe();
+                unsubscribeFavorites();
+            };
+        }
+
+        const hasPopulatedCache = Boolean(cached && cached.recipes.length > 0);
 
         async function loadRecipes() {
-            if (!user) return;
-            setLoading(true);
+            if (!hasPopulatedCache) {
+                setRecipes([]);
+                setLoading(true);
+            }
             setLoadError(false);
             try {
-                let firestoreRecipes = await getRecipes(user.uid);
-                if (firestoreRecipes.length === 0) {
-                    const confirmation = await getDocsFromServer(query(
-                        recipesCollection(db, user.uid),
-                        orderBy('createdAt', 'desc'),
-                        limit(RECIPE_PAGE_SIZE),
-                    ));
-                    firestoreRecipes = confirmation.docs.map(doc => ({ id: doc.id, ...doc.data() } as Recipe));
-                    if (!confirmation.empty) {
-                        try {
-                            firestoreRecipes = await getRecipes(user.uid);
-                        } catch (error) {
-                            console.warn('Could not load the full library. Showing confirmed recipes:', error);
-                        }
-                    }
-                }
+                const result = await loadCachedRecipes(uid, {
+                    forceRefresh: forceRefresh || Boolean(cached),
+                    expectedSession: startSession,
+                });
                 if (cancelled) return;
-                setRecipes(firestoreRecipes);
+                setRecipes(applyPendingFavorites(result.recipes));
                 setLoadError(false);
             } catch (error) {
-                if (cancelled) return;
+                if (cancelled || isRecipeCacheCancelledError(error)) return;
                 console.error('Failed to load recipes:', error);
-                setLoadError(true);
+                // Always display the latest populated cache (including newly confirmed
+                // imports) if a forced refresh fails offline, rather than leaving stale UI.
+                const latestCached = getCachedRecipes(uid);
+                if (latestCached && latestCached.recipes.length > 0) {
+                    setRecipes(applyPendingFavorites(latestCached.recipes));
+                    setLoadError(false);
+                } else {
+                    setLoadError(true);
+                }
             } finally {
                 if (!cancelled) setLoading(false);
             }
         }
-        loadRecipes();
+        void loadRecipes();
 
-        return () => { cancelled = true; };
-    }, [user, loadAttempt]);
+        return () => {
+            cancelled = true;
+            unsubscribe();
+            unsubscribeFavorites();
+        };
+    }, [user, loadAttempt, applyPendingFavorites]);
 
     const toggleFavorite = useCallback(async (recipe: Recipe) => {
         if (!user || !recipe.id) return;
+        const uid = user.uid;
+        const startSession = getRecipeCacheSession();
         const recipeId = recipe.id;
-        const previousFavorite = recipe.isFavorite;
-        const newFavoriteStatus = !previousFavorite;
-        const applyFavorite = (value: boolean | undefined) => {
+        const currentFavorite = Boolean(recipe.isFavorite);
+        const newFavoriteStatus = !currentFavorite;
+        const applyFavorite = (value: boolean) => {
             setRecipes(prev => prev.map(r => (r.id === recipeId ? { ...r, isFavorite: value } : r)));
             setAiResults(prev => prev ? prev.map(r => (r.id === recipeId ? { ...r, isFavorite: value } : r)) : prev);
         };
 
-        applyFavorite(newFavoriteStatus);
+        const tracked = startOptimisticFavorite(recipeId, currentFavorite, newFavoriteStatus);
+        applyFavorite(tracked.value);
 
         // AUD-075: this used to consult the demo recipe list to decide whether
         // to persist. Every recipe in the library is now a real one.
@@ -576,11 +708,18 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
         // filled while nothing was saved -- it only vanished on reload, and the
         // unhandled rejection surfaced as a raw console error.
         try {
-            await trackSave(updateRecipe(user.uid, recipeId, { isFavorite: newFavoriteStatus }));
+            await trackSave(updateRecipe(uid, recipeId, { isFavorite: newFavoriteStatus }));
+            const nextValue = tracked.settle(true);
+            if (uid === activeUidRef.current && getRecipeCacheSession() === startSession) {
+                applyFavorite(nextValue);
+            }
         } catch (error) {
             console.error('Failed to update favourite', error);
-            applyFavorite(previousFavorite);
-            setActionError('Could not save that favourite. Please try again.');
+            const rolledBack = tracked.settle(false);
+            if (uid === activeUidRef.current && getRecipeCacheSession() === startSession) {
+                applyFavorite(rolledBack);
+                setActionError('Could not save that favourite. Please try again.');
+            }
         }
     }, [user]);
 
@@ -1004,7 +1143,10 @@ export default function RecipeLibrary({ initialAction }: RecipeLibraryProps) {
                     uid={user.uid}
                     open={isCardImportOpen}
                     onClose={() => setIsCardImportOpen(false)}
-                    onSaved={() => setLoadAttempt(attempt => attempt + 1)}
+                    onSaved={() => {
+                        // Batch card imports coalesce into a single cache invalidation at the
+                        // batch boundary, which the cache subscription above revalidates once.
+                    }}
                 />
             )}
 

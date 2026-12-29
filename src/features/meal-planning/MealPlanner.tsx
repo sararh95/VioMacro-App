@@ -1,7 +1,8 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../../app/providers/auth-context';
 import { useAppStore } from '../../app/providers/store';
-import { getRecipes, getRecipe, type Recipe } from '../recipes/recipeService';
+import { getCachedRecipes, getMissingServerRecipeIds, getRecipe, getRecipeCacheSession, invalidateRecipeCache, isRecipeCacheCancelledError, isRecipeCacheFresh, loadCachedRecipes, subscribeRecipeCache, type Recipe } from '../recipes/recipeService';
+import { findMissingRecipeIds } from '../recipes/lib/recipe-cache';
 import { batchBehavior } from '../recipes/card-view/portions';
 import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
 import { createEmptyPlan } from './lib/plan-generator';
@@ -212,6 +213,7 @@ function MealPlannerScreen() {
     }, [planDrafts, draftPlan, fetchedPlan, contextActivePlan, viewDate]);
 
     const setDraftPlan = useCallback((plan: MealPlan | null, options: PlanDraftOptions = {}) => {
+        generationCancelSeqRef.current += 1;
         const week = options.weekStart ?? plan?.weekStart;
         // G35: a draft carries the saved version of the plan it was made from, the one on
         // screen. Taking it from another copy let an old week pass the check in saveMealPlan.
@@ -222,13 +224,20 @@ function MealPlannerScreen() {
     }, [setStoredDraftPlan, displayPlan, fetchedPlan, contextActivePlan, draftMetadata]);
     const displayPlanRef = useRef(displayPlan);
     const viewWeekRef = useRef(getWeekStartKey(viewDate));
+    const draftMetadataRef = useRef(draftMetadata);
     const cloneRequestRef = useRef(0);
     const recipeRequestRef = useRef(0);
+    const generationSeqRef = useRef(0);
+    const generationCancelSeqRef = useRef(0);
+    const activeGenerationIdRef = useRef<number | null>(null);
     displayPlanRef.current = displayPlan;
     viewWeekRef.current = getWeekStartKey(viewDate);
+    draftMetadataRef.current = draftMetadata;
     useEffect(() => () => {
         cloneRequestRef.current += 1;
         recipeRequestRef.current += 1;
+        generationCancelSeqRef.current += 1;
+        activeGenerationIdRef.current = null;
     }, []);
 
     // Prompt State
@@ -263,6 +272,11 @@ function MealPlannerScreen() {
     const [showGuidedCooking, setShowGuidedCooking] = useState(false);
     const [cookingServings, setCookingServings] = useState<number | undefined>();
     const [userRecipes, setUserRecipes] = useState<Recipe[]>([]);
+    const [loadingUserRecipes, setLoadingUserRecipes] = useState(false);
+    const [userRecipesError, setUserRecipesError] = useState<string | null>(null);
+    const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
+    const activeRecipeUidRef = useRef<string | null>(null);
+    const recipeSessionRef = useRef(0);
 
     // Manual Planning State
     const [pickerOpen, setPickerOpen] = useState(false);
@@ -271,6 +285,8 @@ function MealPlannerScreen() {
     const [batchPickerOpen, setBatchPickerOpen] = useState(false);
     const [activeSlot, setActiveSlot] = useState<{ dayIndex: number, type: MealPlanMeal['type'], mealId?: string } | null>(null);
     const [gapSolverOpen, setGapSolverOpen] = useState(false);
+    const gapSolverOpenRef = useRef(false);
+    gapSolverOpenRef.current = gapSolverOpen;
     const [gapSolverData, setGapSolverData] = useState<{ dayIndex: number, dayName: string, current: MacroTotals } | null>(null);
     const [batchCookLunch, setBatchCookLunch] = useState(false);
     const [includeSmoothie, setIncludeSmoothie] = useState(false);
@@ -424,30 +440,118 @@ function MealPlannerScreen() {
     // Let's wait for userRecipes then trigger shell creation if needed, OR just show "Generate" button.
     // The previous code showed a shell.
 
-    // AUD-050 / AUD-015: see Dashboard.
+    // AUD-050 / AUD-015: clear account-scoped recipes on sign-out or user switch,
+    // and load them lazily from the shared cache only when Magic Suggest or
+    // plan generation actually needs the full library.
     useEffect(() => {
-        if (!user) return;
-        let cancelled = false;
-
-        async function loadRecipes() {
-            try {
-                // AUD-031: an empty library used to be filled with demo recipes,
-                // so a generated week could contain meals the user does not own
-                // and whose recipeId points at nothing. It is now honestly empty
-                // and generation is blocked until a real recipe exists.
-                const recipes = await getRecipes(user!.uid);
-                if (cancelled) return;
-                setUserRecipes(recipes);
-            } catch (error) {
-                if (cancelled) return;
-                console.error("Error loading recipes:", error);
-                setUserRecipes([]);
-            }
+        recipeSessionRef.current += 1;
+        generationCancelSeqRef.current += 1;
+        activeGenerationIdRef.current = null;
+        activeRecipeUidRef.current = user?.uid ?? null;
+        setIsGeneratingPlan(false);
+        if (!user) {
+            setUserRecipes([]);
+            setLoadingUserRecipes(false);
+            setUserRecipesError(null);
+            return () => {
+                recipeSessionRef.current += 1;
+                generationCancelSeqRef.current += 1;
+                activeGenerationIdRef.current = null;
+                activeRecipeUidRef.current = null;
+            };
         }
-        loadRecipes();
-
-        return () => { cancelled = true; };
+        const cached = getCachedRecipes(user.uid);
+        setUserRecipes(cached ? cached.recipes : []);
+        setLoadingUserRecipes(false);
+        setUserRecipesError(null);
+        const unsubscribe = subscribeRecipeCache(user.uid, (nextEntry, reason) => {
+            if (activeRecipeUidRef.current !== user.uid) return;
+            if (reason === 'empty-partial') {
+                // Clear displayed suggestions immediately before revalidating so a
+                // deleted recipe cannot remain clickable while the server check runs.
+                setUserRecipes([]);
+                if (gapSolverOpenRef.current) {
+                    void ensureUserRecipesRef.current({ forceRefresh: true });
+                }
+                return;
+            }
+            if (reason === 'invalidate') {
+                if (gapSolverOpenRef.current) {
+                    void ensureUserRecipesRef.current({ forceRefresh: true });
+                }
+                return;
+            }
+            if (!nextEntry) return;
+            setUserRecipes(nextEntry.recipes);
+            setUserRecipesError(null);
+        });
+        return () => {
+            unsubscribe();
+            recipeSessionRef.current += 1;
+            generationCancelSeqRef.current += 1;
+            activeGenerationIdRef.current = null;
+            activeRecipeUidRef.current = null;
+        };
     }, [user]);
+
+    const ensureUserRecipes = useCallback(async (
+        options: { forceRefresh?: boolean } = {},
+    ): Promise<{ status: 'ok'; recipes: Recipe[] } | { status: 'error' } | { status: 'cancelled' }> => {
+        if (!user) return { status: 'cancelled' };
+        const uid = user.uid;
+        const startSession = recipeSessionRef.current;
+        const isCurrentSession = () =>
+            recipeSessionRef.current === startSession && activeRecipeUidRef.current === uid;
+
+        const forceRefresh = options.forceRefresh === true;
+        const cached = getCachedRecipes(uid);
+        if (!forceRefresh && cached && isRecipeCacheFresh(uid)) {
+            if (!isCurrentSession()) return { status: 'cancelled' };
+            setUserRecipes(cached.recipes);
+            setUserRecipesError(null);
+            return { status: 'ok', recipes: cached.recipes };
+        }
+
+        if (cached && cached.recipes.length > 0 && !forceRefresh) {
+            setUserRecipes(cached.recipes);
+            setUserRecipesError(null);
+        } else {
+            setLoadingUserRecipes(true);
+            setUserRecipesError(null);
+        }
+
+        const cacheSession = getRecipeCacheSession();
+        try {
+            const { recipes } = await loadCachedRecipes(uid, {
+                forceRefresh: forceRefresh || Boolean(cached),
+                expectedSession: cacheSession,
+            });
+            if (!isCurrentSession()) return { status: 'cancelled' };
+            setUserRecipes(recipes);
+            setUserRecipesError(null);
+            return { status: 'ok', recipes };
+        } catch (error) {
+            if (!isCurrentSession() || isRecipeCacheCancelledError(error)) {
+                return { status: 'cancelled' };
+            }
+            console.error("Error loading recipes:", error);
+            // Re-read the live cache instead of reusing the pre-await snapshot,
+            // and never treat a failed refresh of an empty cache as confirmed empty.
+            const currentCached = getCachedRecipes(uid);
+            if (!forceRefresh && currentCached && currentCached.recipes.length > 0) {
+                setUserRecipes(currentCached.recipes);
+                setUserRecipesError(null);
+                return { status: 'ok', recipes: currentCached.recipes };
+            }
+            setUserRecipes([]);
+            setUserRecipesError('Could not load your recipes. Please try again.');
+            return { status: 'error' };
+        } finally {
+            if (isCurrentSession()) setLoadingUserRecipes(false);
+        }
+    }, [user]);
+    const ensureUserRecipesRef = useRef(ensureUserRecipes);
+    ensureUserRecipesRef.current = ensureUserRecipes;
 
     // Effect to fetch plan when viewDate changes
     /**
@@ -539,23 +643,68 @@ function MealPlannerScreen() {
             setBatchMealType(settings.batchMealType);
         }
 
-        console.log("Generating plan...", { settings: !!userSettings, recipes: userRecipes.length });
-        if (!userSettings) {
-            setPlannerNotice({
-                tone: 'error',
-                message: 'Please set up your profile in Settings before generating a meal plan.'
-            });
-            return;
-        }
-        if (userRecipes.length === 0) {
-            setPlannerNotice({
-                tone: 'error',
-                message: 'Add at least one recipe before generating a week. Open Recipes from the sidebar to add or import one.'
-            });
-            return;
-        }
+        if (activeGenerationIdRef.current !== null) return;
+        const startSession = recipeSessionRef.current;
+        const startUid = user?.uid ?? null;
+        const startWeek = getWeekStartKey(viewDate);
+        const startDraftRevision = draftMetadataRef.current[startWeek]?.revision ?? null;
+        const generationId = ++generationSeqRef.current;
+        const startCancelSeq = generationCancelSeqRef.current;
+        const isCurrentSession = () =>
+            startUid !== null && recipeSessionRef.current === startSession && activeRecipeUidRef.current === startUid;
+        const isCurrentGeneration = () =>
+            isCurrentSession()
+            && activeGenerationIdRef.current === generationId
+            && generationCancelSeqRef.current === startCancelSeq
+            && viewWeekRef.current === startWeek
+            && (draftMetadataRef.current[startWeek]?.revision ?? null) === startDraftRevision;
 
+        activeGenerationIdRef.current = generationId;
+        setIsGeneratingPlan(true);
         try {
+            let availableRecipes: Recipe[];
+            try {
+                // Force a fresh server read before AI generation so recipes deleted
+                // in another tab before Planner mounted are never sent to AI.
+                const recipeResult = await ensureUserRecipes({ forceRefresh: true });
+                if (!isCurrentGeneration() || recipeResult.status === 'cancelled') {
+                    return;
+                }
+                if (recipeResult.status === 'error') {
+                    setPlannerNotice({
+                        tone: 'error',
+                        message: 'Could not load your recipes right now. Check your connection and try again.'
+                    });
+                    return;
+                }
+                availableRecipes = recipeResult.recipes;
+            } catch {
+                if (isCurrentGeneration()) {
+                    setPlannerNotice({
+                        tone: 'error',
+                        message: 'Could not load your recipes right now. Check your connection and try again.'
+                    });
+                }
+                return;
+            }
+
+            console.log("Generating plan...", { settings: !!userSettings, recipes: availableRecipes.length });
+            if (!userSettings) {
+                setPlannerNotice({
+                    tone: 'error',
+                    message: 'Please set up your profile in Settings before generating a meal plan.'
+                });
+                return;
+            }
+            if (availableRecipes.length === 0) {
+                setPlannerNotice({
+                    tone: 'error',
+                    message: 'Add at least one recipe before generating a week. Open Recipes from the sidebar to add or import one.'
+                });
+                return;
+            }
+
+            if (!isCurrentGeneration()) return;
             // Resolve Targets for AI
             let aiSettings = {
                 calories: userSettings.dailyCalorieTarget || 2000,
@@ -582,7 +731,7 @@ function MealPlannerScreen() {
             // Use the viewDate which is already aligned to start of week
             const aiPlan = await generateAiMealPlan({
                 userSettings: aiSettings,
-                userRecipes,
+                userRecipes: availableRecipes,
                 preferences: {
                     batchLunch: settings.batchLunch,
                     batchMealType: settings.batchMealType,
@@ -591,6 +740,8 @@ function MealPlannerScreen() {
                     includeSnacks: settings.includeSnacks
                 }
             }) as AiPlan;
+
+            if (!isCurrentGeneration()) return;
 
             // The Cloud Function returns a plan structure, but we need to hydrate dates and day names locally to match the viewDate
             const startDate = getStartOfWeek(viewDate);
@@ -622,6 +773,31 @@ function MealPlannerScreen() {
                 })
             };
 
+            const referencedRecipeIds = hydratedPlan.days.flatMap(day => day.meals.map(meal => meal.recipeId));
+            const missingInCache = findMissingRecipeIds(
+                referencedRecipeIds,
+                startUid ? getCachedRecipes(startUid)?.recipes : null,
+            );
+            if (missingInCache.length > 0) {
+                setPlannerNotice({
+                    tone: 'error',
+                    message: 'A recipe in the generated plan was deleted while generating. Please try again.'
+                });
+                return;
+            }
+            const missingOnServer = startUid
+                ? await getMissingServerRecipeIds(startUid, referencedRecipeIds)
+                : [];
+            if (!isCurrentGeneration()) return;
+            if (missingOnServer.length > 0) {
+                if (startUid) invalidateRecipeCache(startUid);
+                setPlannerNotice({
+                    tone: 'error',
+                    message: 'A recipe in the generated plan was deleted while generating. Please try again.'
+                });
+                return;
+            }
+
             console.log("AI Plan generated:", hydratedPlan);
             setDraftPlan(keepPastGoals(userSettings, hydratedPlan, displayPlan));
             setWizardOpen(false);
@@ -630,21 +806,39 @@ function MealPlannerScreen() {
                 message: 'Generated a draft meal plan. Review it, then confirm the plan when it looks right.'
             });
         } catch (error) {
+            if (!isCurrentGeneration()) return;
             console.error("Generation failed:", error);
             const message = error instanceof Error ? error.message : 'Unknown error';
             setPlannerNotice({
                 tone: 'error',
                 message: `Could not generate a meal plan: ${message}`
             });
+        } finally {
+            // Release busy ownership unconditionally for this request, even if
+            // `setDraftPlan` or an intervening edit bumped `generationCancelSeqRef`.
+            if (activeGenerationIdRef.current === generationId) {
+                activeGenerationIdRef.current = null;
+                setIsGeneratingPlan(false);
+            }
         }
+    };
+
+    const handleCloseWizard = () => {
+        generationCancelSeqRef.current += 1;
+        activeGenerationIdRef.current = null;
+        setIsGeneratingPlan(false);
+        setWizardOpen(false);
     };
 
     const handleWizardEmpty = () => {
         if (displayPlan?.days.some(day => day.meals.length > 0)
             && !window.confirm('Start from scratch? Your current meals will be replaced in the draft.')) {
-            setWizardOpen(false);
+            handleCloseWizard();
             return;
         }
+        generationCancelSeqRef.current += 1;
+        activeGenerationIdRef.current = null;
+        setIsGeneratingPlan(false);
         setWizardOpen(false);
         setPlannerNotice(null);
         const newPlan = createEmptyPlan(viewDate, userSettings);
@@ -857,10 +1051,15 @@ function MealPlannerScreen() {
             current
         });
         setGapSolverOpen(true);
+        void ensureUserRecipes();
     };
 
     const handleGapRecipeSelect = (recipe: Recipe) => {
-        if (!gapSolverData || !displayPlan) return;
+        if (!gapSolverData || !displayPlan || loadingUserRecipes) return;
+        if (user && recipe.id) {
+            const cached = getCachedRecipes(user.uid);
+            if (!cached || !cached.recipes.some(r => r.id === recipe.id)) return;
+        }
 
         // Add as a new meal; nothing is replaced (the pick fills a calorie gap).
         // GA1: a day shows one meal of each type and every snack. When the day already has
@@ -1150,9 +1349,10 @@ function MealPlannerScreen() {
 
                     <PlanGenerationWizard
                         isOpen={wizardOpen}
-                        onClose={() => setWizardOpen(false)}
+                        onClose={handleCloseWizard}
                         onGenerate={handleWizardGenerate}
                         onEmpty={handleWizardEmpty}
+                        isGenerating={isGeneratingPlan}
                     />
 
                     {/* Plan Prompt Modal - Global for Empty States */}
@@ -1374,9 +1574,10 @@ function MealPlannerScreen() {
 
             <PlanGenerationWizard
                 isOpen={wizardOpen}
-                onClose={() => setWizardOpen(false)}
+                onClose={handleCloseWizard}
                 onGenerate={handleWizardGenerate}
                 onEmpty={handleWizardEmpty}
+                isGenerating={isGeneratingPlan}
             />
 
             {showWeekendPrompt && (
@@ -1515,6 +1716,9 @@ function MealPlannerScreen() {
                     target={goalOn(userSettings, displayPlan, displayPlan.days[gapSolverData.dayIndex]) || { calories: 2000, protein: 150, carbs: 200, fat: 70 }}
                     current={gapSolverData.current}
                     recipes={userRecipes}
+                    loading={loadingUserRecipes}
+                    error={userRecipesError}
+                    onRetry={() => { void ensureUserRecipes({ forceRefresh: true }); }}
                     onSelectRecipe={handleGapRecipeSelect}
                 />
             )}

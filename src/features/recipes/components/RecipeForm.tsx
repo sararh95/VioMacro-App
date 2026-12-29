@@ -1,6 +1,6 @@
 import { useState, useEffect, useId, useRef } from 'react';
 import RecipeThumb from './RecipeThumb';
-import { addRecipe, updateRecipe, type Recipe, type Ingredient } from '../recipeService';
+import { addRecipe, getRecipeCacheSession, updateRecipe, type Recipe, type Ingredient } from '../recipeService';
 import { useAuth } from '../../../app/providers/auth-context';
 import { recipeFolders } from '../../../dev/mock/mock-data';
 import { ALL_UNITS } from '../../../shared/constants';
@@ -258,17 +258,23 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                 };
             draft = { recipe: submitted, fields };
             onSaveStarted?.(submitted);
+            const startSession = getRecipeCacheSession();
             const save = editRecipe?.id
                 ? updateRecipe(user.uid, editRecipe.id, updates)
                 : addRecipe(user.uid, submitted);
-            await trackSave<void | string>(save, () => {
+            const savedId = await trackSave<void | string>(save, () => {
                 if (versionRef.current === version) {
                     if (onPending) onPending(submitted);
                     else onClose();
                 }
             });
 
-            onSaved(submitted);
+            const savedRecipe: Recipe = editRecipe?.id || typeof savedId !== 'string'
+                ? submitted
+                : { ...submitted, id: savedId };
+            if (getRecipeCacheSession() === startSession) {
+                onSaved(savedRecipe);
+            }
             if (versionRef.current === version) onClose();
         } catch (error) {
             console.error('Failed to save recipe:', error);

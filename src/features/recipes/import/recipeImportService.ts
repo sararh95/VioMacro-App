@@ -1,7 +1,15 @@
 import { getDocFromServer, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../../services/firebase/firebase';
 import { recipeDoc } from '../../../services/firebase/paths';
-import { consumeDevFailure, deleteRecipeAsset, uploadRecipeAsset } from '../recipeService';
+import {
+    consumeDevFailure,
+    deleteRecipeAsset,
+    getRecipeCacheSession,
+    invalidateRecipeCache,
+    upsertCachedRecipe,
+    uploadRecipeAsset,
+    type Recipe,
+} from '../recipeService';
 import { checkRecipeFiles, isRecipeRecordTooLarge, type ImportCard, type RecipePhoto } from './cardCheck';
 import { compareRecipeCard, differentFields } from './cardComparer';
 import { mapRecipeCard } from './cardMapper';
@@ -48,7 +56,7 @@ export async function previewRecipeFiles(uid: string, files: File[]): Promise<Pr
 class StalePreview extends Error {}
 class RecipeRecordTooLarge extends Error {}
 
-async function saveRecipeCard(uid: string, entry: Importable): Promise<string[]> {
+async function saveRecipeCard(uid: string, entry: Importable): Promise<{ errors: string[]; uncertain: boolean }> {
     const { card, photo, previous } = entry;
     const reference = recipeReference(uid, card.id);
     let uploadedPath: string | undefined;
@@ -72,17 +80,18 @@ async function saveRecipeCard(uid: string, entry: Importable): Promise<string[]>
             transaction.set(reference, record);
         });
         if (consumeDevFailure('recipeImportCommitReply')) throw new Error('Injected recipeImportCommitReply failure');
-        return [];
+        return { errors: [], uncertain: false };
     } catch (error) {
+        const definiteNoWrite = error instanceof StalePreview || error instanceof RecipeRecordTooLarge;
         const lines = error instanceof StalePreview ? [`${card.id}: changed since the preview; pick again`] : [];
         if (error instanceof RecipeRecordTooLarge) lines.push(`${card.id}: ${tooLargeMessage}`);
         if (uploadedPath) {
             try {
                 const confirmed = await getDocFromServer(reference);
                 if (confirmed.metadata.hasPendingWrites) throw new Error('Recipe has pending writes');
-                if (photoUrl && confirmed.data()?.imageUrl === photoUrl) return [];
+                if (photoUrl && confirmed.data()?.imageUrl === photoUrl) return { errors: [], uncertain: false };
             } catch {
-                return [...lines, `${card.id}: outcome unclear; photo kept`];
+                return { errors: [...lines, `${card.id}: outcome unclear; photo kept`], uncertain: true };
             }
             try {
                 await deleteRecipeAsset(uploadedPath);
@@ -92,29 +101,53 @@ async function saveRecipeCard(uid: string, entry: Importable): Promise<string[]>
             }
         }
         if (lines.length === 0) lines.push(`${card.id}: save failed`);
-        return lines;
+        // An ambiguous failure (e.g. lost transaction commit reply without a photo)
+        // may still have committed on the server, so callers must invalidate the cache.
+        return { errors: lines, uncertain: !definiteNoWrite };
     }
 }
 
-export async function runRecipeCardImport(uid: string, preview: Preview, save: boolean) {
+export async function runRecipeCardImport(
+    uid: string,
+    preview: Preview,
+    save: boolean,
+    options?: { deferInvalidate?: boolean; expectedSession?: number },
+) {
+    const startSession = options?.expectedSession ?? getRecipeCacheSession();
     let saved = 0;
     let matches = 0;
     let checked = 0;
+    let needsRevalidate = false;
     const lines: string[] = [];
     for (const entry of preview.cards) {
         if (entry.kind === 'error') continue;
+        if (save && getRecipeCacheSession() !== startSession) break;
         if (save) {
-            const errors = await saveRecipeCard(uid, entry);
+            const { errors, uncertain } = await saveRecipeCard(uid, entry);
+            if (uncertain) needsRevalidate = true;
             if (errors.length) {
                 lines.push(...errors);
                 continue;
             }
             saved++;
+            needsRevalidate = true;
         }
         checked++;
-        const result = await readRecipeCard(recipeReference(uid, entry.card.id), entry.card, save);
+        const reference = recipeReference(uid, entry.card.id);
+        let confirmedRecord: Record<string, unknown> | undefined;
+        const result = await readRecipeCard(reference, entry.card, save, (record) => {
+            confirmedRecord = record;
+        });
+        if (save && confirmedRecord && getRecipeCacheSession() === startSession) {
+            upsertCachedRecipe(uid, { id: reference.id, ...confirmedRecord } as Recipe, startSession);
+        }
         if (result.matches) matches++;
         lines.push(...result.lines);
     }
-    return { saved, checked, matches, lines };
+    if (!options?.deferInvalidate && needsRevalidate) {
+        // Route through session-aware invalidation so same-account reauthentication
+        // (A -> sign out -> A) reconciles via server refresh while A -> B stays isolated.
+        invalidateRecipeCache(uid, startSession);
+    }
+    return { saved, checked, matches, lines, needsRevalidate };
 }
