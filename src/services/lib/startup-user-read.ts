@@ -117,6 +117,43 @@ export function clearStartupUserRead(): void {
     startupUserDocHandoff.clear();
 }
 
+type SettingsCommitListener = (uid: string, originSession: number | null) => void;
+const settingsCommitListeners = new Set<SettingsCommitListener>();
+let activeSettingsWriteOrigin: number | null = null;
+
+/**
+ * Tags a settings/check-in write started by a store session so same-session
+ * writes skip redundant reconciliation while a write that originated in a
+ * prior session (e.g. `A -> pending save -> sign out -> A`) reconciles the
+ * replacement session cleanly once it commits.
+ */
+export function withSettingsWriteOrigin<T>(originSession: number, fn: () => Promise<T>): Promise<T> {
+    const previous = activeSettingsWriteOrigin;
+    activeSettingsWriteOrigin = originSession;
+    try {
+        return fn();
+    } finally {
+        activeSettingsWriteOrigin = previous;
+    }
+}
+
+export function captureSettingsWriteOrigin(): number | null {
+    return activeSettingsWriteOrigin;
+}
+
+export function notifyUserSettingsCommitted(uid: string, originSession: number | null): void {
+    for (const listener of [...settingsCommitListeners]) {
+        listener(uid, originSession);
+    }
+}
+
+export function subscribeUserSettingsCommitted(listener: SettingsCommitListener): () => void {
+    settingsCommitListeners.add(listener);
+    return () => {
+        settingsCommitListeners.delete(listener);
+    };
+}
+
 export interface StartupReadinessState {
     planReady: boolean;
     groceryReady: boolean;

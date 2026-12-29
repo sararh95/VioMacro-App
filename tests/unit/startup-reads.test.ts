@@ -294,32 +294,38 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
     assert.deepEqual(cachedSettings, { dailyCalorieTarget: 2250, onboardingCompleted: true });
     assert.equal(harnessState.serverDocReads, 1);
 
-    // 1c. Finding 2 (R6/R7): Even when BOTH `getDoc` and `getDocFromServer` return
-    //     `hasPendingWrites: true`, `initializeUser` and independent `getUserSettings`
-    //     MUST fall through to `runTransaction` to read committed server state so a
-    //     subsequently rejected pending onboarding write is never accepted as authoritative.
-    const pendingSnapshot = {
+    // 1c. Finding 2 (R6/R7): Even when BOTH `getDoc` (including `fromCache: true`) and
+    //     `getDocFromServer` return `hasPendingWrites: true`, `initializeUser` and independent
+    //     `getUserSettings` MUST fall through to `runTransaction` to read committed server state
+    //     so a subsequently rejected pending onboarding write is never accepted as authoritative.
+    const pendingServerSnapshot = {
         exists: () => true,
         metadata: { fromCache: false, hasPendingWrites: true },
         data: () => ({ settings: { dailyCalorieTarget: 2444, onboardingCompleted: true } }),
     };
-    harnessState.preliminarySnapshot = pendingSnapshot;
-    harnessState.serverSnapshot = pendingSnapshot;
+    harnessState.preliminarySnapshot = {
+        ...pendingServerSnapshot,
+        metadata: { fromCache: true, hasPendingWrites: true },
+    };
+    harnessState.serverSnapshot = pendingServerSnapshot;
     harnessState.txSnapshot = {
         exists: () => true,
         data: () => ({ settings: { dailyCalorieTarget: 0, onboardingCompleted: false } }),
     };
     const txBeforePending = harnessState.transactions;
+    const serverReadsBeforePending = harnessState.serverDocReads;
     const pendingWriteInit = initializeUser('user-pending-write', 'pw@example.com');
     const pendingWriteSettings = await getUserSettings('user-pending-write');
     await pendingWriteInit;
     assert.deepEqual(pendingWriteSettings, { dailyCalorieTarget: 0, onboardingCompleted: false });
+    assert.equal(harnessState.serverDocReads, serverReadsBeforePending + 1, 'cache-only pending snapshot must check getDocFromServer before falling through to transaction');
     assert.equal(harnessState.transactions, txBeforePending + 1, 'pending-write init must fall through to authoritative transaction');
 
-    // Independent getUserSettings (without handoff) when BOTH getDoc and getDocFromServer
-    // carry hasPendingWrites: true also reads committed server state via transaction.
+    // Independent getUserSettings (without handoff) when BOTH getDoc (fromCache) and
+    // getDocFromServer carry hasPendingWrites: true also reads committed server state via transaction.
     const independentPendingSettings = await getUserSettings('user-pending-write');
     assert.deepEqual(independentPendingSettings, { dailyCalorieTarget: 0, onboardingCompleted: false });
+    assert.equal(harnessState.serverDocReads, serverReadsBeforePending + 2);
     assert.equal(harnessState.transactions, txBeforePending + 2, 'independent pending-write settings read must also use transaction');
 
     // If the pending-write transaction fails (e.g. offline), rejection propagates for recovery.
@@ -1122,6 +1128,261 @@ test('behavioral (Finding 1 R6): recovery skips redundant reads and never overwr
         assert.equal(inst.latestValue.userSettings?.dailyCalorieTarget, 2450);
         assert.equal(inst.latestValue.userSettings?.onboardingCompleted, true);
         assert.equal(inst.latestValue.loading.initial, false);
+    } finally {
+        for (const id of timers) globalThis.clearTimeout(id);
+        timers.clear();
+        if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+        else Object.assign(globalThis, { window: prevWindow });
+    }
+});
+
+test('behavioral (R8): same-account reauth reconciles committed pending settings writes, rejects failed ones, and isolates other accounts', async () => {
+    const key = `startupPendingSettle_${Math.random()}`;
+    const snap = (settings: Record<string, unknown>, pending = false) => ({
+        exists: () => true,
+        data: () => ({ settings }),
+        metadata: { fromCache: false, hasPendingWrites: pending },
+    });
+    const authState = {
+        user: null as { uid: string } | null,
+        initError: null as string | null,
+        initRecoveryVersion: 0,
+    };
+    const harnessState = {
+        authState,
+        docs: new Map<string, ReturnType<typeof snap>>(),
+        committedDocs: new Map<string, ReturnType<typeof snap>>(),
+        pendingSaveGate: null as ReturnType<typeof deferred<void>> | null,
+        getDocReadsByUid: new Map<string, number>(),
+    };
+    Object.assign(globalThis, { [key]: harnessState });
+
+    const firebaseFirestoreStub = dataModule(`
+        const s = globalThis[${JSON.stringify(key)}];
+        export class Timestamp { constructor(sec, ns) { this.seconds = sec; this.nanoseconds = ns; } static now() { return new Timestamp(1, 0); } }
+        export async function getDoc(uid) {
+            s.getDocReadsByUid.set(uid, (s.getDocReadsByUid.get(uid) ?? 0) + 1);
+            return s.docs.get(uid) ?? { exists: () => false, data: () => undefined, metadata: { fromCache: false, hasPendingWrites: false } };
+        }
+        export async function getDocFromServer(uid) { return getDoc(uid); }
+        export async function setDoc(uid, payload) {
+            const base = s.committedDocs.get(uid)?.data()?.settings ?? {};
+            const next = { ...base, ...(payload?.settings ?? {}) };
+            s.docs.set(uid, { exists: () => true, data: () => ({ settings: next }), metadata: { fromCache: false, hasPendingWrites: true } });
+            try {
+                if (s.pendingSaveGate) await s.pendingSaveGate.promise;
+                const committed = { exists: () => true, data: () => ({ settings: next }), metadata: { fromCache: false, hasPendingWrites: false } };
+                s.committedDocs.set(uid, committed);
+                s.docs.set(uid, committed);
+            } catch (err) {
+                const prev = s.committedDocs.get(uid);
+                if (prev) s.docs.set(uid, prev);
+                throw err;
+            }
+        }
+        export async function getDocs() { return { docs: [] }; }
+        export const query = (...args) => args;
+        export const orderBy = (...args) => args;
+        export const limit = (...args) => args;
+        export const increment = (v) => v;
+        export const writeBatch = () => ({ set() {}, commit: async () => {} });
+        export async function runTransaction(_db, fn) {
+            const tx = {
+                get: async (uid) => s.committedDocs.get(uid) ?? { exists: () => false, data: () => undefined, metadata: { fromCache: false, hasPendingWrites: false } },
+                set: () => {},
+            };
+            return fn(tx);
+        }
+    `);
+
+    const reactStub = dataModule(`
+        let activeInstance = null;
+        export function createContext(defaultValue) {
+            return { _current: defaultValue, Provider({ value, children }) { this._current = value; if (activeInstance) activeInstance.latestValue = value; return children; } };
+        }
+        export function useContext(ctx) { return ctx._current; }
+        export function useRef(initial) {
+            const inst = activeInstance; const i = inst.cursor++;
+            if (!(i in inst.hooks)) inst.hooks[i] = { current: initial };
+            return inst.hooks[i];
+        }
+        export function useState(initial) {
+            const inst = activeInstance; const i = inst.cursor++;
+            if (!(i in inst.hooks)) inst.hooks[i] = typeof initial === 'function' ? initial() : initial;
+            const setState = (next) => { inst.hooks[i] = typeof next === 'function' ? next(inst.hooks[i]) : next; inst.scheduleRender(); };
+            return [inst.hooks[i], setState];
+        }
+        export function useReducer(reducer, initial) {
+            const inst = activeInstance; const i = inst.cursor++;
+            if (!(i in inst.hooks)) inst.hooks[i] = initial;
+            const dispatch = (action) => { inst.hooks[i] = reducer(inst.hooks[i], action); inst.scheduleRender(); };
+            return [inst.hooks[i], dispatch];
+        }
+        export function useCallback(fn, deps) {
+            const inst = activeInstance; const i = inst.cursor++; const prev = inst.hooks[i];
+            if (!prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]))) inst.hooks[i] = { fn, deps };
+            return inst.hooks[i].fn;
+        }
+        export function useMemo(fn, deps) {
+            const inst = activeInstance; const i = inst.cursor++; const prev = inst.hooks[i];
+            if (!prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]))) inst.hooks[i] = { value: fn(), deps };
+            return inst.hooks[i].value;
+        }
+        export function useEffect(fn, deps) {
+            const inst = activeInstance; const i = inst.cursor++; const prev = inst.effects[i];
+            const changed = !prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]));
+            if (changed) {
+                inst.effects[i] = { deps, cleanup: prev?.cleanup ?? null };
+                inst.pendingEffects.push(() => { prev?.cleanup?.(); const c = fn(); inst.effects[i] = { deps, cleanup: typeof c === 'function' ? c : null }; });
+            }
+        }
+        export function mountProvider(Component) {
+            const inst = {
+                hooks: {}, effects: {}, pendingEffects: [], cursor: 0, latestValue: null, rendering: false, dirty: false,
+                scheduleRender() { if (inst.rendering) { inst.dirty = true; return; } inst.render(); },
+                render() {
+                    inst.rendering = true;
+                    try {
+                        do {
+                            inst.dirty = false; activeInstance = inst; inst.cursor = 0;
+                            const el = Component({ children: null });
+                            if (el && el.props && 'value' in el.props) inst.latestValue = el.props.value;
+                            for (const run of inst.pendingEffects.splice(0)) run();
+                        } while (inst.dirty);
+                    } finally { inst.rendering = false; }
+                },
+            };
+            inst.render();
+            return inst;
+        }
+    `);
+    const jsxRuntimeStub = dataModule(`export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx;`);
+    const authStub = dataModule(`const s = globalThis[${JSON.stringify(key)}]; export const useAuth = () => s.authState;`);
+    const firebaseAppStub = dataModule(`const s = globalThis[${JSON.stringify(key)}]; export const db = {}; export const auth = { get currentUser() { return s.authState.user; } };`);
+    const startupReadMod = dataModule(compileTs('src/services/lib/startup-user-read.ts'));
+    const userServiceMod = dataModule(
+        compileTs('src/services/userService.ts')
+            .replace(/(['"])firebase\/firestore\1/g, JSON.stringify(firebaseFirestoreStub))
+            .replace(/(['"])\.\/firebase\/firebase\1/g, JSON.stringify(firebaseAppStub))
+            .replace(/(['"])\.\.\/shared\/date-utils\1/g, JSON.stringify(dataModule('export const toLocalDateKey = () => "2026-12-29";')))
+            .replace(/(['"])\.\/firebase\/paths\1/g, JSON.stringify(dataModule('export const userDoc = (_db, uid) => uid; export const dailyMetricDoc = () => "m"; export const weightHistoryCollection = () => "w";')))
+            .replace(/(['"])\.\/lib\/startup-user-read\1/g, JSON.stringify(startupReadMod))
+            .replaceAll('import.meta.env.DEV', 'false'),
+    );
+    const planServiceStub = dataModule(`export const getMealPlanByDate = async () => null; export const getMealPlan = async () => null; export const toggleMealStatus = async () => {}; export const updateMealPlan = async () => {}; export const saveMealPlan = async () => '2026-12-28';`);
+    const shoppingServiceStub = dataModule(`export const getGroceryList = async () => []; export const toggleGroceryItem = async () => {}; export const addGroceryItem = async () => 'g1'; export const deleteGroceryItem = async () => {}; export const clearCheckedItems = async () => {};`);
+    const dateUtilsStub = dataModule(`export const getWeekStartKey = () => '2026-12-28'; export const toLocalDateKey = () => '2026-12-29';`);
+    const mealStatusMod = dataModule(compileTs('src/features/meal-planning/lib/meal-status.ts'));
+    const planDraftsStub = dataModule(`export const readPlanDraftState = () => ({ drafts: {}, metadata: {}, warning: null }); export const patchPlanDraftWeek = () => ({ drafts: {}, metadata: {}, warning: null }); export const planDraftStorageKey = () => 'k'; export const getSavedPlanVersion = () => null; export const sameSavedPlanVersion = () => true; export const samePlanStructure = () => true; export const matchesOwnSavedTicks = () => false; export const draftBaseVersion = () => null; export const applyDraftTicks = (p) => p; export const planSaveInput = (p) => p;`);
+
+    const prevWindow = globalThis.window;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    Object.assign(globalThis, {
+        window: {
+            setTimeout: (fn: () => void, ms: number) => { const id = globalThis.setTimeout(fn, ms); timers.add(id); return id; },
+            clearTimeout: (id: ReturnType<typeof setTimeout>) => { timers.delete(id); globalThis.clearTimeout(id); },
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        },
+    });
+    try {
+        const storeSource = compileTs('src/app/providers/store.tsx', true)
+            .replace(/(['"])react\/jsx-runtime\1/g, JSON.stringify(jsxRuntimeStub))
+            .replace(/(['"])react\1/g, JSON.stringify(reactStub))
+            .replace(/(['"])firebase\/firestore\1/g, JSON.stringify(firebaseFirestoreStub))
+            .replace(/(['"])\.\.\/\.\.\/services\/firebase\/firebase\1/g, JSON.stringify(firebaseAppStub))
+            .replace(/(['"])\.\/auth-context\1/g, JSON.stringify(authStub))
+            .replace(/(['"])\.\.\/\.\.\/services\/userService\1/g, JSON.stringify(userServiceMod))
+            .replace(/(['"])\.\.\/\.\.\/services\/lib\/startup-user-read\1/g, JSON.stringify(startupReadMod))
+            .replace(/(['"])\.\.\/\.\.\/features\/meal-planning\/planService\1/g, JSON.stringify(planServiceStub))
+            .replace(/(['"])\.\.\/\.\.\/features\/groceries\/shoppingService\1/g, JSON.stringify(shoppingServiceStub))
+            .replace(/(['"])\.\.\/\.\.\/shared\/date-utils\1/g, JSON.stringify(dateUtilsStub))
+            .replace(/(['"])\.\.\/\.\.\/shared\/pending-saves\1/g, JSON.stringify(dataModule('export const trackSave = (p) => p;')))
+            .replace(/(['"])\.\.\/\.\.\/features\/meal-planning\/lib\/plan-goal\1/g, JSON.stringify(dataModule('export const withGoalStart = (_s, x) => x;')))
+            .replace(/(['"])\.\.\/\.\.\/features\/meal-planning\/lib\/meal-status\1/g, JSON.stringify(mealStatusMod))
+            .replace(/(['"])\.\.\/\.\.\/features\/meal-planning\/plan-drafts\1/g, JSON.stringify(planDraftsStub));
+
+        const { AppProvider } = await import(dataModule(storeSource));
+        const { initializeUser } = await import(userServiceMod);
+        const { clearStartupUserRead } = await import(startupReadMod);
+        const { mountProvider } = await import(reactStub);
+        const drain = () => new Promise((r) => setTimeout(r, 15));
+
+        let inst: ReturnType<typeof mountProvider> | null = null;
+        const switchTo = (user: { uid: string } | null) => {
+            clearStartupUserRead();
+            authState.user = user;
+            if (user) void initializeUser(user.uid, null);
+            if (inst) inst.render();
+            else inst = mountProvider(AppProvider);
+        };
+
+        // Test BOTH settlement outcomes: rejected (false) and succeeded (true).
+        for (const shouldSucceed of [false, true]) {
+            const uid = shouldSucceed ? 'user-settle-ok' : 'user-settle-fail';
+            const initialDoc = snap({ dailyCalorieTarget: 0, onboardingCompleted: false });
+            harnessState.committedDocs.set(uid, initialDoc);
+            harnessState.docs.set(uid, initialDoc);
+
+            switchTo({ uid });
+            await drain();
+            assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 0);
+
+            const gate = deferred<void>();
+            harnessState.pendingSaveGate = gate;
+            const pendingWrite = inst!.latestValue.updateSettings({
+                dailyCalorieTarget: 2444,
+                onboardingCompleted: true,
+            }).catch((err: Error) => err.message);
+            await drain();
+
+            // Sign out and sign back into the SAME account while the write is still pending.
+            switchTo(null);
+            await drain();
+            switchTo({ uid });
+            await drain();
+            assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 0);
+            assert.equal(inst!.latestValue.userSettings?.onboardingCompleted, false);
+
+            if (shouldSucceed) gate.resolve();
+            else gate.reject(new Error('refused'));
+            await pendingWrite;
+            await drain();
+
+            if (shouldSucceed) {
+                assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2444, 'replacement same-account session must reconcile committed pending write');
+                assert.equal(inst!.latestValue.userSettings?.onboardingCompleted, true);
+            } else {
+                assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 0, 'replacement session must keep committed state when pending write fails');
+                assert.equal(inst!.latestValue.userSettings?.onboardingCompleted, false);
+            }
+        }
+
+        // Cross-account isolation: A's pending save committing after switching to B must NEVER touch B.
+        const docA = snap({ dailyCalorieTarget: 1900, onboardingCompleted: true });
+        const docB = snap({ dailyCalorieTarget: 2600, onboardingCompleted: true });
+        harnessState.committedDocs.set('acct-a', docA);
+        harnessState.docs.set('acct-a', docA);
+        harnessState.committedDocs.set('acct-b', docB);
+        harnessState.docs.set('acct-b', docB);
+
+        switchTo({ uid: 'acct-a' });
+        await drain();
+        const gateA = deferred<void>();
+        harnessState.pendingSaveGate = gateA;
+        const writeA = inst!.latestValue.updateSettings({ dailyCalorieTarget: 1555 }).catch((err: Error) => err.message);
+        await drain();
+
+        switchTo({ uid: 'acct-b' });
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2600);
+        const readsForBBeforeCommit = harnessState.getDocReadsByUid.get('acct-b') ?? 0;
+
+        gateA.resolve();
+        await writeA;
+        await drain();
+        assert.equal(inst!.latestValue.userSettings?.dailyCalorieTarget, 2600, 'Account A commit must never affect Account B');
+        assert.equal(harnessState.getDocReadsByUid.get('acct-b'), readsForBBeforeCommit, 'Account A commit must not trigger reads on Account B');
     } finally {
         for (const id of timers) globalThis.clearTimeout(id);
         timers.clear();

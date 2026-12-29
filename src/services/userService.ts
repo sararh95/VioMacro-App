@@ -2,7 +2,12 @@ import { getDoc, getDocFromServer, setDoc, Timestamp, query, orderBy, getDocs, r
 import { db } from './firebase/firebase';
 import { toLocalDateKey } from '../shared/date-utils';
 import { dailyMetricDoc, userDoc, weightHistoryCollection } from './firebase/paths';
-import { isSettingsRecord, startupUserDocHandoff } from './lib/startup-user-read';
+import {
+    captureSettingsWriteOrigin,
+    isSettingsRecord,
+    notifyUserSettingsCommitted,
+    startupUserDocHandoff,
+} from './lib/startup-user-read';
 
 /** A daily goal and the time it was set. */
 export type TimedGoal = { calories: number; protein: number; carbs: number; fat: number; at: number };
@@ -129,6 +134,7 @@ export async function getUserSettings(userId: string): Promise<UserSettings | nu
 }
 
 export async function updateUserSettings(userId: string, settings: Partial<UserSettings>): Promise<void> {
+    const originSession = captureSettingsWriteOrigin();
     startupUserDocHandoff.invalidate(userId);
     const delay = consumeDevDelay('updateUserSettings');
     if (delay > 0) await wait(delay);
@@ -143,6 +149,8 @@ export async function updateUserSettings(userId: string, settings: Partial<UserS
             updatedAt: Timestamp.now()
         }
     }, { merge: true });
+    startupUserDocHandoff.invalidate(userId);
+    notifyUserSettingsCommitted(userId, originSession);
     const afterCommitDelay = consumeDevDelay('updateUserSettingsAfterCommit');
     if (afterCommitDelay > 0) await wait(afterCommitDelay);
 }
@@ -156,6 +164,7 @@ export async function addWeightLog(userId: string, data: Omit<WeightLog, 'id'>):
 }
 
 export async function saveWeightCheckIn(userId: string, data: WeightCheckIn): Promise<void> {
+    const originSession = captureSettingsWriteOrigin();
     startupUserDocHandoff.invalidate(userId);
     if (!Number.isFinite(data.weight) || data.weight <= 0 || data.weight >= 1000) {
         throw new Error('Enter a weight greater than 0 and less than 1000.');
@@ -173,6 +182,8 @@ export async function saveWeightCheckIn(userId: string, data: WeightCheckIn): Pr
     batch.set(userDoc(db, userId), { settings: { currentWeight: data.weight, updatedAt: timestamp } }, { merge: true });
     batch.set(dailyMetricDoc(db, userId, date), { ...data, date, timestamp }, { merge: true });
     await batch.commit();
+    startupUserDocHandoff.invalidate(userId);
+    notifyUserSettingsCommitted(userId, originSession);
 }
 
 export async function logDailyMetric(

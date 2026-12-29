@@ -8,6 +8,8 @@ import {
     applyPlanErrorReadiness,
     isCurrentReadSequence,
     startStartupLoadReadiness,
+    subscribeUserSettingsCommitted,
+    withSettingsWriteOrigin,
 } from '../../services/lib/startup-user-read';
 import * as planService from '../../features/meal-planning/planService';
 import * as shoppingService from '../../features/groceries/shoppingService';
@@ -684,6 +686,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
     }, [initRecoveryVersion, user]);
 
+    // Reconcile when a settings or weight check-in write started in a prior
+    // session (e.g. `A -> pending save -> sign out -> A`) finishes committing
+    // after the replacement session loaded the earlier committed document.
+    // Same-session saves already merge directly, and other-account commits are ignored.
+    useEffect(() => {
+        if (!user) return;
+        const uid = user.uid;
+        const startSession = storeSessionRef.current;
+        let cancelled = false;
+        const unsubscribe = subscribeUserSettingsCommitted((committedUid, originSession) => {
+            if (cancelled || committedUid !== uid) return;
+            if (originSession === startSession) return;
+            if (storeSessionRef.current !== startSession) return;
+
+            const mySettingsSeq = ++settingsReadSeqRef.current;
+            const trackedSettings = { uid, session: startSession, seq: mySettingsSeq };
+            inFlightSettingsRef.current = trackedSettings;
+            void withTimeout(userService.getUserSettings(uid), 'Settings load')
+                .then((settings) => {
+                    if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                    if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                    if (settings) {
+                        dispatch({ type: 'SET_USER_SETTINGS', payload: settings });
+                        dispatch({ type: 'SET_INITIAL_LOADING', payload: false });
+                    }
+                })
+                .catch((error) => {
+                    if (inFlightSettingsRef.current === trackedSettings) inFlightSettingsRef.current = null;
+                    if (cancelled || !isCurrentReadSequence(storeSessionRef.current, startSession, settingsReadSeqRef.current, mySettingsSeq)) return;
+                    console.error('Failed to reconcile committed settings from prior session', error);
+                });
+        });
+        return () => {
+            cancelled = true;
+            unsubscribe();
+        };
+    }, [user]);
+
     // Actions
     // AUD-017: this refused to run without an existing plan and refetched by
     // activePlan.id, so it could only ever refresh a plan it already had. Every
@@ -1077,8 +1117,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
         };
         assertSession();
+        const originSession = storeSessionRef.current;
         const sent = withGoalStart(stateRef.current.userSettings, settings);
-        await userService.updateUserSettings(user!.uid, sent);
+        await withSettingsWriteOrigin(originSession, () => userService.updateUserSettings(user!.uid, sent));
         assertSession();
         // Supersede any earlier settings read/reconciliation so a late response
         // can never overwrite this committed edit or reopen completed onboarding.
@@ -1092,7 +1133,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!user || sessionRef.current !== user || auth.currentUser !== user) {
             throw new Error('Your sign-in changed. Please retry from your current account.');
         }
-        await userService.saveWeightCheckIn(user.uid, data);
+        const originSession = storeSessionRef.current;
+        await withSettingsWriteOrigin(originSession, () => userService.saveWeightCheckIn(user.uid, data));
         if (sessionRef.current !== user || auth.currentUser !== user) {
             throw new Error('Your sign-in changed. Please retry from your current account.');
         }
