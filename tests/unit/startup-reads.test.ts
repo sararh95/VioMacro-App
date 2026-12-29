@@ -219,6 +219,7 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
         preliminarySnapshot: { exists: () => true, metadata: { fromCache: false, hasPendingWrites: false }, data: () => ({ settings: { dailyCalorieTarget: 2100, onboardingCompleted: true } }) } as { exists: () => boolean; metadata?: { fromCache: boolean; hasPendingWrites?: boolean }; data: () => Record<string, unknown> | undefined },
         serverSnapshot: { exists: () => true, metadata: { fromCache: false, hasPendingWrites: false }, data: () => ({ settings: { dailyCalorieTarget: 2250, onboardingCompleted: true } }) } as { exists: () => boolean; metadata?: { fromCache: boolean; hasPendingWrites?: boolean }; data: () => Record<string, unknown> | undefined },
         failServerDoc: false,
+        failTx: false,
         txSnapshot: { exists: () => true, data: () => ({ settings: { dailyCalorieTarget: 2250, onboardingCompleted: true } }) } as { exists: () => boolean; data: () => Record<string, unknown> | undefined },
         txWrites: [] as unknown[],
         waitForTxGate: false,
@@ -245,6 +246,7 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
         export async function runTransaction(_db, fn) {
             s.transactions += 1;
             if (s.waitForTxGate) await s.txGate.promise;
+            if (s.failTx) throw new Error('transaction failed');
             const tx = {
                 get: async () => s.txSnapshot,
                 set: (_ref, payload) => { s.txWrites.push(payload); },
@@ -292,25 +294,45 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
     assert.deepEqual(cachedSettings, { dailyCalorieTarget: 2250, onboardingCompleted: true });
     assert.equal(harnessState.serverDocReads, 1);
 
-    // 1c. Finding 2 (R6): Snapshots with uncommitted local writes (`hasPendingWrites: true`,
-    //     even when `fromCache: false`) MUST verify against `getDocFromServer` so a subsequently
-    //     rejected pending onboarding write is never accepted as authoritative.
-    harnessState.preliminarySnapshot = {
+    // 1c. Finding 2 (R6/R7): Even when BOTH `getDoc` and `getDocFromServer` return
+    //     `hasPendingWrites: true`, `initializeUser` and independent `getUserSettings`
+    //     MUST fall through to `runTransaction` to read committed server state so a
+    //     subsequently rejected pending onboarding write is never accepted as authoritative.
+    const pendingSnapshot = {
         exists: () => true,
         metadata: { fromCache: false, hasPendingWrites: true },
         data: () => ({ settings: { dailyCalorieTarget: 2444, onboardingCompleted: true } }),
     };
-    harnessState.serverSnapshot = {
+    harnessState.preliminarySnapshot = pendingSnapshot;
+    harnessState.serverSnapshot = pendingSnapshot;
+    harnessState.txSnapshot = {
         exists: () => true,
-        metadata: { fromCache: false, hasPendingWrites: false },
         data: () => ({ settings: { dailyCalorieTarget: 0, onboardingCompleted: false } }),
     };
+    const txBeforePending = harnessState.transactions;
     const pendingWriteInit = initializeUser('user-pending-write', 'pw@example.com');
     const pendingWriteSettings = await getUserSettings('user-pending-write');
     await pendingWriteInit;
     assert.deepEqual(pendingWriteSettings, { dailyCalorieTarget: 0, onboardingCompleted: false });
-    assert.equal(harnessState.serverDocReads, 2);
+    assert.equal(harnessState.transactions, txBeforePending + 1, 'pending-write init must fall through to authoritative transaction');
 
+    // Independent getUserSettings (without handoff) when BOTH getDoc and getDocFromServer
+    // carry hasPendingWrites: true also reads committed server state via transaction.
+    const independentPendingSettings = await getUserSettings('user-pending-write');
+    assert.deepEqual(independentPendingSettings, { dailyCalorieTarget: 0, onboardingCompleted: false });
+    assert.equal(harnessState.transactions, txBeforePending + 2, 'independent pending-write settings read must also use transaction');
+
+    // If the pending-write transaction fails (e.g. offline), rejection propagates for recovery.
+    harnessState.failTx = true;
+    await assert.rejects(initializeUser('user-pending-fail', 'pf@example.com'), /transaction failed/);
+    await assert.rejects(getUserSettings('user-pending-fail'), /transaction failed/);
+    harnessState.failTx = false;
+
+    harnessState.preliminarySnapshot = {
+        exists: () => true,
+        metadata: { fromCache: true, hasPendingWrites: false },
+        data: () => ({ settings: { dailyCalorieTarget: 0, onboardingCompleted: false } }),
+    };
     harnessState.failServerDoc = true;
     await assert.rejects(initializeUser('user-cached-offline', 'co@example.com'), /offline user server read failed/);
     // Finding 1 (R5): A delayed getUserSettings call after failed initialization consumes
@@ -343,7 +365,7 @@ test('behavioral (Finding 2): initializeUser transaction hands off authoritative
     await recoveryInit;
     const recovered = await recoverySettingsPromise;
     assert.deepEqual(recovered, { dailyCalorieTarget: 2250, onboardingCompleted: true });
-    assert.equal(harnessState.transactions, 1);
+    assert.equal(harnessState.transactions, txBeforePending + 4);
     assert.equal(harnessState.txWrites.length, 0, 'existing settings discovered in transaction must not be overwritten');
 
     // 3. Truly new account (missing in both getDoc and transaction) hands off created defaults.
@@ -1094,11 +1116,12 @@ test('behavioral (Finding 1 R6): recovery skips redundant reads and never overwr
         assert.equal(inst.latestValue.userSettings?.dailyCalorieTarget, 2450);
         assert.equal(inst.latestValue.userSettings?.onboardingCompleted, true);
 
-        // Releasing the stale read MUST NOT overwrite 2,450 or reopen onboarding!
+        // Releasing the stale read MUST NOT overwrite 2,450, reopen onboarding, or leave loading.initial stuck true!
         lateRecoveryRead.resolve({ dailyCalorieTarget: 2250, onboardingCompleted: false });
         await new Promise((r) => setTimeout(r, 15));
         assert.equal(inst.latestValue.userSettings?.dailyCalorieTarget, 2450);
         assert.equal(inst.latestValue.userSettings?.onboardingCompleted, true);
+        assert.equal(inst.latestValue.loading.initial, false);
     } finally {
         for (const id of timers) globalThis.clearTimeout(id);
         timers.clear();

@@ -152,8 +152,15 @@ function appReducer(state: AppState, action: Action): AppState {
         case 'SET_USER_SETTINGS':
             return { ...state, userSettings: action.payload };
         case 'MERGE_USER_SETTINGS':
-            return { ...state, userSettings: { ...state.userSettings, ...action.payload,
-                goalHistory: { ...state.userSettings?.goalHistory, ...action.payload.goalHistory } } };
+            return {
+                ...state,
+                userSettings: {
+                    ...state.userSettings,
+                    ...action.payload,
+                    goalHistory: { ...state.userSettings?.goalHistory, ...action.payload.goalHistory },
+                },
+                loading: { ...state.loading, initial: false },
+            };
         case 'SET_ACTIVE_PLAN':
             return {
                 ...state,

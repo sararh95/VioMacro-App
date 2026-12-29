@@ -102,8 +102,18 @@ export async function getUserSettings(userId: string): Promise<UserSettings | nu
         userId,
         async () => {
             let snapshot = await getDoc(settingsRef);
-            if (snapshot.metadata?.fromCache || snapshot.metadata?.hasPendingWrites) {
+            if (snapshot.metadata?.fromCache) {
                 snapshot = await getDocFromServer(settingsRef);
+            }
+            if (snapshot.metadata?.hasPendingWrites) {
+                // `getDocFromServer` can still include uncommitted local mutations;
+                // read committed server state via a read-only transaction.
+                return runTransaction(db, async (transaction) => {
+                    const committed = await transaction.get(settingsRef);
+                    if (!committed.exists()) return null;
+                    const rawSettings = committed.data()?.settings;
+                    return isSettingsRecord(rawSettings) ? rawSettings : null;
+                });
             }
             if (!snapshot.exists()) return null;
             const rawSettings = snapshot.data()?.settings;
@@ -267,12 +277,18 @@ export async function initializeUser(userId: string, email: string | null): Prom
         // server if Firestore returned a cache-only snapshot, then share the
         // authoritative settings with `getUserSettings` so startup avoids a
         // duplicate user-doc read AND skips an unnecessary transaction when
-        // server-backed settings already exist.
+        // committed server-backed settings already exist. If local writes are
+        // still pending (even on `getDocFromServer`), fall through to the
+        // authoritative transaction below so uncommitted writes are never trusted.
         let existing = await getDoc(userRef);
-        if (existing.metadata?.fromCache || existing.metadata?.hasPendingWrites) {
+        if (existing.metadata?.fromCache) {
             existing = await getDocFromServer(userRef);
         }
-        if (existing.exists() && isSettingsRecord(existing.data()?.settings)) {
+        if (
+            !existing.metadata?.hasPendingWrites &&
+            existing.exists() &&
+            isSettingsRecord(existing.data()?.settings)
+        ) {
             return existing.data()!.settings as Record<string, unknown>;
         }
 
