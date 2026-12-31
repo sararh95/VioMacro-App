@@ -67,12 +67,13 @@ export function isMealEaten(
  * until Confirm Plan saves it with the meal.
  */
 function withMealIds<T extends NonNullable<PlanLike>>(plan: T): T {
-    if (plan.days!.every(day => (day?.meals ?? []).every(meal => meal.id))) return plan;
+    // A damaged week is left as it is: this runs on every week that is read.
+    if (plan.days!.every(day => !Array.isArray(day?.meals) || day.meals.every(meal => !meal || meal.id))) return plan;
     return {
         ...plan,
-        days: plan.days!.map((day, dayIndex) => day?.meals ? {
+        days: plan.days!.map((day, dayIndex) => Array.isArray(day?.meals) ? {
             ...day,
-            meals: day.meals.map((meal, index) => meal.id ? meal : { ...meal, id: `day-${dayIndex}-meal-${index}` }),
+            meals: day.meals.map((meal, index) => !meal || meal.id ? meal : { ...meal, id: `day-${dayIndex}-meal-${index}` }),
         } : day),
     };
 }

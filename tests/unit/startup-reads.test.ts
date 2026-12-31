@@ -804,7 +804,7 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
         }
         export async function getMealPlan() {
             s.getMealPlanCalls += 1;
-            return s.stalledAcknowledge.promise;
+            return (s.laterWeekReads?.shift() ?? s.stalledAcknowledge).promise;
         }
         export async function toggleMealStatus() { s.toggleMealCalls += 1; }
         export async function updateMealPlan() {}
@@ -927,6 +927,18 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
         harnessState.stalledAcknowledge.resolve({ ...currentWeekPlan, goal: 'Saved on another device', mealStatus: { m1: true } });
         await new Promise((r) => setTimeout(r, 20));
         assert.equal(inst.latestValue.activePlan?.goal, 'Saved on another device');
+
+        // Tick and untick: the check read of the first tap answers after the one of the second. The newer week stays.
+        const [first, second] = [deferred<unknown>(), deferred<unknown>()];
+        Object.assign(harnessState, { laterWeekReads: [first, second] });
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', false, currentWeekPlan);
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan);
+        await new Promise((r) => setTimeout(r, 20));
+        second.resolve({ ...currentWeekPlan, goal: 'Newer', mealStatus: { m1: true } });
+        await new Promise((r) => setTimeout(r, 20));
+        first.resolve({ ...currentWeekPlan, goal: 'Older', mealStatus: {} });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(inst.latestValue.activePlan?.goal, 'Newer');
 
         // --- Finding 4 trace ---
         // Background grocery refresh starts, then a queued offline toggle supersedes it.

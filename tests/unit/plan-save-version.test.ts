@@ -16,7 +16,7 @@ const plan = (seconds: number) => ({
     updatedAt: { seconds, nanoseconds: 0 },
 });
 
-function harness(found: ReturnType<typeof plan> | null) {
+function harness(found: ReturnType<typeof plan> | null, transactionRead?: Promise<never>, timer: unknown = setTimeout) {
     const source = ts.createSourceFile('planService.ts', readFileSync('src/features/meal-planning/planService.ts', 'utf8'), ts.ScriptTarget.Latest, true);
     const fn = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'saveMealPlan')!;
     const js = ts.transpileModule(fn.getText(source), {
@@ -28,11 +28,11 @@ function harness(found: ReturnType<typeof plan> | null) {
     runInNewContext(js, {
         ...drafts, exports, db: {}, consumeDevFailure: () => false,
         assertPlanWithinLimits, assertMealStatusWithinLimits, extractMealStatus,
-        getMealPlanByDate: async () => found, setTimeout, clearTimeout,
+        getMealPlanByDate: async () => found, setTimeout: timer, clearTimeout,
         mealPlanDoc: (_db: unknown, _uid: string, id: string) => id,
         Timestamp: { now: () => ({ seconds: 3, nanoseconds: 0 }) },
         runTransaction: async (_db: unknown, callback: (transaction: unknown) => Promise<void>) => callback({
-            get: async () => ({ exists: () => true, data: () => structuredClone(current) }),
+            get: async () => transactionRead ?? { exists: () => true, data: () => structuredClone(current) },
             update: (_ref: unknown, value: unknown) => { writes.push(value); },
             set: (_ref: unknown, value: unknown) => { writes.push(value); },
         }),
@@ -53,5 +53,12 @@ test('G9 R2 C2 a new saved week conflicts with a draft based on no saved plan', 
     await assert.rejects(h.save('synthetic-user', draft(), {
         expectedVersion: null,
     }), /changed.*since this draft/i, 'C2 a no-saved-plan draft must not replace a newly saved week');
+    assert.equal(h.writes.length, 0);
+});
+
+test('DU-21 Confirm ends without a write when the read inside the transaction gives no answer', async () => {
+    const h = harness(plan(1), new Promise<never>(() => undefined), (callback: () => void) => setTimeout(callback, 5));
+    const ended = h.save('synthetic-user', draft(), {}).then(() => 'saved', (error: Error) => error.message);
+    assert.equal(await Promise.race([ended, new Promise(resolve => setTimeout(() => resolve('still waiting'), 300))]), 'Meal plan load timed out');
     assert.equal(h.writes.length, 0);
 });

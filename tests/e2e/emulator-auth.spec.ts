@@ -11386,8 +11386,16 @@ test.describe('1.0 G35 two devices', () => {
   test('DU-1 adding a meal keeps the meals of an old week that have no id, with their ticks', async ({ page }) => {
     const { names } = await openOldWeek(page, 'du-old-meals', [{ ...breakfast, eaten: true }, dinner]);
     await addLunch(page, 'Monday');
+    await g9R2Bar(page).getByRole('button', { name: /Confirm Plan/ }).click();
+    await expect(g9R2Bar(page)).toHaveCount(0);
+    expect(await names()).toEqual([breakfast.name, 'G35 Lunch', dinner.name]);
+  });
+
+  test('DU-1 the draft of an old week without ids survives a reload, with the ticks', async ({ page }) => {
+    const { names } = await openOldWeek(page, 'du-old-draft', [{ ...breakfast, eaten: true }, dinner]);
+    await addLunch(page, 'Monday');
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'G35 Lunch', exact: true }), 'the draft survives a reload').toBeVisible();
+    await expect(page.getByRole('heading', { name: 'G35 Lunch', exact: true })).toBeVisible();
     await g9R2Bar(page).getByRole('button', { name: /Confirm Plan/ }).click();
     await expect(g9R2Bar(page)).toHaveCount(0);
     expect(await names()).toEqual([breakfast.name, 'G35 Lunch', dinner.name]);
@@ -11918,6 +11926,69 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await pressConfirm(page);
     await expect(discard(page)).toBeHidden();
     expect(await settings()).toMatchObject({ profileName: 'Third Name', profileAvatar: 'avatar-3' });
+  });
+
+  test('DU-10 a name that is saved is not sent again after a refused save, a slow profile copy or a tap on the same picture', async ({ page, context }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'du-profile-again');
+    const me = doc(client.db, 'users', uid);
+    const other = (profile: object) => setDoc(me, { settings: profile }, { merge: true });
+    page.on('dialog', dialog => dialog.accept());
+    await other({ profileName: 'Old Name' });
+    await page.goto('/settings');
+    const tab = (name: string) => page.getByRole('button', { name, exact: true }).click();
+
+    await test.step('the first save is kept, the second one is refused', async () => {
+      await tab('Profile');
+      await context.setOffline(true);
+      await nameField(page).fill('First Name');
+      await pressConfirm(page);
+      await expect(waitingNote(page)).toBeVisible();
+      await tab('Goals & Nutrition');
+      await page.getByLabel('Goal Weight').fill('1200');
+      await pressConfirm(page);
+      await context.setOffline(false);
+      await expect(page.getByText("We couldn't save your settings. Your draft is still here, so you can try again.")).toBeVisible();
+      expect((await settings()).profileName).toBe('First Name');
+      await other({ profileName: 'Second Name' });
+      await page.getByLabel('Goal Weight').fill('160');
+      await pressConfirm(page);
+      await expect(discard(page)).toBeHidden();
+      expect(await settings()).toMatchObject({ goalWeight: 160, profileName: 'Second Name' });
+    });
+
+    await test.step('the copy of the name for the sign-in service is slow', async () => {
+      let release = () => {};
+      const held = new Promise<void>(resolve => { release = resolve; });
+      await page.route('**/accounts:update**', async route => { await held; await route.continue(); });
+      await tab('Profile');
+      await nameField(page).fill('Third Name');
+      const copy = page.waitForRequest('**/accounts:update**');
+      await pressConfirm(page);
+      await copy;
+      expect((await settings()).profileName).toBe('Third Name');
+      await other({ profileName: 'Fourth Name' });
+      await tab('Goals & Nutrition');
+      await page.getByRole('button', { name: 'Peanuts' }).click();
+      await pressConfirm(page);
+      await expect.poll(async () => (await settings()).allergies).toEqual(['Peanuts']);
+      expect((await settings()).profileName).toBe('Fourth Name');
+      release();
+      await expect(discard(page)).toBeHidden();
+    });
+
+    await test.step('a tap on the picture that is already chosen changes nothing', async () => {
+      await tab('Profile');
+      const pictures = page.locator('button.size-16');
+      await pictures.nth(1).click();
+      await pressConfirm(page);
+      await expect(discard(page)).toBeHidden();
+      await other({ profileAvatar: 'newer-picture' });
+      await pictures.nth(1).click();
+      await nameField(page).fill('Fifth Name');
+      await pressConfirm(page);
+      await expect(discard(page)).toBeHidden();
+      expect(await settings()).toMatchObject({ profileName: 'Fifth Name', profileAvatar: 'newer-picture' });
+    });
   });
 
   test('DU-11 the last name wins when both saves waited for the connection', async ({ page, context }) => {

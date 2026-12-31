@@ -109,6 +109,11 @@ test('meals of an old week without an id get one that is the same at every read,
     assert.equal(hydratePlanStatus({ ...stored, mealStatus }).days[0].meals[0].isEaten, true);
 });
 
+test('a damaged week is left as it is, so one of them cannot stop the History page', () => {
+    const damaged = { days: [{ meals: 'not a list' }, { meals: [null] }, null] } as unknown as Parameters<typeof hydratePlanStatus>[0];
+    assert.equal(hydratePlanStatus(damaged), damaged);
+});
+
 test('isMealEaten falls back to the array when the id is missing', () => {
     assert.equal(isMealEaten({ a: true }, { isEaten: true }), true);
     assert.equal(isMealEaten({ a: true }, undefined), false);

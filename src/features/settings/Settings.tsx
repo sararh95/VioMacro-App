@@ -53,6 +53,7 @@ export default function Settings() {
     const hasChangesRef = useRef(false);
     const latestPendingDraftRef = useRef<string | null>(null);
     const latestSaveRef = useRef(0);
+    const lastSentRef = useRef(new Map<keyof UserSettings, string>());
     const draftRef = useRef({ settings: localSettings, profileName, profileAvatar });
 
     useLayoutEffect(() => {
@@ -153,9 +154,18 @@ export default function Settings() {
         const save = ++latestSaveRef.current;
         setSaveError(null);
         const changed = changedSettings({ ...localSettings, profileName, profileAvatar }, touchedRef.current, userSettings);
+        const sent = Object.entries(changed).map(([field, value]) => [field, JSON.stringify(value)] as [keyof UserSettings, string]);
+        for (const [field, value] of sent) lastSentRef.current.set(field, value);
         try {
             if (hasChanges) {
                 await trackSave(updateSettings(changed));
+            }
+            // What is saved now is not sent again with the next save: another device can have saved
+            // a newer value since. A field that was changed or sent with another value stays marked.
+            const { settings, ...profile } = draftRef.current;
+            const draft: Partial<UserSettings> = { ...settings, ...profile };
+            for (const [field, value] of sent) {
+                if (lastSentRef.current.get(field) === value && JSON.stringify(draft[field]) === value) touchedRef.current.delete(field);
             }
             if (('profileName' in changed || 'profileAvatar' in changed) && save === latestSaveRef.current) {
                 try {
@@ -172,14 +182,6 @@ export default function Settings() {
                 touchedRef.current.clear();
                 hasChangesRef.current = false;
                 setHasChanges(false);
-            } else if (save === latestSaveRef.current) {
-                // Something else was changed while this save waited. What is saved now is not sent
-                // again with it: another device can have saved a newer value since.
-                const { settings, ...profile } = draftRef.current;
-                const draft: Partial<UserSettings> = { ...settings, ...profile };
-                for (const field of Object.keys(changed) as (keyof UserSettings)[]) {
-                    if (JSON.stringify(draft[field]) === JSON.stringify(changed[field])) touchedRef.current.delete(field);
-                }
             }
         } catch (error) {
             console.error(error);
@@ -317,6 +319,7 @@ export default function Settings() {
                                             <button
                                                 key={idx}
                                                 onClick={() => {
+                                                    if (avatar === profileAvatar) return;
                                                     setProfileAvatar(avatar);
                                                     markChanged('profileAvatar');
                                                 }}

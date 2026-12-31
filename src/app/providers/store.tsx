@@ -335,6 +335,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const storeSessionRef = useRef(0);
     const settingsReadSeqRef = useRef(0);
     const planReadSeqRef = useRef(0);
+    // Only the check read of the last tap may show its week: an earlier one can answer later.
+    const tickReadOrderRef = useRef(0);
     const groceryReadSeqRef = useRef(0);
     const inFlightSettingsRef = useRef<{ uid: string; session: number; seq: number } | null>(null);
     const needsCrossSessionSettingsReconcileRef = useRef(false);
@@ -506,9 +508,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!user || !before || sessionRef.current !== user) return;
         try {
             const readSeq = planReadSeqRef.current;
+            const readOrder = ++tickReadOrderRef.current;
             const read = planService.getMealPlan(user.uid, planId).then((week) => {
                 // The Dashboard shows the week as it is saved, also when another device changed it.
-                if (week && sessionRef.current === user && planReadSeqRef.current === readSeq && stateRef.current.activePlan?.id === planId) {
+                if (week && sessionRef.current === user && planReadSeqRef.current === readSeq
+                    && tickReadOrderRef.current === readOrder && stateRef.current.activePlan?.id === planId) {
                     dispatch({ type: 'SET_ACTIVE_PLAN', payload: week });
                 }
                 return week;
