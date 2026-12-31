@@ -55,7 +55,7 @@ jobs:
       - run: npm run test:rules
       - run: npm run test:concurrency
 
-  # The browser tests run in 7 parallel jobs (public plus 6 emulator parts) instead of one long job.
+  # The browser tests run in 8 parallel jobs (public, Safari and 6 emulator parts) instead of one long job.
   # The job named browser-qa only gathers their results, so the required check keeps its name.
   browser-public:
     runs-on: ubuntu-latest
@@ -86,6 +86,28 @@ jobs:
       - run: npm run test:e2e
       - run: npm run test:e2e:prod-emulator
 
+  # The daily steps on Safari's engine, on a Mac, at the size of a phone.
+  browser-safari:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      VITE_USE_FIREBASE_EMULATORS: 'true'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit
+      - run: npm run test:e2e:safari
+
   browser-emulator:
     name: browser-emulator (${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -101,7 +123,7 @@ jobs:
           - { part: 3, tests: emulator-auth.spec.ts --shard=3/5 }
           - { part: 4, tests: emulator-auth.spec.ts --shard=4/5 }
           - { part: 5, tests: emulator-auth.spec.ts --shard=5/5 }
-          - { part: 6, tests: --grep-invert emulator-auth.spec.ts }
+          - { part: 6, tests: $(ls tests/e2e/*.spec.ts | grep -v emulator-auth) }
     env:
       CI: 'true'
       VITE_FIREBASE_API_KEY: demo-key
@@ -132,12 +154,14 @@ jobs:
 
   browser-qa:
     runs-on: ubuntu-latest
-    needs: [browser-public, browser-emulator]
+    needs: [browser-public, browser-safari, browser-emulator]
     if: always()
     steps:
       - name: All browser test jobs passed
         run: |
           echo "browser-public: ${{ needs.browser-public.result }}"
+          echo "browser-safari: ${{ needs.browser-safari.result }}"
           echo "browser-emulator: ${{ needs.browser-emulator.result }}"
           test "${{ needs.browser-public.result }}" = "success"
+          test "${{ needs.browser-safari.result }}" = "success"
           test "${{ needs.browser-emulator.result }}" = "success"
