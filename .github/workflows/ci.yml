@@ -55,7 +55,7 @@ jobs:
       - run: npm run test:rules
       - run: npm run test:concurrency
 
-  # The browser tests run in 4 parallel jobs (public plus 3 emulator parts) instead of one long job.
+  # The browser tests run in 7 parallel jobs (public plus 6 emulator parts) instead of one long job.
   # The job named browser-qa only gathers their results, so the required check keeps its name.
   browser-public:
     runs-on: ubuntu-latest
