@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { emulatorEnvironment } from '../../scripts/emulator-config.mjs';
 
 const root = process.cwd();
 const fixtures = path.join(root, '_local/qa/fix-loop-2026-10-22/g6/unit-fixtures');
@@ -23,7 +24,7 @@ function fixture() {
   } }));
   const bin = path.join(dir, 'node_modules/firebase-tools/lib/bin');
   fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, 'firebase.js'), `console.log('G6_FAKE_CLI='+JSON.stringify({args:process.argv.slice(2),project:process.env.VITE_FIREBASE_PROJECT_ID,ai:process.env.VITE_AI_ENABLED,backendAI:process.env.AI_ENABLED,configRoot:process.env.XDG_CONFIG_HOME,adcPath:process.env.GOOGLE_APPLICATION_CREDENTIALS,hasInheritedCredential:Object.entries(process.env).some(([key,value])=>['GOOGLE_APPLICATION_CREDENTIALS','FIREBASE_TOKEN'].includes(key.toUpperCase())&&['fake-never-read.json','fake-never-use'].includes(value))}));`);
+  fs.writeFileSync(path.join(bin, 'firebase.js'), `console.log('G6_FAKE_CLI='+JSON.stringify({args:process.argv.slice(2),names:Object.keys(process.env),leaked:Object.values(process.env).filter(value=>value.startsWith('made-up-')),project:process.env.VITE_FIREBASE_PROJECT_ID,ai:process.env.VITE_AI_ENABLED,backendAI:process.env.AI_ENABLED,configRoot:process.env.XDG_CONFIG_HOME,adcPath:process.env.GOOGLE_APPLICATION_CREDENTIALS,hasInheritedCredential:Object.entries(process.env).some(([key,value])=>['GOOGLE_APPLICATION_CREDENTIALS','FIREBASE_TOKEN'].includes(key.toUpperCase())&&['fake-never-read.json','fake-never-use'].includes(value))}));`);
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (/^(?:VITE_FIREBASE_|VIOMACRO_FIREBASE_|FIREBASE_|GCLOUD_PROJECT$|GOOGLE_CLOUD_PROJECT$|AI_ENABLED$|VITE_AI_ENABLED$)/.test(key)) delete env[key];
@@ -118,6 +119,89 @@ test('CLI cannot discover real Google ADC or inherited credential aliases', () =
   `;
   const child = spawnSync(process.execPath, ['-e', proof], { cwd: root, env: { ...env, GOOGLE_APPLICATION_CREDENTIALS: result.adcPath }, encoding: 'utf8', timeout: 10_000 });
   assert.equal(child.status, 0, `${child.error ?? ''}\n${child.stderr}`);
+});
+
+// Made-up values. The JSON test report writes the server variables to a file.
+const privateVariables = {
+  DEEPL_AUTH_KEY: 'made-up-deepl-value', OPENROUTER_API_KEY: 'made-up-openrouter-value',
+  SOME_USER_EMAIL: 'made-up-person-value', UNKNOWN_SETTING: 'made-up-unknown-value',
+};
+
+// The programs under test print names and made-up values only, never the real environment.
+const printSeen = "console.log('SEEN='+JSON.stringify({names:Object.keys(process.env),leaked:Object.values(process.env).filter(value=>value.startsWith('made-up-')),port:process.env.VIOMACRO_QA_PREVIEW_PORT,report:process.env.PLAYWRIGHT_JSON_OUTPUT_FILE}))";
+
+function seen(result: ReturnType<typeof run>) {
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stdout.split('\n').find(entry => entry.startsWith('SEEN='));
+  assert.ok(line, 'the program must be started');
+  return JSON.parse(line.slice('SEEN='.length));
+}
+
+function assertOnlyNamedVariables({ names, leaked }: { names: string[]; leaked: string[] }) {
+  assert.deepEqual(leaked, []);
+  assert.deepEqual(names.filter(name => name in privateVariables), []);
+  assert.ok(names.some(name => name.toUpperCase() === 'PATH'), 'programs must still be found');
+}
+
+test('the emulator CLI gets only the variables it needs', () => {
+  const { dir, env } = fixture();
+  const result = cli(run(dir, { ...env, ...privateVariables, CI: 'true' }));
+  assertOnlyNamedVariables(result);
+  assert.ok(result.names.includes('CI'));
+});
+
+test('the browser test runner gets only the variables it needs', () => {
+  const { dir, env } = fixture();
+  fs.copyFileSync(path.join(root, 'scripts/run-emulator-e2e.mjs'), path.join(dir, 'scripts/run-emulator-e2e.mjs'));
+  fs.writeFileSync(path.join(dir, 'scripts/seed-qa-account.mjs'), 'export const seedQaAccount = async () => ({ seeded: false });');
+  const runner = path.join(dir, 'node_modules/@playwright/test');
+  fs.mkdirSync(runner, { recursive: true });
+  fs.writeFileSync(path.join(runner, 'cli.js'), printSeen);
+  const result = seen(spawnSync(process.execPath, ['scripts/run-emulator-e2e.mjs', '--config=playwright.emulator.config.ts'], {
+    cwd: dir, env: { ...env, ...privateVariables, VIOMACRO_QA_PREVIEW_PORT: '4199', PLAYWRIGHT_JSON_OUTPUT_DIR: 'reports', PLAYWRIGHT_JSON_OUTPUT_FILE: 'report.json' }, encoding: 'utf8', timeout: 15_000,
+  }));
+  assertOnlyNamedVariables(result);
+  assert.equal(result.port, '4199');
+  assert.equal(result.report, 'report.json');
+  assert.ok(result.names.includes('PLAYWRIGHT_JSON_OUTPUT_DIR'));
+});
+
+test('rules, concurrency and server tests start through the protected starters', () => {
+  const { env } = fixture();
+  const child = (code: string) => spawnSync(process.execPath, ['scripts/with-test-env.mjs', '-e', code], {
+    cwd: root, env: { ...env, ...privateVariables }, encoding: 'utf8', timeout: 15_000,
+  });
+  assertOnlyNamedVariables(seen(child(printSeen)));
+  assert.equal(child('process.exit(3)').status, 3, 'a failing test must stay a failure');
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.match(scripts['test:infrastructure'], /^node scripts\/with-test-env\.mjs /);
+  // This starter also hides the developer's Firebase and Google login from the Firebase CLI.
+  for (const name of ['test:concurrency', 'test:rules:firestore', 'test:rules:storage']) {
+    assert.match(scripts[name], /^node scripts\/firebase-emulator\.mjs exec -- node --test tests\/rules\/[a-z-]+\.test\.mjs$/, name);
+  }
+});
+
+for (const config of ['playwright.config.ts', 'playwright.emulator.config.ts', 'playwright.prod-emulator.config.ts']) {
+  test(`a saved JSON report of ${config} holds only the settings of this project`, () => {
+    const { env } = fixture();
+    const clean = emulatorEnvironment(root, env);
+    for (const name of Object.keys(clean)) if (name.startsWith('PLAYWRIGHT_JSON_')) delete clean[name];
+    const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--list', '--reporter=json', `--config=${config}`], {
+      cwd: root, env: { ...clean, ...privateVariables }, encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const { webServer } = JSON.parse(result.stdout).config;
+    assert.ok(webServer, 'the report must describe the test server');
+    assert.deepEqual(Object.keys(webServer.env ?? {}).filter(name => !/^(?:VITE_|GCLOUD_PROJECT$|(?:FIRESTORE|FIREBASE_AUTH|FIREBASE_STORAGE)_EMULATOR_HOST$)/.test(name)), []);
+    assert.equal(result.stdout.includes('made-up-'), false);
+  });
+}
+
+test('the emulator starter refuses --debug, which writes a detailed log', () => {
+  const { dir, env } = fixture();
+  const result = run(dir, env, ['start', '--debug']);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout.includes('G6_FAKE_CLI='), false);
 });
 
 test('explicit complete import is passed through without changing export bytes', () => {

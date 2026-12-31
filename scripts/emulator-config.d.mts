@@ -5,3 +5,5 @@ export interface EmulatorConfig {
 }
 export function readEmulatorConfig(root?: string, env?: NodeJS.ProcessEnv): EmulatorConfig;
 export function emulatorEnvironment(root?: string, env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+export function emulatorSettings(root?: string, env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+export function passedEnvironment(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
