@@ -12050,6 +12050,30 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await expect.poll(async () => (await settings()).dailyCalorieTarget).toBe(2400);
   });
 
+  test('DU-9 a second tap on Confirm sends nothing, also when an earlier save was accepted meanwhile', async ({ page }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'du-second-tap');
+    await page.goto('/settings');
+    const target = page.getByLabel('Daily Calorie Target', { exact: true });
+    await expect(target).toHaveValue('2400');
+    await setDevDelay(page, 'updateUserSettings', 2_000);
+    await page.getByRole('button', { name: 'Peanuts' }).click();
+    await pressConfirm(page);
+    await setDevDelay(page, 'updateUserSettings', 5_000);
+    await target.fill('2000');
+    await pressConfirm(page);
+    // The first save is accepted, the goal still waits. A second tap would send the goal once more, and later.
+    await expect.poll(async () => (await settings()).allergies).toEqual(['Peanuts']);
+    await page.waitForTimeout(300);
+    await setDevDelay(page, 'updateUserSettings', 6_000);
+    await pressConfirm(page);
+    await expect.poll(async () => (await settings()).dailyCalorieTarget, { timeout: 15_000 }).toBe(2000);
+    const goalHistory = { '2026-10-28': { ...goal(2200), at: wednesday.getTime() + 60_000 } };
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2200, goalHistory } }, { merge: true });
+    await page.waitForTimeout(5_000);
+    expect(await settings()).toMatchObject({ allergies: ['Peanuts'], dailyCalorieTarget: 2200, goalHistory });
+    await expect(discard(page)).toBeHidden();
+  });
+
   test('DU-20 a refused save does not open a draft again that was discarded', async ({ page, context }) => {
     const { settings } = await openPlannedWeeks(page, 390, 'du-discarded');
     await page.goto('/settings');
