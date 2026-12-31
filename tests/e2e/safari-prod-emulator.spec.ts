@@ -1,5 +1,6 @@
 // The daily steps on Safari's engine at phone size, with the built app. Few and simple on purpose:
-// the full tests run in Chromium. These show what only Safari's engine breaks.
+// the full tests run in Chromium. These show what only Safari's engine breaks. The limit is short, because
+// Safari 26.4 and later can hold back the last database answer for 30 seconds (firebase-js-sdk issue 9789).
 import { expect, test, type Page } from '@playwright/test';
 import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
@@ -9,6 +10,7 @@ import { assertNoUnexpectedAiCalls, installAiCallableGuard } from './helpers/moc
 
 const PASSWORD = '123456';
 const failures: string[] = [];
+test.use({ actionTimeout: 10_000 });
 
 /** A made-up account with one dinner recipe, signed in on the page. */
 async function openWithRecipe(page: Page) {
