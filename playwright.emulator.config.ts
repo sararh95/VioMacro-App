@@ -5,7 +5,8 @@ process.env.VIOMACRO_E2E_EMULATOR = 'true';
 
 export default defineConfig({
   testDir: './tests/e2e',
-  testMatch: ['**/emulator-auth.spec.ts', '**/core-settings-recovery.spec.ts', '**/recipe-w2-*.spec.ts', '**/recipe-w3-*.spec.ts'],
+  // Every other test file runs here, also a new one.
+  testIgnore: ['**/public.spec.ts', '**/*prod-emulator*.spec.ts'],
   timeout: 45_000,
   expect: {
     timeout: 15_000,

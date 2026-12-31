@@ -41,7 +41,14 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium-prod-emulator',
+      testIgnore: '**/safari-*.spec.ts',
       use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      // The daily steps on Safari's engine, at the size of a phone.
+      name: 'safari-phone',
+      testMatch: '**/safari-*.spec.ts',
+      use: { ...devices['iPhone 13'] },
     },
   ],
 });
