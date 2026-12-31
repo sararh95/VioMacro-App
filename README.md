@@ -83,6 +83,12 @@ The built-app emulator smoke suite verifies a local QA artifact without deployin
 npm run test:e2e:prod-emulator
 ```
 
+The daily steps also run on Safari's engine at phone size (`npx playwright install webkit` once). CI runs them on a Mac:
+
+```bash
+npm run test:e2e:safari
+```
+
 Run the full local QA ladder when preparing a stabilization checkpoint:
 
 ```bash

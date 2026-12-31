@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { initializeFirestore } from "firebase/firestore";
+import { initializeFirestore, type FirestoreSettings } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 import { getStorage } from "firebase/storage";
 
@@ -20,8 +20,12 @@ const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY;
 // Initialize Firebase
 export const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(app, {
-    ignoreUndefinedProperties: true
-});
+    ignoreUndefinedProperties: true,
+    // Safari 26.4 and later can hold back the last part of a fetch() stream until the next part comes,
+    // up to 30 seconds (WebKit bug 322545, firebase-js-sdk issue 9789). The older XMLHttpRequest stream
+    // does not have this fault. Google's setting for it is not in the public type.
+    useFetchStreams: false
+} as FirestoreSettings);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const functions = getFunctions(app);
