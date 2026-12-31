@@ -845,15 +845,18 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
 
     const prevWindow = globalThis.window;
     const timers = new Set<ReturnType<typeof setTimeout>>();
+    const waitingTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
     Object.assign(globalThis, {
         window: {
             setTimeout: (fn: () => void, ms: number) => {
                 const id = globalThis.setTimeout(fn, ms);
                 timers.add(id);
+                waitingTimers.set(id, fn);
                 return id;
             },
             clearTimeout: (id: ReturnType<typeof setTimeout>) => {
                 timers.delete(id);
+                waitingTimers.delete(id);
                 globalThis.clearTimeout(id);
             },
             addEventListener: () => {},
@@ -898,7 +901,8 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
             goal: 'Maintenance',
             days: [{ date: '2026-12-29', dayName: 'Tue', totalCalories: 500, meals: [{ id: 'm1', name: 'Oats', type: 'breakfast', protein: 20, carbs: 50, fat: 10, calories: 500, isEaten: false }] }],
         };
-        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan);
+        let tickDone = false;
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan).then(() => { tickDone = true; });
         await new Promise((r) => setTimeout(r, 20));
 
         // Even though acknowledgeOwnTicks is still stalled (getMealPlanCalls === 1, unresolved),
@@ -913,6 +917,12 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
         assert.equal(inst.latestValue.planReady, true);
         assert.equal(inst.latestValue.loading.plan, false);
         assert.equal(inst.latestValue.activePlan?.id, '2026-12-28');
+
+        // DU-21: Confirm Plan waits for this tick. A check read that never answers must end by itself.
+        assert.equal(tickDone, false);
+        for (const timeUp of [...waitingTimers.values()]) timeUp();
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(tickDone, true, 'the tick must end when its check read takes too long');
 
         // --- Finding 4 trace ---
         // Background grocery refresh starts, then a queued offline toggle supersedes it.
@@ -1120,6 +1130,8 @@ test('behavioral (Finding 1 R6): recovery skips redundant reads and never overwr
         inst.latestValue.retrySavedData();
         await new Promise((r) => setTimeout(r, 15));
 
+        // A read that starts after the save gets what the save stored.
+        harnessState.nextSettings = { dailyCalorieTarget: 2450, onboardingCompleted: true };
         await inst.latestValue.updateSettings({ dailyCalorieTarget: 2450, onboardingCompleted: true });
         assert.equal(inst.latestValue.userSettings?.dailyCalorieTarget, 2450);
         assert.equal(inst.latestValue.userSettings?.onboardingCompleted, true);

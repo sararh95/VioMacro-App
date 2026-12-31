@@ -505,8 +505,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const acknowledgeOwnTicks = useCallback(async (planId: string, before?: MealPlan) => {
         if (!user || !before || sessionRef.current !== user) return;
         try {
-            const saved = await planService.getMealPlan(user.uid, planId);
+            const readSeq = planReadSeqRef.current;
+            // Confirm Plan waits for this read, so it must end.
+            const saved = await withTimeout(planService.getMealPlan(user.uid, planId), 'Meal plan load');
             if (!saved || sessionRef.current !== user) return;
+            // The Dashboard shows the week as it is saved, also when another device changed it.
+            if (planReadSeqRef.current === readSeq && stateRef.current.activePlan?.id === planId) {
+                dispatch({ type: 'SET_ACTIVE_PLAN', payload: saved });
+            }
             const ticks = new Map(ownTicksRef.current.get(planId));
             if (!matchesOwnSavedTicks(before, saved, ticks)) return;
             const version = getSavedPlanVersion(saved);
@@ -1193,7 +1199,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // schedule a fresh authoritative read after this commit so unrelated
             // fields from the earlier cross-session write also reach the store.
             startCrossSessionSettingsReconcile(user!.uid, originSession);
+            return;
         }
+        // Another device can have saved other settings since this page read them. Read once more,
+        // so every page shows what is saved. If this read fails, nothing changes: the save is done.
+        const readSeq = settingsReadSeqRef.current;
+        void withTimeout(userService.getUserSettings(user!.uid), 'Settings load').then((saved) => {
+            if (!isCurrentReadSequence(storeSessionRef.current, originSession, settingsReadSeqRef.current, readSeq)) return;
+            if (saved && !isIncompleteReplacementSettings(stateRef.current.userSettings, saved)) {
+                dispatch({ type: 'SET_USER_SETTINGS', payload: saved });
+            }
+        }).catch(() => undefined);
     }, [user, startCrossSessionSettingsReconcile]);
 
     const saveCheckIn = useCallback(async (data: userService.WeightCheckIn) => {

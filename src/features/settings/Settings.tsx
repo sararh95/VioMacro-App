@@ -174,6 +174,13 @@ export default function Settings() {
                 touchedRef.current.clear();
                 hasChangesRef.current = false;
                 setHasChanges(false);
+            } else if (save === latestSaveRef.current) {
+                // Something else was changed while this save waited. What is saved now is not sent
+                // again with it: another device can have saved a newer value since.
+                const draft = draftRef.current.settings;
+                for (const field of Object.keys(changed) as (keyof UserSettings)[]) {
+                    if (JSON.stringify(draft[field]) === JSON.stringify(changed[field])) touchedRef.current.delete(field);
+                }
             }
         } catch (error) {
             console.error(error);

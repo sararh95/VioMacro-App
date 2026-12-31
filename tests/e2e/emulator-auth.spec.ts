@@ -11357,6 +11357,31 @@ test.describe('1.0 G35 two devices', () => {
     return await asked.count() > 0 ? 'asked' : 'saved';
   }
 
+  test('DU-16 the Dashboard shows the meal that the Planner found on the other device', async ({ page }) => {
+    const today = (new Date().getDay() + 6) % 7;
+    const mine = { ...breakfast, day: today };
+    const { planRef, start, read } = await openWeek(page, 'du-dashboard', { meals: [mine] });
+    await setDoc(planRef, planOf(start, [mine, { ...dinner, day: today, eaten: true }]));
+    await tick(page, read, mine);
+    await expect(tickButton(page, dinner), 'the Planner shows the meal of the other device').toBeVisible();
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await expect(page.getByRole('heading', { name: 'Hydration', exact: true })).toBeVisible();
+    await expect(page.locator('main'), 'both eaten meals count').toContainText(/1040/);
+  });
+
+  test('DU-1 adding a meal keeps the meals of an old week that have no id', async ({ page }) => {
+    const { planRef, start, read } = await openWeek(page, 'du-old-meals');
+    const plan = planOf(start, [breakfast, dinner], true);
+    await setDoc(planRef, { ...plan, days: plan.days.map(day => ({ ...day, meals: day.meals.map(meal => Object.fromEntries(Object.entries(meal).filter(([key]) => key !== 'id'))) })) });
+    await page.goto('/plan');
+    await expect(page.getByRole('heading', { name: breakfast.name, exact: true })).toBeVisible();
+    expect(await addAndConfirm(page, 'Monday')).toBe('saved');
+    expect((await read()).days[0].meals.map((meal: { name: string }) => meal.name)).toEqual([breakfast.name, 'G35 Lunch', dinner.name]);
+  });
+
   const cases = [
     { name: 'leaves and returns, this week', next: false, how: 'return', remote: [{ ...breakfast, eaten: true }, dinner, other] },
     { name: 'leaves and returns, next week', next: true, how: 'return', remote: [{ ...breakfast, eaten: true }, dinner, other] },
@@ -11771,6 +11796,43 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await showsGoals(page, { '2026-10-27': 2400, '2026-10-28': 2000 });
     await page.goto('/settings');
     await expect(page.getByLabel('Daily Calorie Target', { exact: true })).toHaveValue('2000');
+  });
+
+  test('DU-2 a goal that is already saved is not sent again with the next setting', async ({ page, context }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'du-goal-once');
+    const note = page.getByRole('status').filter({ hasText: 'Not saved yet. Keep this page open until your changes are saved.' });
+    await page.goto('/settings');
+    const target = page.getByLabel('Daily Calorie Target', { exact: true });
+    await expect(target).toHaveValue('2400');
+    await target.fill('2000');
+    // The goal waits for the connection. Meanwhile an allergy is chosen, but not confirmed.
+    await context.setOffline(true);
+    await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+    await expect(note).toBeVisible();
+    await page.getByRole('button', { name: 'Peanuts' }).click();
+    await context.setOffline(false);
+    await expect(note).toBeHidden();
+    await expect.poll(async () => (await settings()).dailyCalorieTarget).toBe(2000);
+    // The other device saves a newer goal. Then this page confirms only the allergy.
+    const goalHistory = { '2026-10-28': { ...goal(2200), at: wednesday.getTime() + 60_000 } };
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2200, goalHistory } }, { merge: true });
+    await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+    await expect(discard(page)).toBeHidden();
+    expect(await settings()).toMatchObject({ allergies: ['Peanuts'], dailyCalorieTarget: 2200, goalHistory });
+  });
+
+  test('DU-15 after a save this page shows the newer goal of the other device without a reload', async ({ page }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'du-goal-fresh');
+    const goalHistory = { '2026-10-28': { ...goal(2000), at: wednesday.getTime() } };
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2000, goalHistory } }, { merge: true });
+    await toggleAllergy(page, 'Peanuts');
+    expect(await settings()).toMatchObject({ allergies: ['Peanuts'], dailyCalorieTarget: 2000 });
+    await expect(page.getByLabel('Daily Calorie Target', { exact: true })).toHaveValue('2000');
+    await inApp(page, '/plan');
+    await settlePlanner(page);
+    await showsGoals(page, { '2026-10-27': 2400, '2026-10-28': 2000 });
+    await inApp(page, '/');
+    await expect(dashboardGoal(page)).toContainText(/2000\s*kcal/);
   });
 
   test('MVP-3 other settings saved in a row leave every goal alone, also while a save still waits', async ({ page, context }) => {
