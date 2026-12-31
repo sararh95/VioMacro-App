@@ -55,7 +55,7 @@ jobs:
       - run: npm run test:rules
       - run: npm run test:concurrency
 
-  # The browser tests run in 4 parallel jobs (public plus 3 emulator parts) instead of one long job.
+  # The browser tests run in 7 parallel jobs (public plus 6 emulator parts) instead of one long job.
   # The job named browser-qa only gathers their results, so the required check keeps its name.
   browser-public:
     runs-on: ubuntu-latest
@@ -87,12 +87,21 @@ jobs:
       - run: npm run test:e2e:prod-emulator
 
   browser-emulator:
+    name: browser-emulator (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        # emulator-auth.spec.ts holds most tests, so it is split alone into equal parts.
+        # Part 6 runs every other file, also new ones.
+        include:
+          - { part: 1, tests: emulator-auth.spec.ts --shard=1/5 }
+          - { part: 2, tests: emulator-auth.spec.ts --shard=2/5 }
+          - { part: 3, tests: emulator-auth.spec.ts --shard=3/5 }
+          - { part: 4, tests: emulator-auth.spec.ts --shard=4/5 }
+          - { part: 5, tests: emulator-auth.spec.ts --shard=5/5 }
+          - { part: 6, tests: --grep-invert emulator-auth.spec.ts }
     env:
       CI: 'true'
       VITE_FIREBASE_API_KEY: demo-key
@@ -119,7 +128,7 @@ jobs:
       - if: matrix.part == 1
         run: npm run test:infrastructure
       # Split by test, one test at a time per part, each part on its own machine with its own emulators.
-      - run: node scripts/firebase-emulator.mjs exec --only auth,firestore,storage -- node scripts/run-emulator-e2e.mjs --config=playwright.emulator.config.ts --shard=${{ matrix.part }}/3 --fully-parallel --workers=1
+      - run: node scripts/firebase-emulator.mjs exec --only auth,firestore,storage -- node scripts/run-emulator-e2e.mjs --config=playwright.emulator.config.ts ${{ matrix.tests }} --fully-parallel --workers=1
 
   browser-qa:
     runs-on: ubuntu-latest
