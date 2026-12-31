@@ -51,7 +51,9 @@ export default function Settings() {
     const touchedRef = useRef(new Set<keyof UserSettings>());
     const [hasChanges, setHasChanges] = useState(false);
     const hasChangesRef = useRef(false);
-    const latestPendingDraftRef = useRef<string | null>(null);
+    // How often something was edited, and the edit that the last save still waits with.
+    const editRef = useRef(0);
+    const pendingEditRef = useRef<number | null>(null);
     const latestSaveRef = useRef(0);
     const lastSentRef = useRef(new Map<keyof UserSettings, string>());
     const draftRef = useRef({ settings: localSettings, profileName, profileAvatar });
@@ -111,11 +113,14 @@ export default function Settings() {
 
     const markChanged = (...fields: (keyof UserSettings)[]) => {
         for (const field of fields) touchedRef.current.add(field);
+        editRef.current += 1;
         hasChangesRef.current = true;
         setHasChanges(true);
     };
 
     const handleLocalChange = (field: keyof UserSettings, value: unknown) => {
+        // A tap on what is already chosen is no edit.
+        if (localSettings[field] === value) return;
         setLocalSettings((prev) => ({ ...prev, [field]: value }));
         markChanged(field);
     };
@@ -149,8 +154,9 @@ export default function Settings() {
 
     const saveChanges = async () => {
         const snapshot = JSON.stringify({ settings: localSettings, profileName, profileAvatar });
-        if (latestPendingDraftRef.current === snapshot) return;
-        latestPendingDraftRef.current = snapshot;
+        // A second tap without an edit in between sends nothing.
+        if (pendingEditRef.current === editRef.current) return;
+        pendingEditRef.current = editRef.current;
         const save = ++latestSaveRef.current;
         setSaveError(null);
         const changed = changedSettings({ ...localSettings, profileName, profileAvatar }, touchedRef.current, userSettings);
@@ -185,12 +191,11 @@ export default function Settings() {
             }
         } catch (error) {
             console.error(error);
-            hasChangesRef.current = true;
-            setHasChanges(true);
-            setSaveError("We couldn't save your settings. Your draft is still here, so you can try again.");
+            // After Discard there is no draft to try again.
+            if (hasChangesRef.current) setSaveError("We couldn't save your settings. Your draft is still here, so you can try again.");
             alert("Failed to save settings. Please try again.");
         } finally {
-            if (save === latestSaveRef.current) latestPendingDraftRef.current = null;
+            if (save === latestSaveRef.current) pendingEditRef.current = null;
         }
     };
 
@@ -485,6 +490,7 @@ export default function Settings() {
                                         </button>
                                         <button
                                             onClick={() => {
+                                                if (localSettings.macroMode === 'grams') return;
                                                 handleLocalChange('macroMode', 'grams');
                                                 // Initialize targets if needed based on current calories
                                                 if (!localSettings.macroTargets && localSettings.dailyCalorieTarget) {
