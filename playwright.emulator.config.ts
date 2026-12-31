@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { emulatorEnvironment } from './scripts/emulator-config.mjs';
+import { emulatorSettings } from './scripts/emulator-config.mjs';
 
 process.env.VIOMACRO_E2E_EMULATOR = 'true';
 
@@ -29,7 +29,7 @@ export default defineConfig({
     url: 'http://127.0.0.1:5173',
     reuseExistingServer: false,
     timeout: 120_000,
-    env: emulatorEnvironment(),
+    env: emulatorSettings(),
   },
   projects: [
     {

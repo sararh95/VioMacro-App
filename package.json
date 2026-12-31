@@ -22,12 +22,12 @@
     "test:e2e:emulator": "npm run test:infrastructure && node scripts/firebase-emulator.mjs exec --only auth,firestore,storage -- node scripts/run-emulator-e2e.mjs --config=playwright.emulator.config.ts",
     "test:e2e:emulator:data-loss": "node scripts/firebase-emulator.mjs exec --only auth,firestore,storage -- node scripts/run-emulator-e2e.mjs --config=playwright.emulator.config.ts -g data-loss",
     "test:functions:contracts": "npm --prefix functions run test:contracts",
-    "test:concurrency": "firebase emulators:exec --only firestore \"node --test tests/rules/plan-concurrency.test.mjs\"",
-    "test:rules:firestore": "firebase emulators:exec --only firestore \"node --test tests/rules/firestore-rules.test.mjs\"",
-    "test:rules:storage": "firebase emulators:exec --only auth,storage \"node --test tests/rules/storage-rules.test.mjs\"",
+    "test:concurrency": "node scripts/with-test-env.mjs node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --only firestore \"node --test tests/rules/plan-concurrency.test.mjs\"",
+    "test:rules:firestore": "node scripts/with-test-env.mjs node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --only firestore \"node --test tests/rules/firestore-rules.test.mjs\"",
+    "test:rules:storage": "node scripts/with-test-env.mjs node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --only auth,storage \"node --test tests/rules/storage-rules.test.mjs\"",
     "test:rules": "npm run test:rules:firestore && npm run test:rules:storage",
     "test:e2e:ui": "playwright test --ui",
-    "test:infrastructure": "node --test tests/infrastructure/*.test.ts"
+    "test:infrastructure": "node scripts/with-test-env.mjs --test tests/infrastructure/*.test.ts"
   },
   "dependencies": {
     "@types/pdfjs-dist": "^2.10.377",

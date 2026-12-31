@@ -25,9 +25,9 @@ export function readEmulatorConfig(root = appRoot, env = process.env) {
 }
 
 // Only these names pass from the computer to the emulators, the test server and
-// the tests. Everything else stays out, because Playwright's JSON report writes the
-// server variables to a file and an unknown name can hold a real key. When a tool
-// needs one more variable, add its exact name here. Never add a prefix or a secret.
+// the tests. Everything else stays out: a report or a log can write variables to a
+// file, and an unknown name can hold a real key. When a tool needs one more
+// variable, add its exact name here. Never add a prefix or a secret.
 const passedNames = new Set([
   // Windows
   'ALLUSERSPROFILE', 'APPDATA', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432', 'COMSPEC',
@@ -37,16 +37,20 @@ const passedNames = new Set([
   // Linux and macOS
   'DISPLAY', 'HOME', 'LANG', 'LC_ALL', 'SHELL', 'TERM', 'TMPDIR', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR',
   // Tools
-  'CI', 'FORCE_COLOR', 'JAVA_HOME', 'NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA', 'NO_COLOR', 'PATH', 'PLAYWRIGHT_BROWSERS_PATH',
+  'CI', 'FIREBASE_EMULATORS_PATH', 'FORCE_COLOR', 'JAVA_HOME', 'NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA', 'NO_COLOR', 'PATH', 'PLAYWRIGHT_BROWSERS_PATH',
   'PLAYWRIGHT_JSON_OUTPUT_FILE', 'PLAYWRIGHT_JSON_OUTPUT_NAME', 'TZ',
   // This project
   'VIOMACRO_E2E_EMULATOR', 'VIOMACRO_QA_PREVIEW_PORT',
 ]);
 
-export function emulatorEnvironment(root = appRoot, env = process.env) {
+export function passedEnvironment(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => passedNames.has(name.toUpperCase())));
+}
+
+/** The project's own values. Playwright saves these in its report, so nothing of the computer is in here. */
+export function emulatorSettings(root = appRoot, env = process.env) {
   const config = readEmulatorConfig(root, env);
-  const passed = Object.entries(env).filter(([name]) => passedNames.has(name.toUpperCase()));
-  const result = { ...Object.fromEntries(passed), GCLOUD_PROJECT: config.projectId, VITE_USE_FIREBASE_EMULATORS: 'true' };
+  const result = { GCLOUD_PROJECT: config.projectId, VITE_USE_FIREBASE_EMULATORS: 'true' };
   for (const [name, value] of Object.entries(config.firebase)) {
     const key = name.replace(/[A-Z]/g, letter => `_${letter}`).toUpperCase();
     result[`VITE_FIREBASE_${key}`] = value;
@@ -55,4 +59,8 @@ export function emulatorEnvironment(root = appRoot, env = process.env) {
   result.FIREBASE_AUTH_EMULATOR_HOST = `${config.host}:${config.ports.auth}`;
   result.FIREBASE_STORAGE_EMULATOR_HOST = `${config.host}:${config.ports.storage}`;
   return result;
+}
+
+export function emulatorEnvironment(root = appRoot, env = process.env) {
+  return { ...passedEnvironment(env), ...emulatorSettings(root, env) };
 }
