@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { emulatorEnvironment } from './scripts/emulator-config.mjs';
+import { emulatorSettings } from './scripts/emulator-config.mjs';
 
 process.env.VITE_USE_FIREBASE_EMULATORS = 'true';
 
@@ -34,7 +34,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     env: {
-      ...emulatorEnvironment(),
+      ...emulatorSettings(),
       VITE_ENABLE_INTERNAL_QA_ROUTES: 'false',
     },
   },

@@ -38,7 +38,7 @@ try {
   const extra = [];
   for (let index = 0; index < options.length; index++) {
     const flag = options[index];
-    if (['--debug', '--non-interactive'].includes(flag)) { extra.push(flag); continue; }
+    if (flag === '--non-interactive') { extra.push(flag); continue; }
     const value = options[++index];
     if (!value || value.startsWith('--')) throw new Error(`Missing value for ${flag}.`);
     if (flag === '--only' && value === services) continue;
