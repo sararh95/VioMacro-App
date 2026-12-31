@@ -119,6 +119,8 @@ export default function Settings() {
     };
 
     const handleLocalChange = (field: keyof UserSettings, value: unknown) => {
+        // A tap on what is already chosen is no edit.
+        if (localSettings[field] === value) return;
         setLocalSettings((prev) => ({ ...prev, [field]: value }));
         markChanged(field);
     };
@@ -480,7 +482,7 @@ export default function Settings() {
                                     <h3 className="text-white text-lg font-bold">Nutrition Goals</h3>
                                     <div className="flex bg-background-dark rounded-lg p-1 border border-surface-border">
                                         <button
-                                            onClick={() => { if (localSettings.macroMode !== 'percentage') handleLocalChange('macroMode', 'percentage'); }}
+                                            onClick={() => { handleLocalChange('macroMode', 'percentage'); }}
                                             aria-pressed={localSettings.macroMode === 'percentage'}
                                             className={`px-3 py-1 text-sm font-bold rounded-md transition-all ${localSettings.macroMode === 'percentage' ? 'bg-primary text-white shadow-sm' : 'text-text-secondary hover:text-white'}`}
                                         >

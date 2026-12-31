@@ -12051,7 +12051,7 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
   });
 
   test('DU-9 a second tap on Confirm sends nothing, also when an earlier save was accepted meanwhile', async ({ page }) => {
-    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'du-second-tap');
+    const { settings } = await openPlannedWeeks(page, 390, 'du-second-tap');
     await page.goto('/settings');
     const target = page.getByLabel('Daily Calorie Target', { exact: true });
     await expect(target).toHaveValue('2400');
@@ -12064,14 +12064,16 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     // The first save is accepted, the goal still waits. A second tap would send the goal once more, and later.
     await expect.poll(async () => (await settings()).allergies).toEqual(['Peanuts']);
     await page.waitForTimeout(300);
-    await setDevDelay(page, 'updateUserSettings', 6_000);
+    await setDevDelay(page, 'updateUserSettings', 1_000);
+    // A tap on the phase that is already chosen is no edit.
+    const phase = page.getByRole('button', { name: 'Maintenance' });
+    await expect(phase).toHaveAttribute('aria-pressed', 'true');
+    await phase.click();
     await pressConfirm(page);
-    await expect.poll(async () => (await settings()).dailyCalorieTarget, { timeout: 15_000 }).toBe(2000);
-    const goalHistory = { '2026-10-28': { ...goal(2200), at: wednesday.getTime() + 60_000 } };
-    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2200, goalHistory } }, { merge: true });
-    await page.waitForTimeout(5_000);
-    expect(await settings()).toMatchObject({ allergies: ['Peanuts'], dailyCalorieTarget: 2200, goalHistory });
-    await expect(discard(page)).toBeHidden();
+    await expect(discard(page)).toBeHidden({ timeout: 20_000 });
+    // Every save takes the delay that waits for it. This one is still there, so no third save was sent.
+    expect(await page.evaluate(() => window.sessionStorage.getItem('viomacro:e2e:delay:updateUserSettings'))).toBe('1000');
+    expect(await settings()).toMatchObject({ allergies: ['Peanuts'], dailyCalorieTarget: 2000 });
   });
 
   test('DU-20 a refused save does not open a draft again that was discarded', async ({ page, context }) => {
