@@ -10,6 +10,7 @@ import { assertNoUnexpectedAiCalls, installAiCallableGuard } from './helpers/moc
 
 const PASSWORD = '123456';
 const failures: string[] = [];
+let leaving = false;
 test.use({ actionTimeout: 10_000 });
 
 /** A made-up account with one dinner recipe, signed in on the page. */
@@ -41,6 +42,13 @@ async function openWithRecipe(page: Page) {
   return me;
 }
 
+/** Safari's engine reports the open database connection as an error when the page is left. Only then it is allowed. */
+async function leave(go: () => Promise<unknown>) {
+  leaving = true;
+  await go();
+  leaving = false;
+}
+
 async function openFromMenu(page: Page, route: string) {
   await page.getByRole('button', { name: 'Open navigation menu', exact: true }).click();
   await page.locator(`#mobile-navigation-drawer a[href="${route}"]`).first().click();
@@ -61,9 +69,9 @@ async function planMonday(page: Page, me: Awaited<ReturnType<typeof openWithReci
 
 test.beforeEach(async ({ page }) => {
   failures.length = 0;
+  leaving = false;
   page.on('pageerror', error => {
-    // Safari's engine reports the open database connection as an error when the page is left.
-    if (!/google\.firestore\.v1\.Firestore.*due to access control checks/.test(error.message)) failures.push(error.message);
+    if (!(leaving && /google\.firestore\.v1\.Firestore.*due to access control checks/.test(error.message))) failures.push(error.message);
   });
   await installAiCallableGuard(page);
 });
@@ -78,7 +86,7 @@ test('Safari: sign in, open a recipe, and stay signed in after a reload', async 
   await page.getByRole('heading', { name: 'Safari Chicken', exact: true }).click();
   await expect(page.getByText('Chicken breast').first()).toBeVisible();
   await expect(page.getByText('Bake the chicken.').first()).toBeVisible();
-  await page.goto('/recipes');
+  await leave(() => page.goto('/recipes'));
   await expect(page.getByRole('heading', { name: 'Safari Chicken', exact: true })).toBeVisible();
 });
 
@@ -88,7 +96,7 @@ test('Safari: plan a dinner, save the week, and tick it', async ({ page }) => {
   expect((await week()).days[0].meals.map((meal: { name: string }) => meal.name)).toEqual(['Safari Chicken']);
   await page.getByRole('button', { name: 'Mark as eaten: Safari Chicken', exact: true }).click();
   await expect.poll(async () => Object.values((await week()).mealStatus)).toEqual([true]);
-  await page.reload();
+  await leave(() => page.reload());
   await expect(page.getByRole('button', { name: 'Mark as not eaten: Safari Chicken', exact: true })).toBeVisible();
 });
 
@@ -109,6 +117,6 @@ test('Safari: a new goal in Settings is saved and shown on the Dashboard', async
   await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Discard', exact: true })).toBeHidden();
   expect((await getDocFromServer(me)).data()!.settings.dailyCalorieTarget).toBe(2150);
-  await page.goto('/');
+  await leave(() => page.goto('/'));
   await expect(page.getByText('Daily Calories', { exact: true }).locator('../..')).toContainText(/2150\s*kcal/);
 });
