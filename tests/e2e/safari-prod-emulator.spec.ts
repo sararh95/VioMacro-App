@@ -45,8 +45,7 @@ async function openWithRecipe(page: Page) {
 /** Safari's engine reports the open database connection as an error when the page is left. Only then it is allowed. */
 async function leave(go: () => Promise<unknown>) {
   leaving = true;
-  await go();
-  leaving = false;
+  await go().finally(() => { leaving = false; });
 }
 
 async function openFromMenu(page: Page, route: string) {
@@ -86,7 +85,7 @@ test('Safari: sign in, open a recipe, and stay signed in after a reload', async 
   await page.getByRole('heading', { name: 'Safari Chicken', exact: true }).click();
   await expect(page.getByText('Chicken breast').first()).toBeVisible();
   await expect(page.getByText('Bake the chicken.').first()).toBeVisible();
-  await leave(() => page.goto('/recipes'));
+  await leave(() => page.goto('/recipes', { waitUntil: 'commit' }));
   await expect(page.getByRole('heading', { name: 'Safari Chicken', exact: true })).toBeVisible();
 });
 
@@ -96,7 +95,7 @@ test('Safari: plan a dinner, save the week, and tick it', async ({ page }) => {
   expect((await week()).days[0].meals.map((meal: { name: string }) => meal.name)).toEqual(['Safari Chicken']);
   await page.getByRole('button', { name: 'Mark as eaten: Safari Chicken', exact: true }).click();
   await expect.poll(async () => Object.values((await week()).mealStatus)).toEqual([true]);
-  await leave(() => page.reload());
+  await leave(() => page.reload({ waitUntil: 'commit' }));
   await expect(page.getByRole('button', { name: 'Mark as not eaten: Safari Chicken', exact: true })).toBeVisible();
 });
 
@@ -117,6 +116,6 @@ test('Safari: a new goal in Settings is saved and shown on the Dashboard', async
   await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Discard', exact: true })).toBeHidden();
   expect((await getDocFromServer(me)).data()!.settings.dailyCalorieTarget).toBe(2150);
-  await leave(() => page.goto('/'));
+  await leave(() => page.goto('/', { waitUntil: 'commit' }));
   await expect(page.getByText('Daily Calories', { exact: true }).locator('../..')).toContainText(/2150\s*kcal/);
 });
