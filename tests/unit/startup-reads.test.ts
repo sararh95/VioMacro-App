@@ -804,9 +804,9 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
         }
         export async function getMealPlan() {
             s.getMealPlanCalls += 1;
-            return s.stalledAcknowledge.promise;
+            return (s.laterWeekReads?.shift() ?? s.stalledAcknowledge).promise;
         }
-        export async function toggleMealStatus() { s.toggleMealCalls += 1; }
+        export async function toggleMealStatus() { s.toggleMealCalls += 1; await s.laterTickWrites?.shift()?.promise; }
         export async function updateMealPlan() {}
         export async function saveMealPlan() { return '2026-12-28'; }
     `);
@@ -845,15 +845,18 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
 
     const prevWindow = globalThis.window;
     const timers = new Set<ReturnType<typeof setTimeout>>();
+    const waitingTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
     Object.assign(globalThis, {
         window: {
             setTimeout: (fn: () => void, ms: number) => {
                 const id = globalThis.setTimeout(fn, ms);
                 timers.add(id);
+                waitingTimers.set(id, fn);
                 return id;
             },
             clearTimeout: (id: ReturnType<typeof setTimeout>) => {
                 timers.delete(id);
+                waitingTimers.delete(id);
                 globalThis.clearTimeout(id);
             },
             addEventListener: () => {},
@@ -898,7 +901,8 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
             goal: 'Maintenance',
             days: [{ date: '2026-12-29', dayName: 'Tue', totalCalories: 500, meals: [{ id: 'm1', name: 'Oats', type: 'breakfast', protein: 20, carbs: 50, fat: 10, calories: 500, isEaten: false }] }],
         };
-        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan);
+        let tickDone = false;
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan).then(() => { tickDone = true; });
         await new Promise((r) => setTimeout(r, 20));
 
         // Even though acknowledgeOwnTicks is still stalled (getMealPlanCalls === 1, unresolved),
@@ -913,6 +917,54 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
         assert.equal(inst.latestValue.planReady, true);
         assert.equal(inst.latestValue.loading.plan, false);
         assert.equal(inst.latestValue.activePlan?.id, '2026-12-28');
+
+        // DU-21: Confirm Plan waits for this tick. A check read that never answers must end by itself.
+        assert.equal(tickDone, false);
+        for (const timeUp of [...waitingTimers.values()]) timeUp();
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(tickDone, true, 'the tick must end when its check read takes too long');
+        // The read answers late, with a meal of another device: the Dashboard still gets it.
+        harnessState.stalledAcknowledge.resolve({ ...currentWeekPlan, goal: 'Saved on another device', mealStatus: { m1: true } });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(inst.latestValue.activePlan?.goal, 'Saved on another device');
+
+        // Tick and untick: the check read of the first tap answers after the one of the second. The newer week stays.
+        const [first, second] = [deferred<unknown>(), deferred<unknown>()];
+        Object.assign(harnessState, { laterWeekReads: [first, second] });
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', false, currentWeekPlan);
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan);
+        await new Promise((r) => setTimeout(r, 20));
+        second.resolve({ ...currentWeekPlan, goal: 'Newer', mealStatus: { m1: true } });
+        await new Promise((r) => setTimeout(r, 20));
+        first.resolve({ ...currentWeekPlan, goal: 'Older', mealStatus: {} });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(inst.latestValue.activePlan?.goal, 'Newer');
+
+        // The second tap still waits to be saved: the answer of before that tap must not show.
+        const [beforeTap, afterTap, secondWrite] = [deferred<unknown>(), deferred<unknown>(), deferred<unknown>()];
+        Object.assign(harnessState, { laterWeekReads: [beforeTap, afterTap], laterTickWrites: [undefined, secondWrite] });
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', false, currentWeekPlan);
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan);
+        await new Promise((r) => setTimeout(r, 20));
+        beforeTap.resolve({ ...currentWeekPlan, goal: 'Before the second tap', mealStatus: {} });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(inst.latestValue.activePlan?.goal, 'Newer');
+        secondWrite.resolve(undefined);
+        afterTap.resolve({ ...currentWeekPlan, goal: 'After the second tap', mealStatus: { m1: true } });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(inst.latestValue.activePlan?.goal, 'After the second tap');
+
+        // A tap in another week does not stop the answer for this week.
+        const [thisWeek, otherWeek] = [deferred<unknown>(), deferred<unknown>()];
+        const nextWeekPlan = { ...currentWeekPlan, id: '2027-01-04', weekStart: '2027-01-04', weekEnd: '2027-01-10' };
+        Object.assign(harnessState, { laterWeekReads: [thisWeek, otherWeek] });
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan);
+        void inst.latestValue.toggleMealCompletion('2027-01-04', 'm1', true, nextWeekPlan);
+        await new Promise((r) => setTimeout(r, 20));
+        otherWeek.resolve({ ...nextWeekPlan, mealStatus: { m1: true } });
+        thisWeek.resolve({ ...currentWeekPlan, goal: 'This week, late', mealStatus: { m1: true } });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(inst.latestValue.activePlan?.goal, 'This week, late');
 
         // --- Finding 4 trace ---
         // Background grocery refresh starts, then a queued offline toggle supersedes it.
@@ -1066,10 +1118,11 @@ test('behavioral (Finding 1 R6): recovery skips redundant reads and never overwr
 
     const prevWindow = globalThis.window;
     const timers = new Set<ReturnType<typeof setTimeout>>();
+    const waitingTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
     Object.assign(globalThis, {
         window: {
-            setTimeout: (fn: () => void, ms: number) => { const id = globalThis.setTimeout(fn, ms); timers.add(id); return id; },
-            clearTimeout: (id: ReturnType<typeof setTimeout>) => { timers.delete(id); globalThis.clearTimeout(id); },
+            setTimeout: (fn: () => void, ms: number) => { const id = globalThis.setTimeout(fn, ms); timers.add(id); waitingTimers.set(id, fn); return id; },
+            clearTimeout: (id: ReturnType<typeof setTimeout>) => { timers.delete(id); waitingTimers.delete(id); globalThis.clearTimeout(id); },
             addEventListener: () => {},
             removeEventListener: () => {},
         },
@@ -1120,6 +1173,8 @@ test('behavioral (Finding 1 R6): recovery skips redundant reads and never overwr
         inst.latestValue.retrySavedData();
         await new Promise((r) => setTimeout(r, 15));
 
+        // A read that starts after the save gets what the save stored.
+        harnessState.nextSettings = { dailyCalorieTarget: 2450, onboardingCompleted: true };
         await inst.latestValue.updateSettings({ dailyCalorieTarget: 2450, onboardingCompleted: true });
         assert.equal(inst.latestValue.userSettings?.dailyCalorieTarget, 2450);
         assert.equal(inst.latestValue.userSettings?.onboardingCompleted, true);
@@ -1130,6 +1185,16 @@ test('behavioral (Finding 1 R6): recovery skips redundant reads and never overwr
         assert.equal(inst.latestValue.userSettings?.dailyCalorieTarget, 2450);
         assert.equal(inst.latestValue.userSettings?.onboardingCompleted, true);
         assert.equal(inst.latestValue.loading.initial, false);
+
+        // 4. The read after a save answers after more than 10 seconds: its newer goal still shows.
+        const slowRead = deferred<Record<string, unknown> | null>();
+        harnessState.nextSettings = slowRead.promise;
+        await inst.latestValue.updateSettings({ bottleSize: 650 });
+        for (const timeUp of [...waitingTimers.values()]) timeUp();
+        await new Promise((r) => setTimeout(r, 15));
+        slowRead.resolve({ dailyCalorieTarget: 2000, onboardingCompleted: true, bottleSize: 650 });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(inst.latestValue.userSettings?.dailyCalorieTarget, 2000);
     } finally {
         for (const id of timers) globalThis.clearTimeout(id);
         timers.clear();

@@ -335,6 +335,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const storeSessionRef = useRef(0);
     const settingsReadSeqRef = useRef(0);
     const planReadSeqRef = useRef(0);
+    // Only the check read of the last tap in this week may show the week: an earlier one can answer later.
+    const weekTapRef = useRef(0);
     const groceryReadSeqRef = useRef(0);
     const inFlightSettingsRef = useRef<{ uid: string; session: number; seq: number } | null>(null);
     const needsCrossSessionSettingsReconcileRef = useRef(false);
@@ -502,10 +504,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return draftBaseVersion(plan, planTickBasesRef.current.get(id), ownVersionsRef.current.get(id), ownTicksRef.current.get(id));
     }, []);
 
-    const acknowledgeOwnTicks = useCallback(async (planId: string, before?: MealPlan) => {
+    const acknowledgeOwnTicks = useCallback(async (planId: string, weekTap: number, before?: MealPlan) => {
         if (!user || !before || sessionRef.current !== user) return;
         try {
-            const saved = await planService.getMealPlan(user.uid, planId);
+            const readSeq = planReadSeqRef.current;
+            const read = planService.getMealPlan(user.uid, planId).then((week) => {
+                // The Dashboard shows the week as it is saved, also when another device changed it.
+                if (week && sessionRef.current === user && planReadSeqRef.current === readSeq
+                    && weekTapRef.current === weekTap && stateRef.current.activePlan?.id === planId) {
+                    dispatch({ type: 'SET_ACTIVE_PLAN', payload: week });
+                }
+                return week;
+            });
+            // Confirm Plan waits for this, so it must end. A late answer still reaches the Dashboard.
+            const saved = await withTimeout(read, 'Meal plan load');
             if (!saved || sessionRef.current !== user) return;
             const ticks = new Map(ownTicksRef.current.get(planId));
             if (!matchesOwnSavedTicks(before, saved, ticks)) return;
@@ -877,6 +889,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // Prevent a delayed pre-tick startup/refresh plan read from overwriting
             // this tick with stale uneaten state on Dashboard.
             planReadSeqRef.current += 1;
+            weekTapRef.current += 1;
             if (supersededPlanRead) {
                 inFlightPlanRef.current = null;
                 if (!stateRef.current.planReady) {
@@ -884,6 +897,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 }
             }
         }
+        const weekTap = weekTapRef.current;
         const ownTicks = ownTicksRef.current.get(planId) ?? new Map<string, boolean>();
         ownTicks.set(mealId, isEaten);
         ownTicksRef.current.set(planId, ownTicks);
@@ -926,7 +940,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (supersededPlanRead && sessionRef.current === user) {
                 void refreshPlan();
             }
-            await acknowledgeOwnTicks(planId, before);
+            await acknowledgeOwnTicks(planId, weekTap, before);
             return true;
         } catch (err) {
             console.error(err);
@@ -947,7 +961,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 if (supersededPlanRead) {
                     void refreshPlan();
                 }
-                await acknowledgeOwnTicks(planId, before ? withMealEaten(before, mealId, saved) : undefined);
+                await acknowledgeOwnTicks(planId, weekTap, before ? withMealEaten(before, mealId, saved) : undefined);
             }
             return false;
         }
@@ -1170,6 +1184,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
     }, [user, persistDraftWeek]);
 
+    // Another device can have saved other settings since this page read them. Read once more after
+    // a save, so every page shows what is saved. If this read fails, nothing changes: the save is done.
+    const readSettingsAgain = useCallback((uid: string, session: number) => {
+        const readSeq = settingsReadSeqRef.current;
+        void userService.getUserSettings(uid).then((saved) => {
+            if (!isCurrentReadSequence(storeSessionRef.current, session, settingsReadSeqRef.current, readSeq)) return;
+            if (saved && !isIncompleteReplacementSettings(stateRef.current.userSettings, saved)) {
+                dispatch({ type: 'SET_USER_SETTINGS', payload: saved });
+            }
+        }).catch(() => undefined);
+    }, []);
+
     const updateSettings = useCallback(async (settings: Partial<UserSettings>) => {
         const assertSession = () => {
             if (!user || sessionRef.current !== user || auth.currentUser !== user) {
@@ -1193,8 +1219,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // schedule a fresh authoritative read after this commit so unrelated
             // fields from the earlier cross-session write also reach the store.
             startCrossSessionSettingsReconcile(user!.uid, originSession);
-        }
-    }, [user, startCrossSessionSettingsReconcile]);
+        } else readSettingsAgain(user!.uid, originSession);
+    }, [user, startCrossSessionSettingsReconcile, readSettingsAgain]);
 
     const saveCheckIn = useCallback(async (data: userService.WeightCheckIn) => {
         if (!user || sessionRef.current !== user || auth.currentUser !== user) {
@@ -1210,8 +1236,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'MERGE_USER_SETTINGS', payload: { currentWeight: data.weight } });
         if (hadPendingCrossSessionReconcile) {
             startCrossSessionSettingsReconcile(user.uid, originSession);
-        }
-    }, [user, startCrossSessionSettingsReconcile]);
+        } else readSettingsAgain(user.uid, originSession);
+    }, [user, startCrossSessionSettingsReconcile, readSettingsAgain]);
 
     // AUD-014: every action above now has a stable identity, so this value only
     // changes when the state it exposes actually changes.
