@@ -146,13 +146,15 @@ test('the browser test runner gets only the variables it needs', () => {
   fs.mkdirSync(runner, { recursive: true });
   fs.writeFileSync(path.join(runner, 'cli.js'), "console.log('FAKE_RUNNER='+JSON.stringify(process.env));");
   const result = spawnSync(process.execPath, ['scripts/run-emulator-e2e.mjs', '--config=playwright.emulator.config.ts'], {
-    cwd: dir, env: { ...env, ...privateVariables, VIOMACRO_QA_PREVIEW_PORT: '4199' }, encoding: 'utf8', timeout: 15_000,
+    cwd: dir, env: { ...env, ...privateVariables, VIOMACRO_QA_PREVIEW_PORT: '4199', PLAYWRIGHT_JSON_OUTPUT_FILE: 'report.json' }, encoding: 'utf8', timeout: 15_000,
   });
   assert.equal(result.status, 0, result.stderr);
   const line = result.stdout.split('\n').find(entry => entry.startsWith('FAKE_RUNNER='));
   assert.ok(line, 'the test runner must be invoked');
   assertNoPrivateValues(line);
-  assert.equal(JSON.parse(line.slice('FAKE_RUNNER='.length)).VIOMACRO_QA_PREVIEW_PORT, '4199');
+  const passed = JSON.parse(line.slice('FAKE_RUNNER='.length));
+  assert.equal(passed.VIOMACRO_QA_PREVIEW_PORT, '4199');
+  assert.equal(passed.PLAYWRIGHT_JSON_OUTPUT_FILE, 'report.json');
 });
 
 for (const config of ['playwright.config.ts', 'playwright.emulator.config.ts', 'playwright.prod-emulator.config.ts']) {
