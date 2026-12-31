@@ -158,14 +158,15 @@ test('the browser test runner gets only the variables it needs', () => {
   fs.mkdirSync(runner, { recursive: true });
   fs.writeFileSync(path.join(runner, 'cli.js'), printSeen);
   const result = seen(spawnSync(process.execPath, ['scripts/run-emulator-e2e.mjs', '--config=playwright.emulator.config.ts'], {
-    cwd: dir, env: { ...env, ...privateVariables, VIOMACRO_QA_PREVIEW_PORT: '4199', PLAYWRIGHT_JSON_OUTPUT_FILE: 'report.json' }, encoding: 'utf8', timeout: 15_000,
+    cwd: dir, env: { ...env, ...privateVariables, VIOMACRO_QA_PREVIEW_PORT: '4199', PLAYWRIGHT_JSON_OUTPUT_DIR: 'reports', PLAYWRIGHT_JSON_OUTPUT_FILE: 'report.json' }, encoding: 'utf8', timeout: 15_000,
   }));
   assertOnlyNamedVariables(result);
   assert.equal(result.port, '4199');
   assert.equal(result.report, 'report.json');
+  assert.ok(result.names.includes('PLAYWRIGHT_JSON_OUTPUT_DIR'));
 });
 
-test('rules, concurrency and server tests start with only the variables they need', () => {
+test('rules, concurrency and server tests start through the protected starters', () => {
   const { env } = fixture();
   const child = (code: string) => spawnSync(process.execPath, ['scripts/with-test-env.mjs', '-e', code], {
     cwd: root, env: { ...env, ...privateVariables }, encoding: 'utf8', timeout: 15_000,
@@ -173,8 +174,10 @@ test('rules, concurrency and server tests start with only the variables they nee
   assertOnlyNamedVariables(seen(child(printSeen)));
   assert.equal(child('process.exit(3)').status, 3, 'a failing test must stay a failure');
   const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  for (const name of ['test:concurrency', 'test:rules:firestore', 'test:rules:storage', 'test:infrastructure']) {
-    assert.match(scripts[name], /^node scripts\/with-test-env\.mjs /, name);
+  assert.match(scripts['test:infrastructure'], /^node scripts\/with-test-env\.mjs /);
+  // This starter also hides the developer's Firebase and Google login from the Firebase CLI.
+  for (const name of ['test:concurrency', 'test:rules:firestore', 'test:rules:storage']) {
+    assert.match(scripts[name], /^node scripts\/firebase-emulator\.mjs exec -- node --test tests\/rules\/[a-z-]+\.test\.mjs$/, name);
   }
 });
 

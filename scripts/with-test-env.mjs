@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs node with the given arguments and only the variables named in emulator-config.mjs.
-// The Firebase CLI writes its variables to a log file, so private ones must not reach it.
+// For tests that start servers or a browser themselves. The Firebase CLI starts with firebase-emulator.mjs.
 import { spawnSync } from 'node:child_process';
 import { passedEnvironment } from './emulator-config.mjs';
 
