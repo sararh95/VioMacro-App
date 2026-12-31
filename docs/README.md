@@ -29,7 +29,8 @@ Start with the [project README](../README.md) for installation, commands, and de
 
 - [QA ledger](qa/qa-ledger.md) and [QA audit](qa/QA_AUDIT.md).
 - [Browser suite guide](qa/e2e-qa.md) and [exploratory browser playbook](qa/chrome-subagent-page-qa-playbook.md).
-- [Bug ledger](bug-ledger.md).
+- [Bug list](bug-ledger.md): only open bugs.
+- [Bug history](bug-history.md): closed bugs and all old details.
 - [Refactor audit](refactor-audit-ledger.md) and [delivery history](delivery-map.json).
 - [AI pause](ai-pause.md), [security and cost controls](security-cost-control.md), and [pre-hosting readiness](pre-hosting-readiness.md).
 
