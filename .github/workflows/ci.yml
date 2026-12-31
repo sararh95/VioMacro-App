@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      VITE_FIREBASE_API_KEY: demo-api-key
+      VITE_FIREBASE_AUTH_DOMAIN: demo-viomacro.firebaseapp.com
+      VITE_FIREBASE_PROJECT_ID: viomacro
+      VITE_FIREBASE_STORAGE_BUCKET: viomacro.appspot.com
+      VITE_FIREBASE_MESSAGING_SENDER_ID: '1234567890'
+      VITE_FIREBASE_APP_ID: '1:1234567890:web:0000000000000000000000'
+      VITE_RECAPTCHA_SITE_KEY: demo-recaptcha-site-key
+      VITE_USE_FIREBASE_EMULATORS: 'false'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+      - run: npm ci
+      - run: npm --prefix functions ci
+      - run: npm run check
+
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm run test:rules
+      - run: npm run test:concurrency
+
+  # The browser tests run in 4 parallel jobs (public plus 3 emulator parts) instead of one long job.
+  # The job named browser-qa only gathers their results, so the required check keeps its name.
+  browser-public:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      VITE_FIREBASE_API_KEY: demo-key
+      VITE_FIREBASE_AUTH_DOMAIN: demo-viomacro.firebaseapp.com
+      VITE_FIREBASE_PROJECT_ID: viomacro
+      VITE_FIREBASE_STORAGE_BUCKET: viomacro.appspot.com
+      VITE_FIREBASE_MESSAGING_SENDER_ID: '1234567890'
+      VITE_FIREBASE_APP_ID: '1:1234567890:web:0000000000000000000000'
+      VITE_RECAPTCHA_SITE_KEY: demo-recaptcha-site-key
+      VITE_USE_FIREBASE_EMULATORS: 'false'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - run: npm run test:e2e:prod-emulator
+
+  browser-emulator:
+    name: browser-emulator (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # emulator-auth.spec.ts holds most tests, so it is split alone into equal parts.
+        # Part 6 runs every other file, also new ones.
+        include:
+          - { part: 1, tests: emulator-auth.spec.ts --shard=1/5 }
+          - { part: 2, tests: emulator-auth.spec.ts --shard=2/5 }
+          - { part: 3, tests: emulator-auth.spec.ts --shard=3/5 }
+          - { part: 4, tests: emulator-auth.spec.ts --shard=4/5 }
+          - { part: 5, tests: emulator-auth.spec.ts --shard=5/5 }
+          - { part: 6, tests: --grep-invert emulator-auth.spec.ts }
+    env:
+      CI: 'true'
+      VITE_FIREBASE_API_KEY: demo-key
+      VITE_FIREBASE_AUTH_DOMAIN: demo-viomacro.firebaseapp.com
+      VITE_FIREBASE_PROJECT_ID: viomacro
+      VITE_FIREBASE_STORAGE_BUCKET: viomacro.appspot.com
+      VITE_FIREBASE_MESSAGING_SENDER_ID: '1234567890'
+      VITE_FIREBASE_APP_ID: '1:1234567890:web:0000000000000000000000'
+      VITE_RECAPTCHA_SITE_KEY: demo-recaptcha-site-key
+      VITE_USE_FIREBASE_EMULATORS: 'false'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - if: matrix.part == 1
+        run: npm run test:infrastructure
+      # Split by test, one test at a time per part, each part on its own machine with its own emulators.
+      - run: node scripts/firebase-emulator.mjs exec --only auth,firestore,storage -- node scripts/run-emulator-e2e.mjs --config=playwright.emulator.config.ts ${{ matrix.tests }} --fully-parallel --workers=1
+
+  browser-qa:
+    runs-on: ubuntu-latest
+    needs: [browser-public, browser-emulator]
+    if: always()
+    steps:
+      - name: All browser test jobs passed
+        run: |
+          echo "browser-public: ${{ needs.browser-public.result }}"
+          echo "browser-emulator: ${{ needs.browser-emulator.result }}"
+          test "${{ needs.browser-public.result }}" = "success"
+          test "${{ needs.browser-emulator.result }}" = "success"
