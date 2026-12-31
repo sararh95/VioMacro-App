@@ -335,8 +335,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const storeSessionRef = useRef(0);
     const settingsReadSeqRef = useRef(0);
     const planReadSeqRef = useRef(0);
-    // Only the check read of the last tap may show its week: an earlier one can answer later.
-    const tickReadOrderRef = useRef(0);
+    // Only the check read of the last tap in this week may show the week: an earlier one can answer later.
+    const weekTapRef = useRef(0);
     const groceryReadSeqRef = useRef(0);
     const inFlightSettingsRef = useRef<{ uid: string; session: number; seq: number } | null>(null);
     const needsCrossSessionSettingsReconcileRef = useRef(false);
@@ -504,15 +504,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return draftBaseVersion(plan, planTickBasesRef.current.get(id), ownVersionsRef.current.get(id), ownTicksRef.current.get(id));
     }, []);
 
-    const acknowledgeOwnTicks = useCallback(async (planId: string, before?: MealPlan) => {
+    const acknowledgeOwnTicks = useCallback(async (planId: string, weekTap: number, before?: MealPlan) => {
         if (!user || !before || sessionRef.current !== user) return;
         try {
             const readSeq = planReadSeqRef.current;
-            const readOrder = ++tickReadOrderRef.current;
             const read = planService.getMealPlan(user.uid, planId).then((week) => {
                 // The Dashboard shows the week as it is saved, also when another device changed it.
                 if (week && sessionRef.current === user && planReadSeqRef.current === readSeq
-                    && tickReadOrderRef.current === readOrder && stateRef.current.activePlan?.id === planId) {
+                    && weekTapRef.current === weekTap && stateRef.current.activePlan?.id === planId) {
                     dispatch({ type: 'SET_ACTIVE_PLAN', payload: week });
                 }
                 return week;
@@ -890,6 +889,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // Prevent a delayed pre-tick startup/refresh plan read from overwriting
             // this tick with stale uneaten state on Dashboard.
             planReadSeqRef.current += 1;
+            weekTapRef.current += 1;
             if (supersededPlanRead) {
                 inFlightPlanRef.current = null;
                 if (!stateRef.current.planReady) {
@@ -897,6 +897,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 }
             }
         }
+        const weekTap = weekTapRef.current;
         const ownTicks = ownTicksRef.current.get(planId) ?? new Map<string, boolean>();
         ownTicks.set(mealId, isEaten);
         ownTicksRef.current.set(planId, ownTicks);
@@ -939,7 +940,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (supersededPlanRead && sessionRef.current === user) {
                 void refreshPlan();
             }
-            await acknowledgeOwnTicks(planId, before);
+            await acknowledgeOwnTicks(planId, weekTap, before);
             return true;
         } catch (err) {
             console.error(err);
@@ -960,7 +961,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 if (supersededPlanRead) {
                     void refreshPlan();
                 }
-                await acknowledgeOwnTicks(planId, before ? withMealEaten(before, mealId, saved) : undefined);
+                await acknowledgeOwnTicks(planId, weekTap, before ? withMealEaten(before, mealId, saved) : undefined);
             }
             return false;
         }

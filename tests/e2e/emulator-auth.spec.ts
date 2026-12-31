@@ -11954,6 +11954,10 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
       await pressConfirm(page);
       await expect(discard(page)).toBeHidden();
       expect(await settings()).toMatchObject({ goalWeight: 160, profileName: 'Second Name' });
+      await page.getByRole('button', { name: 'Open navigation menu', exact: true }).click();
+      const profile = page.getByRole('link', { name: 'Open profile settings' }).last();
+      await expect(profile, 'the menu shows the saved name').toContainText('Second Name');
+      await profile.click();
     });
 
     await test.step('the copy of the name for the sign-in service is slow', async () => {

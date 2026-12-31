@@ -806,7 +806,7 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
             s.getMealPlanCalls += 1;
             return (s.laterWeekReads?.shift() ?? s.stalledAcknowledge).promise;
         }
-        export async function toggleMealStatus() { s.toggleMealCalls += 1; }
+        export async function toggleMealStatus() { s.toggleMealCalls += 1; await s.laterTickWrites?.shift()?.promise; }
         export async function updateMealPlan() {}
         export async function saveMealPlan() { return '2026-12-28'; }
     `);
@@ -939,6 +939,32 @@ test('behavioral (Findings 3 & 4): store reconciles superseded startup plan read
         first.resolve({ ...currentWeekPlan, goal: 'Older', mealStatus: {} });
         await new Promise((r) => setTimeout(r, 20));
         assert.equal(inst.latestValue.activePlan?.goal, 'Newer');
+
+        // The second tap still waits to be saved: the answer of before that tap must not show.
+        const [beforeTap, afterTap, secondWrite] = [deferred<unknown>(), deferred<unknown>(), deferred<unknown>()];
+        Object.assign(harnessState, { laterWeekReads: [beforeTap, afterTap], laterTickWrites: [undefined, secondWrite] });
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', false, currentWeekPlan);
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan);
+        await new Promise((r) => setTimeout(r, 20));
+        beforeTap.resolve({ ...currentWeekPlan, goal: 'Before the second tap', mealStatus: {} });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(inst.latestValue.activePlan?.goal, 'Newer');
+        secondWrite.resolve(undefined);
+        afterTap.resolve({ ...currentWeekPlan, goal: 'After the second tap', mealStatus: { m1: true } });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(inst.latestValue.activePlan?.goal, 'After the second tap');
+
+        // A tap in another week does not stop the answer for this week.
+        const [thisWeek, otherWeek] = [deferred<unknown>(), deferred<unknown>()];
+        const nextWeekPlan = { ...currentWeekPlan, id: '2027-01-04', weekStart: '2027-01-04', weekEnd: '2027-01-10' };
+        Object.assign(harnessState, { laterWeekReads: [thisWeek, otherWeek] });
+        void inst.latestValue.toggleMealCompletion('2026-12-28', 'm1', true, currentWeekPlan);
+        void inst.latestValue.toggleMealCompletion('2027-01-04', 'm1', true, nextWeekPlan);
+        await new Promise((r) => setTimeout(r, 20));
+        otherWeek.resolve({ ...nextWeekPlan, mealStatus: { m1: true } });
+        thisWeek.resolve({ ...currentWeekPlan, goal: 'This week, late', mealStatus: { m1: true } });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(inst.latestValue.activePlan?.goal, 'This week, late');
 
         // --- Finding 4 trace ---
         // Background grocery refresh starts, then a queued offline toggle supersedes it.
