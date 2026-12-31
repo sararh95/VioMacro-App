@@ -171,12 +171,19 @@ export async function saveMealPlan(userId: string, plan: Omit<MealPlan, 'id' | '
     assertMealStatusWithinLimits(mealStatus);
     const payload = { ...storedPlan, mealStatus };
 
-    const existing = await getMealPlanByDate(userId, plan.weekStart);
+    // Nothing is written while a read waits, so it may end by itself: the draft stays, and Confirm works again.
+    const inTime = <T,>(read: Promise<T>): Promise<T> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        return Promise.race([read, new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Meal plan load timed out')), 10_000);
+        })]).finally(() => clearTimeout(timer));
+    };
+    const existing = await inTime(getMealPlanByDate(userId, plan.weekStart));
     const planId = existing?.id ?? plan.weekStart;
     const planRef = mealPlanDoc(db, userId, planId);
 
     const committedVersion = await runTransaction(db, async (transaction) => {
-        const snapshot = await transaction.get(planRef);
+        const snapshot = await inTime(transaction.get(planRef));
         const savedVersion = getSavedPlanVersion(snapshot.exists() ? { ...snapshot.data(), id: planId } as MealPlan : null);
         if (Object.hasOwn(options, 'expectedVersion') && !sameSavedPlanVersion(options.expectedVersion ?? null, savedVersion)) {
             throw new PlanDraftConflictError(savedVersion);

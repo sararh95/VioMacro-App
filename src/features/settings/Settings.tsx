@@ -53,6 +53,7 @@ export default function Settings() {
     const hasChangesRef = useRef(false);
     const latestPendingDraftRef = useRef<string | null>(null);
     const latestSaveRef = useRef(0);
+    const lastSentRef = useRef(new Map<keyof UserSettings, string>());
     const draftRef = useRef({ settings: localSettings, profileName, profileAvatar });
 
     useLayoutEffect(() => {
@@ -152,19 +153,26 @@ export default function Settings() {
         latestPendingDraftRef.current = snapshot;
         const save = ++latestSaveRef.current;
         setSaveError(null);
-        const changed = changedSettings(localSettings, touchedRef.current, userSettings);
+        const changed = changedSettings({ ...localSettings, profileName, profileAvatar }, touchedRef.current, userSettings);
+        const sent = Object.entries(changed).map(([field, value]) => [field, JSON.stringify(value)] as [keyof UserSettings, string]);
+        for (const [field, value] of sent) lastSentRef.current.set(field, value);
         try {
-            const profileChanged = Boolean(user && (profileName !== (userSettings?.profileName || user.displayName || '') || profileAvatar !== (userSettings?.profileAvatar || user.photoURL || AVATARS[0])));
-            const settingsToSave = profileChanged
-                ? { ...changed, profileName, profileAvatar }
-                : changed;
-
-            if (hasChanges || profileChanged) {
-                await trackSave(updateSettings(settingsToSave));
+            if (hasChanges) {
+                await trackSave(updateSettings(changed));
             }
-            if (profileChanged && save === latestSaveRef.current) {
+            // What is saved now is not sent again with the next save: another device can have saved
+            // a newer value since. A field that was changed or sent with another value stays marked.
+            const { settings, ...profile } = draftRef.current;
+            const draft: Partial<UserSettings> = { ...settings, ...profile };
+            for (const [field, value] of sent) {
+                if (lastSentRef.current.get(field) === value && JSON.stringify(draft[field]) === value) touchedRef.current.delete(field);
+            }
+            if (('profileName' in changed || 'profileAvatar' in changed) && save === latestSaveRef.current) {
                 try {
-                    await updateUserProfile({ displayName: profileName, photoURL: profileAvatar });
+                    await updateUserProfile({
+                        ...('profileName' in changed && { displayName: profileName }),
+                        ...('profileAvatar' in changed && { photoURL: profileAvatar }),
+                    });
                 } catch (error) {
                     // App settings are the source of truth; Auth profile sync is a best-effort mirror.
                     console.warn('Profile saved, but Firebase Auth profile sync failed:', error);
@@ -297,7 +305,7 @@ export default function Settings() {
                                         value={profileName}
                                         onChange={(e) => {
                                             setProfileName(e.target.value);
-                                            markChanged();
+                                            markChanged('profileName');
                                         }}
                                         className="w-full bg-background-dark border border-surface-border rounded-lg px-4 py-3 text-white focus:outline-none focus:border-primary"
                                         placeholder="Enter your name"
@@ -311,8 +319,9 @@ export default function Settings() {
                                             <button
                                                 key={idx}
                                                 onClick={() => {
+                                                    if (avatar === profileAvatar) return;
                                                     setProfileAvatar(avatar);
-                                                    markChanged();
+                                                    markChanged('profileAvatar');
                                                 }}
                                                 className={`relative size-16 rounded-full overflow-hidden border-2 transition-all ${profileAvatar === avatar ? 'border-primary ring-4 ring-primary/20 scale-110' : 'border-surface-border opacity-70 hover:opacity-100'
                                                     }`}

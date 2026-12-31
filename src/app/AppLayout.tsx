@@ -1,5 +1,6 @@
 import { useLocation, NavLink as RouterNavLink, Link } from 'react-router-dom';
 import { useAuth } from './providers/auth-context';
+import { useAppStore } from './providers/store';
 import { clsx } from 'clsx';
 import { useEffect, useState } from 'react';
 import { getStartOfWeek } from '../shared/date-utils';
@@ -108,6 +109,10 @@ const NavLink = ({ item, onClick }: { item: ShellItem; onClick?: () => void }) =
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
     const { user, logout, initError, retryInitialize } = useAuth();
+    const { userSettings } = useAppStore();
+    // The saved settings come first: the copy in the sign-in service can be older.
+    const profileName = userSettings?.profileName || user?.displayName;
+    const profilePicture = userSettings?.profileAvatar || user?.photoURL;
     const location = useLocation();
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -144,8 +149,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
 
     const getUserInitials = () => {
-        if (!user?.displayName) return 'U';
-        return user.displayName.split(' ').map((name) => name[0]).join('').toUpperCase().slice(0, 2);
+        if (!profileName) return 'U';
+        return profileName.split(' ').map((name) => name[0]).join('').toUpperCase().slice(0, 2);
     };
 
     const profileLink = (
@@ -159,23 +164,23 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 Real URLs (e.g. from a future Google sign-in) still render as an
                 image; legacy dicebear URLs fall through to initials so no old
                 profile keeps fetching from a third party. */}
-            {isRemoteAvatar(user?.photoURL) ? (
+            {isRemoteAvatar(profilePicture) ? (
                 <img
-                    src={user!.photoURL!}
+                    src={profilePicture!}
                     alt="Profile"
                     className="size-9 rounded-full ring-2 ring-white/10 group-hover:ring-primary/50 transition-all object-cover"
                 />
             ) : (
                 <div
                     className="size-9 rounded-full flex items-center justify-center text-white font-bold text-sm ring-2 ring-white/10 group-hover:ring-primary/50 transition-all"
-                    style={{ background: avatarGradientByName(user?.photoURL || user?.uid || 'default') }}
+                    style={{ background: avatarGradientByName(profilePicture || user?.uid || 'default') }}
                 >
                     {getUserInitials()}
                 </div>
             )}
             <div className="flex flex-col overflow-hidden">
                 <span className="text-sm font-semibold text-white truncate group-hover:text-primary transition-colors">
-                    {user?.displayName || 'User'}
+                    {profileName || 'User'}
                 </span>
                 <span className="text-xs text-gray-500 truncate">Profile settings</span>
             </div>
