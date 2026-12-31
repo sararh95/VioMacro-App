@@ -12013,6 +12013,64 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     expect((await settings()).profileName).toBe('Old Name');
   });
 
+  test('DU-2 a tap on the macro mode that is already chosen does not send the old goal', async ({ page }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'du-same-mode');
+    await page.goto('/settings');
+    await expect(page.getByLabel('Daily Calorie Target', { exact: true })).toHaveValue('2400');
+    const goalHistory = { '2026-10-28': { ...goal(2200), at: wednesday.getTime() + 60_000 } };
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2200, goalHistory } }, { merge: true });
+    const modes = page.getByRole('button', { name: /^(Percentage %|Exact Grams)$/ });
+    await modes.and(page.locator('[aria-pressed="true"]')).click();
+    await expect(discard(page), 'nothing changed').toBeHidden();
+    await page.getByRole('button', { name: 'Peanuts' }).click();
+    await pressConfirm(page);
+    await expect(discard(page)).toBeHidden();
+    expect(await settings()).toMatchObject({ allergies: ['Peanuts'], dailyCalorieTarget: 2200, goalHistory });
+  });
+
+  test('DU-9 the goal that was put back and confirmed last is the saved goal', async ({ page, context }) => {
+    const { settings } = await openPlannedWeeks(page, 390, 'du-put-back');
+    await page.goto('/settings');
+    const target = page.getByLabel('Daily Calorie Target', { exact: true });
+    await expect(target).toHaveValue('2400');
+    await context.setOffline(true);
+    await target.fill('2000');
+    await pressConfirm(page);
+    await expect(waitingNote(page)).toBeVisible();
+    await discard(page).click();
+    await expect(target).toHaveValue('2400');
+    await page.getByRole('button', { name: 'Peanuts' }).click();
+    await pressConfirm(page);
+    await target.fill('2300');
+    await target.fill('2400');
+    await pressConfirm(page);
+    await context.setOffline(false);
+    await expect(waitingNote(page)).toBeHidden();
+    await expect.poll(async () => (await settings()).allergies).toEqual(['Peanuts']);
+    await expect.poll(async () => (await settings()).dailyCalorieTarget).toBe(2400);
+  });
+
+  test('DU-20 a refused save does not open a draft again that was discarded', async ({ page, context }) => {
+    const { settings } = await openPlannedWeeks(page, 390, 'du-discarded');
+    await page.goto('/settings');
+    const goalWeight = page.getByLabel('Goal Weight');
+    const before = await goalWeight.inputValue();
+    await context.setOffline(true);
+    await goalWeight.fill('1200');
+    await pressConfirm(page);
+    await expect(waitingNote(page)).toBeVisible();
+    await discard(page).click();
+    await expect(goalWeight).toHaveValue(before);
+    const message = page.waitForEvent('dialog');
+    await context.setOffline(false);
+    await (await message).accept();
+    await expect(waitingNote(page)).toBeHidden();
+    await expect(page.getByText('Your draft is still here')).toHaveCount(0);
+    await expect(discard(page)).toBeHidden();
+    await expect(goalWeight).toHaveValue(before);
+    expect((await settings()).goalWeight ?? '').toBe(before === '' ? '' : Number(before));
+  });
+
   test('MVP-3 other settings saved in a row leave every goal alone, also while a save still waits', async ({ page, context }) => {
     const { plan, settings } = await openPlannedWeeks(page, 390, 'mvp-goal-in-a-row');
     const special = plannedWeek('2026-10-26');

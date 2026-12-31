@@ -149,8 +149,10 @@ export default function Settings() {
 
     const saveChanges = async () => {
         const snapshot = JSON.stringify({ settings: localSettings, profileName, profileAvatar });
-        if (latestPendingDraftRef.current === snapshot) return;
-        latestPendingDraftRef.current = snapshot;
+        // A second tap on the same draft sends nothing. The same values with another changed field are a new save.
+        const pending = snapshot + [...touchedRef.current].sort().join();
+        if (latestPendingDraftRef.current === pending) return;
+        latestPendingDraftRef.current = pending;
         const save = ++latestSaveRef.current;
         setSaveError(null);
         const changed = changedSettings({ ...localSettings, profileName, profileAvatar }, touchedRef.current, userSettings);
@@ -185,9 +187,12 @@ export default function Settings() {
             }
         } catch (error) {
             console.error(error);
-            hasChangesRef.current = true;
-            setHasChanges(true);
-            setSaveError("We couldn't save your settings. Your draft is still here, so you can try again.");
+            // After Discard there is no draft to bring back.
+            if (!sent.length || sent.some(([field]) => touchedRef.current.has(field))) {
+                hasChangesRef.current = true;
+                setHasChanges(true);
+                setSaveError("We couldn't save your settings. Your draft is still here, so you can try again.");
+            }
             alert("Failed to save settings. Please try again.");
         } finally {
             if (save === latestSaveRef.current) latestPendingDraftRef.current = null;
@@ -477,7 +482,7 @@ export default function Settings() {
                                     <h3 className="text-white text-lg font-bold">Nutrition Goals</h3>
                                     <div className="flex bg-background-dark rounded-lg p-1 border border-surface-border">
                                         <button
-                                            onClick={() => { handleLocalChange('macroMode', 'percentage'); }}
+                                            onClick={() => { if (localSettings.macroMode !== 'percentage') handleLocalChange('macroMode', 'percentage'); }}
                                             aria-pressed={localSettings.macroMode === 'percentage'}
                                             className={`px-3 py-1 text-sm font-bold rounded-md transition-all ${localSettings.macroMode === 'percentage' ? 'bg-primary text-white shadow-sm' : 'text-text-secondary hover:text-white'}`}
                                         >
@@ -485,7 +490,7 @@ export default function Settings() {
                                         </button>
                                         <button
                                             onClick={() => {
-                                                handleLocalChange('macroMode', 'grams');
+                                                if (localSettings.macroMode !== 'grams') handleLocalChange('macroMode', 'grams');
                                                 // Initialize targets if needed based on current calories
                                                 if (!localSettings.macroTargets && localSettings.dailyCalorieTarget) {
                                                     const cals = localSettings.dailyCalorieTarget;
