@@ -152,19 +152,17 @@ export default function Settings() {
         latestPendingDraftRef.current = snapshot;
         const save = ++latestSaveRef.current;
         setSaveError(null);
-        const changed = changedSettings(localSettings, touchedRef.current, userSettings);
+        const changed = changedSettings({ ...localSettings, profileName, profileAvatar }, touchedRef.current, userSettings);
         try {
-            const profileChanged = Boolean(user && (profileName !== (userSettings?.profileName || user.displayName || '') || profileAvatar !== (userSettings?.profileAvatar || user.photoURL || AVATARS[0])));
-            const settingsToSave = profileChanged
-                ? { ...changed, profileName, profileAvatar }
-                : changed;
-
-            if (hasChanges || profileChanged) {
-                await trackSave(updateSettings(settingsToSave));
+            if (hasChanges) {
+                await trackSave(updateSettings(changed));
             }
-            if (profileChanged && save === latestSaveRef.current) {
+            if (('profileName' in changed || 'profileAvatar' in changed) && save === latestSaveRef.current) {
                 try {
-                    await updateUserProfile({ displayName: profileName, photoURL: profileAvatar });
+                    await updateUserProfile({
+                        ...('profileName' in changed && { displayName: profileName }),
+                        ...('profileAvatar' in changed && { photoURL: profileAvatar }),
+                    });
                 } catch (error) {
                     // App settings are the source of truth; Auth profile sync is a best-effort mirror.
                     console.warn('Profile saved, but Firebase Auth profile sync failed:', error);
@@ -177,7 +175,8 @@ export default function Settings() {
             } else if (save === latestSaveRef.current) {
                 // Something else was changed while this save waited. What is saved now is not sent
                 // again with it: another device can have saved a newer value since.
-                const draft = draftRef.current.settings;
+                const { settings, ...profile } = draftRef.current;
+                const draft: Partial<UserSettings> = { ...settings, ...profile };
                 for (const field of Object.keys(changed) as (keyof UserSettings)[]) {
                     if (JSON.stringify(draft[field]) === JSON.stringify(changed[field])) touchedRef.current.delete(field);
                 }
@@ -304,7 +303,7 @@ export default function Settings() {
                                         value={profileName}
                                         onChange={(e) => {
                                             setProfileName(e.target.value);
-                                            markChanged();
+                                            markChanged('profileName');
                                         }}
                                         className="w-full bg-background-dark border border-surface-border rounded-lg px-4 py-3 text-white focus:outline-none focus:border-primary"
                                         placeholder="Enter your name"
@@ -319,7 +318,7 @@ export default function Settings() {
                                                 key={idx}
                                                 onClick={() => {
                                                     setProfileAvatar(avatar);
-                                                    markChanged();
+                                                    markChanged('profileAvatar');
                                                 }}
                                                 className={`relative size-16 rounded-full overflow-hidden border-2 transition-all ${profileAvatar === avatar ? 'border-primary ring-4 ring-primary/20 scale-110' : 'border-surface-border opacity-70 hover:opacity-100'
                                                     }`}

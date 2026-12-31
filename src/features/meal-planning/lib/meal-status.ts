@@ -62,6 +62,22 @@ export function isMealEaten(
 }
 
 /**
+ * Meals of a very old week can have no id. Then a tick cannot be kept for them, and Add and
+ * Swap cannot tell them apart. The place in the week is their id, the same at every read,
+ * until Confirm Plan saves it with the meal.
+ */
+function withMealIds<T extends NonNullable<PlanLike>>(plan: T): T {
+    if (plan.days!.every(day => (day?.meals ?? []).every(meal => meal.id))) return plan;
+    return {
+        ...plan,
+        days: plan.days!.map((day, dayIndex) => day?.meals ? {
+            ...day,
+            meals: day.meals.map((meal, index) => meal.id ? meal : { ...meal, id: `day-${dayIndex}-meal-${index}` }),
+        } : day),
+    };
+}
+
+/**
  * Fold `mealStatus` back into the meals, so every existing read site keeps
  * working untouched.
  *
@@ -74,15 +90,16 @@ export function isMealEaten(
  * Returns the same object when there is nothing to merge, so an unchanged plan
  * does not churn React identities.
  */
-export function hydratePlanStatus<T extends PlanLike>(plan: T): T {
-    if (!plan || !plan.days?.length) return plan;
+export function hydratePlanStatus<T extends PlanLike>(saved: T): T {
+    if (!saved || !saved.days?.length) return saved;
 
+    const plan = withMealIds(saved);
     const status = plan.mealStatus;
     if (!status || Object.keys(status).length === 0) return plan;
 
     return {
         ...plan,
-        days: plan.days.map(day => {
+        days: plan.days!.map(day => {
             if (!day?.meals?.length) return day;
             return {
                 ...day,

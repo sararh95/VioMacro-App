@@ -28,7 +28,7 @@ function harness(found: ReturnType<typeof plan> | null) {
     runInNewContext(js, {
         ...drafts, exports, db: {}, consumeDevFailure: () => false,
         assertPlanWithinLimits, assertMealStatusWithinLimits, extractMealStatus,
-        getMealPlanByDate: async () => found,
+        getMealPlanByDate: async () => found, setTimeout, clearTimeout,
         mealPlanDoc: (_db: unknown, _uid: string, id: string) => id,
         Timestamp: { now: () => ({ seconds: 3, nanoseconds: 0 }) },
         runTransaction: async (_db: unknown, callback: (transaction: unknown) => Promise<void>) => callback({

@@ -171,7 +171,12 @@ export async function saveMealPlan(userId: string, plan: Omit<MealPlan, 'id' | '
     assertMealStatusWithinLimits(mealStatus);
     const payload = { ...storedPlan, mealStatus };
 
-    const existing = await getMealPlanByDate(userId, plan.weekStart);
+    // Nothing is written yet, so this read may end by itself: the draft stays, and Confirm works again.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const existing = await Promise.race([
+        getMealPlanByDate(userId, plan.weekStart),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Meal plan load timed out')), 10_000); }),
+    ]).finally(() => clearTimeout(timer));
     const planId = existing?.id ?? plan.weekStart;
     const planRef = mealPlanDoc(db, userId, planId);
 

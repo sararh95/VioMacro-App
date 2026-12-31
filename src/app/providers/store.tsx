@@ -506,13 +506,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!user || !before || sessionRef.current !== user) return;
         try {
             const readSeq = planReadSeqRef.current;
-            // Confirm Plan waits for this read, so it must end.
-            const saved = await withTimeout(planService.getMealPlan(user.uid, planId), 'Meal plan load');
+            const read = planService.getMealPlan(user.uid, planId).then((week) => {
+                // The Dashboard shows the week as it is saved, also when another device changed it.
+                if (week && sessionRef.current === user && planReadSeqRef.current === readSeq && stateRef.current.activePlan?.id === planId) {
+                    dispatch({ type: 'SET_ACTIVE_PLAN', payload: week });
+                }
+                return week;
+            });
+            // Confirm Plan waits for this, so it must end. A late answer still reaches the Dashboard.
+            const saved = await withTimeout(read, 'Meal plan load');
             if (!saved || sessionRef.current !== user) return;
-            // The Dashboard shows the week as it is saved, also when another device changed it.
-            if (planReadSeqRef.current === readSeq && stateRef.current.activePlan?.id === planId) {
-                dispatch({ type: 'SET_ACTIVE_PLAN', payload: saved });
-            }
             const ticks = new Map(ownTicksRef.current.get(planId));
             if (!matchesOwnSavedTicks(before, saved, ticks)) return;
             const version = getSavedPlanVersion(saved);
@@ -1176,6 +1179,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
     }, [user, persistDraftWeek]);
 
+    // Another device can have saved other settings since this page read them. Read once more after
+    // a save, so every page shows what is saved. If this read fails, nothing changes: the save is done.
+    const readSettingsAgain = useCallback((uid: string, session: number) => {
+        const readSeq = settingsReadSeqRef.current;
+        void userService.getUserSettings(uid).then((saved) => {
+            if (!isCurrentReadSequence(storeSessionRef.current, session, settingsReadSeqRef.current, readSeq)) return;
+            if (saved && !isIncompleteReplacementSettings(stateRef.current.userSettings, saved)) {
+                dispatch({ type: 'SET_USER_SETTINGS', payload: saved });
+            }
+        }).catch(() => undefined);
+    }, []);
+
     const updateSettings = useCallback(async (settings: Partial<UserSettings>) => {
         const assertSession = () => {
             if (!user || sessionRef.current !== user || auth.currentUser !== user) {
@@ -1199,18 +1214,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // schedule a fresh authoritative read after this commit so unrelated
             // fields from the earlier cross-session write also reach the store.
             startCrossSessionSettingsReconcile(user!.uid, originSession);
-            return;
-        }
-        // Another device can have saved other settings since this page read them. Read once more,
-        // so every page shows what is saved. If this read fails, nothing changes: the save is done.
-        const readSeq = settingsReadSeqRef.current;
-        void withTimeout(userService.getUserSettings(user!.uid), 'Settings load').then((saved) => {
-            if (!isCurrentReadSequence(storeSessionRef.current, originSession, settingsReadSeqRef.current, readSeq)) return;
-            if (saved && !isIncompleteReplacementSettings(stateRef.current.userSettings, saved)) {
-                dispatch({ type: 'SET_USER_SETTINGS', payload: saved });
-            }
-        }).catch(() => undefined);
-    }, [user, startCrossSessionSettingsReconcile]);
+        } else readSettingsAgain(user!.uid, originSession);
+    }, [user, startCrossSessionSettingsReconcile, readSettingsAgain]);
 
     const saveCheckIn = useCallback(async (data: userService.WeightCheckIn) => {
         if (!user || sessionRef.current !== user || auth.currentUser !== user) {
@@ -1226,8 +1231,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'MERGE_USER_SETTINGS', payload: { currentWeight: data.weight } });
         if (hadPendingCrossSessionReconcile) {
             startCrossSessionSettingsReconcile(user.uid, originSession);
-        }
-    }, [user, startCrossSessionSettingsReconcile]);
+        } else readSettingsAgain(user.uid, originSession);
+    }, [user, startCrossSessionSettingsReconcile, readSettingsAgain]);
 
     // AUD-014: every action above now has a stable identity, so this value only
     // changes when the state it exposes actually changes.

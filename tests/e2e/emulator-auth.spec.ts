@@ -11372,14 +11372,53 @@ test.describe('1.0 G35 two devices', () => {
     await expect(page.locator('main'), 'both eaten meals count').toContainText(/1040/);
   });
 
-  test('DU-1 adding a meal keeps the meals of an old week that have no id', async ({ page }) => {
-    const { planRef, start, read } = await openWeek(page, 'du-old-meals');
-    const plan = planOf(start, [breakfast, dinner], true);
-    await setDoc(planRef, { ...plan, days: plan.days.map(day => ({ ...day, meals: day.meals.map(meal => Object.fromEntries(Object.entries(meal).filter(([key]) => key !== 'id'))) })) });
+  /** An old week: the ticks are inside the days, and no meal has an id. */
+  async function openOldWeek(page: Page, label: string, meals: G35Meal[]) {
+    const week = await openWeek(page, label);
+    const plan = planOf(week.start, meals, true);
+    await setDoc(week.planRef, { ...plan, days: plan.days.map(day => ({ ...day, meals: day.meals.map(meal => Object.fromEntries(Object.entries(meal).filter(([key]) => key !== 'id'))) })) });
     await page.goto('/plan');
-    await expect(page.getByRole('heading', { name: breakfast.name, exact: true })).toBeVisible();
-    expect(await addAndConfirm(page, 'Monday')).toBe('saved');
-    expect((await read()).days[0].meals.map((meal: { name: string }) => meal.name)).toEqual([breakfast.name, 'G35 Lunch', dinner.name]);
+    await expect(page.getByText(meals[0].name, { exact: true })).toBeVisible();
+    const names = async () => (await week.read()).days[0].meals.map((meal: { name: string }) => meal.name);
+    return { ...week, names };
+  }
+
+  test('DU-1 adding a meal keeps the meals of an old week that have no id, with their ticks', async ({ page }) => {
+    const { names } = await openOldWeek(page, 'du-old-meals', [{ ...breakfast, eaten: true }, dinner]);
+    await addLunch(page, 'Monday');
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'G35 Lunch', exact: true }), 'the draft survives a reload').toBeVisible();
+    await g9R2Bar(page).getByRole('button', { name: /Confirm Plan/ }).click();
+    await expect(g9R2Bar(page)).toHaveCount(0);
+    expect(await names()).toEqual([breakfast.name, 'G35 Lunch', dinner.name]);
+    await page.reload();
+    await expect(page.getByRole('button', { name: `Mark as not eaten: ${breakfast.name}`, exact: true }), 'breakfast is still eaten').toBeVisible();
+    await expect(page.getByRole('button', { name: `Mark as eaten: ${dinner.name}`, exact: true })).toBeVisible();
+  });
+
+  test('DU-1 changing a snack of an old week that has no id replaces only that snack', async ({ page }) => {
+    const snack = { ...breakfast, name: 'G35 Old Snack', type: 'snack' };
+    const { planRef, names } = await openOldWeek(page, 'du-old-snack', [snack, { ...snack, name: 'G35 Second Snack' }]);
+    await seedRecipe(planRef.firestore, planRef.path.split('/')[1], 'G35 New Snack', { mealType: 'snack', folders: ['snack'] });
+    await page.getByText('G35 Old Snack', { exact: true }).click();
+    await page.getByRole('heading', { name: 'G35 New Snack', exact: true }).last().click();
+    await g9R2Bar(page).getByRole('button', { name: /Confirm Plan/ }).click();
+    await expect(g9R2Bar(page)).toHaveCount(0);
+    expect(await names()).toEqual(['G35 Second Snack', 'G35 New Snack']);
+  });
+
+  test('DU-21 Confirm ends with a message when the saved week cannot be read, and works again later', async ({ page }) => {
+    const { read } = await openWeek(page, 'du-no-answer');
+    await addLunch(page, 'Tuesday');
+    const hold = await g9R2Hold(page, 'query');
+    const confirm = g9R2Bar(page).getByRole('button', { name: /Confirm Plan/ });
+    await confirm.click();
+    await expect(page.getByText('Could not save this plan. Your changes are still here. Please try again.', { exact: true })).toBeVisible({ timeout: 20_000 });
+    expect((await read()).days[1].meals).toEqual([]);
+    await hold.release();
+    await confirm.click();
+    await expect(g9R2Bar(page)).toHaveCount(0);
+    expect((await read()).days[1].meals.map((meal: { name: string }) => meal.name)).toEqual(['G35 Lunch']);
   });
 
   const cases = [
@@ -11833,6 +11872,70 @@ test.describe('MVP three faults: calorie button, step timer, goal of a planned w
     await showsGoals(page, { '2026-10-27': 2400, '2026-10-28': 2000 });
     await inApp(page, '/');
     await expect(dashboardGoal(page)).toContainText(/2000\s*kcal/);
+  });
+
+  test('DU-15 a weight check-in shows the newer goal of the other device too', async ({ page }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'du-goal-check-in');
+    const goalHistory = { '2026-10-28': { ...goal(2000), at: wednesday.getTime() } };
+    await setDoc(doc(client.db, 'users', uid), { settings: { dailyCalorieTarget: 2000, goalHistory } }, { merge: true });
+    await page.getByTitle('Log Weight').click();
+    await page.getByRole('spinbutton').fill('171');
+    await page.getByRole('button', { name: 'Complete Check-In' }).click();
+    await expect.poll(async () => (await settings()).currentWeight).toBe(171);
+    await expect(dashboardGoal(page)).toContainText(/2000\s*kcal/);
+  });
+
+  const nameField = (page: Page) => page.getByPlaceholder('Enter your name');
+  const waitingNote = (page: Page) => page.getByRole('status').filter({ hasText: 'Not saved yet. Keep this page open until your changes are saved.' });
+  const pressConfirm = (page: Page) => page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
+
+  test('DU-10 a save in Settings never brings back an old name or picture', async ({ page, context }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'du-profile');
+    const me = doc(client.db, 'users', uid);
+    await setDoc(me, { settings: { profileName: 'Old Name', profileAvatar: 'avatar-1' } }, { merge: true });
+    await page.goto('/settings');
+    await page.getByRole('button', { name: 'Profile' }).click();
+    await expect(nameField(page)).toHaveValue('Old Name');
+    await page.getByRole('button', { name: 'Goals & Nutrition' }).click();
+    // The first save waits. The other device changes the name. Then this page saves the next setting.
+    await context.setOffline(true);
+    await page.getByRole('button', { name: 'Peanuts' }).click();
+    await pressConfirm(page);
+    await expect(waitingNote(page)).toBeVisible();
+    await page.getByRole('button', { name: 'Dairy', exact: true }).click();
+    await setDoc(me, { settings: { profileName: 'New Name', profileAvatar: 'avatar-2' } }, { merge: true });
+    await context.setOffline(false);
+    await expect(waitingNote(page)).toBeHidden();
+    // Let the read after the save arrive.
+    await page.waitForTimeout(1_500);
+    await pressConfirm(page);
+    await expect(discard(page)).toBeHidden();
+    expect(await settings()).toMatchObject({ allergies: ['Peanuts', 'Dairy'], profileName: 'New Name', profileAvatar: 'avatar-2' });
+    // A new name sends only the name.
+    await setDoc(me, { settings: { profileAvatar: 'avatar-3' } }, { merge: true });
+    await page.getByRole('button', { name: 'Profile' }).click();
+    await nameField(page).fill('Third Name');
+    await pressConfirm(page);
+    await expect(discard(page)).toBeHidden();
+    expect(await settings()).toMatchObject({ profileName: 'Third Name', profileAvatar: 'avatar-3' });
+  });
+
+  test('DU-11 the last name wins when both saves waited for the connection', async ({ page, context }) => {
+    const { client, uid, settings } = await openPlannedWeeks(page, 390, 'du-last-name');
+    await setDoc(doc(client.db, 'users', uid), { settings: { profileName: 'Old Name' } }, { merge: true });
+    await page.goto('/settings');
+    await page.getByRole('button', { name: 'Profile' }).click();
+    await expect(nameField(page)).toHaveValue('Old Name');
+    await context.setOffline(true);
+    await nameField(page).fill('New Name');
+    await pressConfirm(page);
+    await expect(waitingNote(page)).toBeVisible();
+    await nameField(page).fill('Old Name');
+    await pressConfirm(page);
+    await context.setOffline(false);
+    await expect(waitingNote(page)).toBeHidden();
+    await expect(discard(page)).toBeHidden();
+    expect((await settings()).profileName).toBe('Old Name');
   });
 
   test('MVP-3 other settings saved in a row leave every goal alone, also while a save still waits', async ({ page, context }) => {

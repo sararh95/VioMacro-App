@@ -1014,8 +1014,8 @@ function MealPlannerScreen() {
             return;
         }
 
-        // Prepare meals array; Swap takes the old meal out. Meals of an old week can have no id.
-        const meals = mealId ? day.meals.filter(m => m.id !== mealId) : day.meals;
+        // Prepare meals array; Swap takes the old meal out
+        const meals = day.meals.filter(m => m.id !== mealId);
 
         // Add new meal
         const newMeal: MealPlanMeal = {
