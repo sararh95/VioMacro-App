@@ -23,7 +23,7 @@ function fixture() {
   } }));
   const bin = path.join(dir, 'node_modules/firebase-tools/lib/bin');
   fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, 'firebase.js'), `console.log('G6_FAKE_CLI='+JSON.stringify({args:process.argv.slice(2),project:process.env.VITE_FIREBASE_PROJECT_ID,ai:process.env.VITE_AI_ENABLED,backendAI:process.env.AI_ENABLED,configRoot:process.env.XDG_CONFIG_HOME,adcPath:process.env.GOOGLE_APPLICATION_CREDENTIALS,hasInheritedCredential:Object.entries(process.env).some(([key,value])=>['GOOGLE_APPLICATION_CREDENTIALS','FIREBASE_TOKEN'].includes(key.toUpperCase())&&['fake-never-read.json','fake-never-use'].includes(value))}));`);
+  fs.writeFileSync(path.join(bin, 'firebase.js'), `console.log('G6_FAKE_CLI='+JSON.stringify({args:process.argv.slice(2),environment:process.env,project:process.env.VITE_FIREBASE_PROJECT_ID,ai:process.env.VITE_AI_ENABLED,backendAI:process.env.AI_ENABLED,configRoot:process.env.XDG_CONFIG_HOME,adcPath:process.env.GOOGLE_APPLICATION_CREDENTIALS,hasInheritedCredential:Object.entries(process.env).some(([key,value])=>['GOOGLE_APPLICATION_CREDENTIALS','FIREBASE_TOKEN'].includes(key.toUpperCase())&&['fake-never-read.json','fake-never-use'].includes(value))}));`);
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (/^(?:VITE_FIREBASE_|VIOMACRO_FIREBASE_|FIREBASE_|GCLOUD_PROJECT$|GOOGLE_CLOUD_PROJECT$|AI_ENABLED$|VITE_AI_ENABLED$)/.test(key)) delete env[key];
@@ -118,6 +118,60 @@ test('CLI cannot discover real Google ADC or inherited credential aliases', () =
   `;
   const child = spawnSync(process.execPath, ['-e', proof], { cwd: root, env: { ...env, GOOGLE_APPLICATION_CREDENTIALS: result.adcPath }, encoding: 'utf8', timeout: 10_000 });
   assert.equal(child.status, 0, `${child.error ?? ''}\n${child.stderr}`);
+});
+
+// Made-up values. The JSON test report writes the server variables to a file.
+const privateVariables = {
+  DEEPL_AUTH_KEY: 'made-up-deepl-value', OPENROUTER_API_KEY: 'made-up-openrouter-value',
+  SOME_USER_EMAIL: 'made-up-person-value', UNKNOWN_SETTING: 'made-up-unknown-value',
+};
+
+function assertNoPrivateValues(text: string) {
+  for (const [name, value] of Object.entries(privateVariables)) assert.equal(text.includes(value), false, `${name} must stay out`);
+}
+
+test('the emulator CLI gets only the variables it needs', () => {
+  const { dir, env } = fixture();
+  const { environment } = cli(run(dir, { ...env, ...privateVariables, CI: 'true' }));
+  assertNoPrivateValues(JSON.stringify(environment));
+  assert.equal(environment.CI, 'true');
+  assert.ok(Object.keys(environment).some(name => name.toUpperCase() === 'PATH'), 'programs must still be found');
+});
+
+test('the browser test runner gets only the variables it needs', () => {
+  const { dir, env } = fixture();
+  fs.copyFileSync(path.join(root, 'scripts/run-emulator-e2e.mjs'), path.join(dir, 'scripts/run-emulator-e2e.mjs'));
+  fs.writeFileSync(path.join(dir, 'scripts/seed-qa-account.mjs'), 'export const seedQaAccount = async () => ({ seeded: false });');
+  const runner = path.join(dir, 'node_modules/@playwright/test');
+  fs.mkdirSync(runner, { recursive: true });
+  fs.writeFileSync(path.join(runner, 'cli.js'), "console.log('FAKE_RUNNER='+JSON.stringify(process.env));");
+  const result = spawnSync(process.execPath, ['scripts/run-emulator-e2e.mjs', '--config=playwright.emulator.config.ts'], {
+    cwd: dir, env: { ...env, ...privateVariables, VIOMACRO_QA_PREVIEW_PORT: '4199' }, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stdout.split('\n').find(entry => entry.startsWith('FAKE_RUNNER='));
+  assert.ok(line, 'the test runner must be invoked');
+  assertNoPrivateValues(line);
+  assert.equal(JSON.parse(line.slice('FAKE_RUNNER='.length)).VIOMACRO_QA_PREVIEW_PORT, '4199');
+});
+
+for (const config of ['playwright.config.ts', 'playwright.emulator.config.ts', 'playwright.prod-emulator.config.ts']) {
+  test(`a saved JSON report of ${config} holds no private variables`, () => {
+    const { env } = fixture();
+    const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--list', '--reporter=json', `--config=${config}`], {
+      cwd: root, env: { ...env, ...privateVariables }, encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(JSON.parse(result.stdout).config.webServer, 'the report must describe the test server');
+    assertNoPrivateValues(result.stdout);
+  });
+}
+
+test('the emulator starter refuses --debug, which writes a detailed log', () => {
+  const { dir, env } = fixture();
+  const result = run(dir, env, ['start', '--debug']);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout.includes('G6_FAKE_CLI='), false);
 });
 
 test('explicit complete import is passed through without changing export bytes', () => {

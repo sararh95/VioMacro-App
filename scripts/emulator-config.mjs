@@ -24,9 +24,28 @@ export function readEmulatorConfig(root = appRoot, env = process.env) {
   };
 }
 
+// Only these names pass from the computer to the emulators, the test server and
+// the tests. Everything else stays out, because Playwright's JSON report writes the
+// server variables to a file and an unknown name can hold a real key. When a tool
+// needs one more variable, add its exact name here. Never add a prefix or a secret.
+const passedNames = new Set([
+  // Windows
+  'ALLUSERSPROFILE', 'APPDATA', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432', 'COMSPEC',
+  'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'NUMBER_OF_PROCESSORS', 'OS', 'PATHEXT', 'PROCESSOR_ARCHITECTURE',
+  'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'SYSTEMDRIVE', 'SYSTEMROOT', 'TEMP', 'TMP',
+  'USERPROFILE', 'WINDIR',
+  // Linux and macOS
+  'DISPLAY', 'HOME', 'LANG', 'LC_ALL', 'SHELL', 'TERM', 'TMPDIR', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR',
+  // Tools
+  'CI', 'FORCE_COLOR', 'JAVA_HOME', 'NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA', 'NO_COLOR', 'PATH', 'PLAYWRIGHT_BROWSERS_PATH', 'TZ',
+  // This project
+  'VIOMACRO_E2E_EMULATOR', 'VIOMACRO_QA_PREVIEW_PORT',
+]);
+
 export function emulatorEnvironment(root = appRoot, env = process.env) {
   const config = readEmulatorConfig(root, env);
-  const result = { ...env, GCLOUD_PROJECT: config.projectId, VITE_USE_FIREBASE_EMULATORS: 'true' };
+  const passed = Object.entries(env).filter(([name]) => passedNames.has(name.toUpperCase()));
+  const result = { ...Object.fromEntries(passed), GCLOUD_PROJECT: config.projectId, VITE_USE_FIREBASE_EMULATORS: 'true' };
   for (const [name, value] of Object.entries(config.firebase)) {
     const key = name.replace(/[A-Z]/g, letter => `_${letter}`).toUpperCase();
     result[`VITE_FIREBASE_${key}`] = value;
@@ -34,7 +53,5 @@ export function emulatorEnvironment(root = appRoot, env = process.env) {
   result.FIRESTORE_EMULATOR_HOST = `${config.host}:${config.ports.firestore}`;
   result.FIREBASE_AUTH_EMULATOR_HOST = `${config.host}:${config.ports.auth}`;
   result.FIREBASE_STORAGE_EMULATOR_HOST = `${config.host}:${config.ports.storage}`;
-  const excluded = ['AI_ENABLED', 'VITE_AI_ENABLED', 'GOOGLE_APPLICATION_CREDENTIALS', 'FIREBASE_TOKEN'];
-  for (const key of Object.keys(result)) if (excluded.includes(key.toUpperCase())) delete result[key];
   return result;
 }
