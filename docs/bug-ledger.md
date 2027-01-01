@@ -54,7 +54,7 @@ State of 2026-12-31, code of PR 53.
 | PLAN-L4 | A day holds one breakfast, one lunch and one dinner, so a main dish and a side dish cannot be planned together | P3 | Seen by hand. A choice for later |
 | PLAN-L5 | A planned meal can be swapped but not removed from the day | P2 | Seen by hand. Swap is the way around |
 | PLAN-L6 | A recipe that is changed after planning keeps its old name and calories in the plan | P3 | Seen by hand. Known limit. Swap the meal to refresh it |
-| PLAN-L7 | When the browser cannot keep a local copy of the week, sign-out loses the unconfirmed week without a question | P2 | Read, not run. Only with a full or blocked browser store |
+| PLAN-L7 | When the browser cannot keep a local copy of the week, sign-out loses the unconfirmed week without a question | P2 | Read, not run. Only with a full or blocked browser store, or a damaged local copy |
 | GOAL-L2 | Plan Settings loses typed numbers when a waiting goal save arrives, and it cannot give the whole week the goal that it already shows | P3 | Second part seen by hand. Type another number first |
 | SETTINGS-L1 | An empty number field stops the whole Settings save and the message does not name the field. Leaving Settings drops edits without a question | P3 | Seen by hand |
 | SETTINGS-L2 | Allergies are saved, but nothing in the app uses them: no filter and no warning | P2 | Read in the code |
@@ -91,7 +91,7 @@ State of 2026-12-31, code of PR 53.
 | BUG-004 | Most Pantry controls are not built yet and say "Coming Soon" | P2 | Waits for a decision |
 | VM-034 | Pantry puts eggplant in Proteins and spice in Freezer | P3 | Still in the code. Belongs to BUG-004 |
 | VM-045 | Pantry: when a part of more than 400 items is saved, the message says that nothing was saved | P3 | Still in the code. Belongs to BUG-004 |
-| PANTRY-L1 | A refused pantry save or delete shows no message: the reload right after it clears the text. In a paste, one wrong line stops all lines and nothing says so. The typed text stays in the box | P2 | Save seen by hand, delete read in the code |
+| PANTRY-L1 | A refused pantry save or delete shows no message: the reload right after it clears the text. In a paste, one wrong line stops its whole group of 400 lines and nothing says so. The typed text stays in the box. With more than 400 lines the first group can be saved already, and a second try doubles it | P2 | Save seen by hand, the rest read in the code |
 
 ## Start, sign-in and other pages
 
@@ -99,12 +99,12 @@ State of 2026-12-31, code of PR 53.
 |---|---|---|---|
 | SLOW-NET | Very slow internet: the first load waits at "Checking your sign-in", or shows Retry. Retry works | P3 | Seen by hand |
 | AUTH-L1 | A forgotten password cannot be reset. The button says "Coming Soon" | P2 | Seen by hand. Sign-in with Google is not affected |
-| AUTH-L2 | The question before sign-out counts only this tab, and not a running Confirm Plan, Add to List or recipe delete | P3 | Read, not run |
+| AUTH-L2 | The question before sign-out knows only saves that wait in this tab. It does not know: a waiting save in another tab, a refused check-in or sleep entry that waits for a second try, a running Confirm Plan, Add to List or recipe delete. After a change of account in the same tab it can ask without need | P2 | Read, not run |
 | PHOTO-LOAD | The first open loads many recipe photos at full size | P3 | Part fixed: photos load when they come into view (PR 43), new photos are stored smaller (PR 52). Photos from before are still large |
 | VM-061 | Labels in sign-in, profile, check-in and sleep log do not belong to their fields for screen readers | P3 | Still in the code |
 | VM-062 | Phone: "Calculate Needs" is cut off in the welcome setup | P3 | Seen by hand at 375 px |
 | SLEEP-L1 | Log Sleep keeps yesterday's date on a page that stays open past midnight | P3 | Seen by hand |
-| SLEEP-L2 | The sleep bars of the week show only when today has a sleep value | P3 | Seen in a test |
+| SLEEP-L2 | The sleep bars of the week show only when today has a sleep value above 0 | P3 | Seen in a test, the 0 read in the code |
 | BUG-024 | Some messages are plain browser boxes (20 places) | P3 | Works. A choice for later |
 
 ## Server

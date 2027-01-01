@@ -19,7 +19,7 @@ Checked against the code of `7305dfc` on 2026-12-31:
 | DASH-WEIGHT | The weight line was not drawn when a day between two weigh-ins held only water or sleep. The change since the last weigh-in was missing too | P2 | PR 53, `daily-small-fixes.spec.ts` |
 | DASH-BARS | The small day bars for water and sleep had no height and were not visible | P3 | PR 53, same test |
 | AUTH-ENTER | Enter in the password field did not sign in | P3 | PR 53, same test |
-| AUTH-UNSAVED | Sign out while a change waited for the internet lost the change without a question | P2 | PR 53, same test. The app now asks first |
+| AUTH-UNSAVED | Sign out while a change waited for the internet lost the change without a question | P2 | PR 53, same test. The app now asks first when a save waits in this tab. The rest is AUTH-L2 |
 
 ## Folder migration note (2026-10-22)
 

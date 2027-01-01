@@ -123,11 +123,17 @@ test('core recovery: a completed save from an old session cannot overwrite the n
   await page.getByPlaceholder('Enter your name').fill('Pending Account A');
   await page.evaluate(() => sessionStorage.setItem('viomacro:e2e:delay:updateUserSettingsAfterCommit', '6000'));
   // The save still waits at sign-out, so the app asks first. Answer yes: this test is about the save that lands later.
-  page.on('dialog', dialog => dialog.type() === 'confirm' ? dialog.accept() : dialog.dismiss());
+  const questions: string[] = [];
+  page.on('dialog', dialog => {
+    if (dialog.type() !== 'confirm') return dialog.dismiss();
+    questions.push(dialog.message());
+    return dialog.accept();
+  });
   await page.getByRole('button', { name: 'Confirm Targets', exact: true }).click();
   await expect.poll(async () => (await getDoc(a.ref)).data()?.settings.profileName).toBe('Pending Account A');
   // Keep this JS document alive while A's promise resolves in the background.
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  expect(questions).toEqual(['Some changes are not saved yet. If you sign out now, they can be lost. Sign out anyway?']);
   await page.getByPlaceholder('name@example.com').fill(b.email);
   await page.locator('input[type="password"]').fill(password);
   await page.getByRole('button', { name: 'Log In', exact: true }).last().click();
