@@ -89,7 +89,7 @@ State of 2026-12-31, code `7305dfc`.
 | ID | What happens | Severity | State |
 |---|---|---|---|
 | SLOW-NET | Very slow internet: the first load waits at "Checking your sign-in", or shows Retry. Retry works | P3 | Seen by hand |
-| PHOTO-LOAD | The first open loads many recipe photos at full size | P3 | Part fixed in PR 43. Smaller photo files are planned |
+| PHOTO-LOAD | The first open loads many recipe photos at full size | P3 | Part fixed: photos load when they come into view (PR 43), new photos are stored smaller (PR 52). Photos from before are still large |
 | VM-061 | Labels in sign-in, profile, check-in and sleep log do not belong to their fields for screen readers | P3 | Still in the code |
 | VM-062 | Phone: "Calculate Needs" is cut off in the welcome setup | P3 | Seen by hand at 375 px |
 | SLEEP-L1 | Log Sleep keeps yesterday's date on a page that stays open past midnight | P3 | Seen by hand |

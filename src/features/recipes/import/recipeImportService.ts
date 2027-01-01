@@ -10,6 +10,7 @@ import {
     uploadRecipeAsset,
     type Recipe,
 } from '../recipeService';
+import { shrinkDisplayPhoto } from '../lib/display-photo';
 import { checkRecipeFiles, isRecipeRecordTooLarge, type ImportCard, type RecipePhoto } from './cardCheck';
 import { compareRecipeCard, differentFields } from './cardComparer';
 import { mapRecipeCard } from './cardMapper';
@@ -63,9 +64,9 @@ async function saveRecipeCard(uid: string, entry: Importable): Promise<{ errors:
     let photoUrl: string | undefined;
     try {
         if (photo) {
-            const file = new File([photo.file], `card-${card.id}-${crypto.randomUUID()}.${photo.extension}`, {
+            const file = await shrinkDisplayPhoto(new File([photo.file], `card-${card.id}-${crypto.randomUUID()}.${photo.extension}`, {
                 type: photo.contentType,
-            });
+            }));
             const upload = await uploadRecipeAsset(uid, file, {
                 onUploaded: path => { uploadedPath = path; },
             });

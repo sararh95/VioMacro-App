@@ -2,6 +2,7 @@ import { useState, useEffect, useId, useRef } from 'react';
 import RecipeThumb from './RecipeThumb';
 import { addRecipe, getRecipeCacheSession, updateRecipe, type Recipe, type Ingredient } from '../recipeService';
 import { useAuth } from '../../../app/providers/auth-context';
+import { shrinkDisplayPhoto } from '../lib/display-photo';
 import { recipeFolders } from '../../../dev/mock/mock-data';
 import { ALL_UNITS } from '../../../shared/constants';
 import { trackSave } from '../../../shared/pending-saves';
@@ -562,7 +563,7 @@ export default function RecipeForm({ isOpen, onClose, onSaved, onPending, onSave
                                                     try {
                                                         // Reuse the service we refactored
                                                         const { uploadRecipeAsset } = await import('../recipeService');
-                                                        const { url } = await uploadRecipeAsset(user.uid, file);
+                                                        const { url } = await uploadRecipeAsset(user.uid, await shrinkDisplayPhoto(file));
                                                         if (versionRef.current === version) setImageUrl(url);
                                                     } catch (err) {
                                                         console.error("Upload failed", err);
