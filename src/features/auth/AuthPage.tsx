@@ -179,7 +179,8 @@ export default function AuthPage() {
                         <div className="flex-1 h-px bg-surface-border"></div>
                     </div>
 
-                    {/* Form */}
+                    {/* Form: a real form, so that Enter signs in too */}
+                    <form noValidate onSubmit={(event) => { event.preventDefault(); void handleEmailAuth(); }}>
                     <div className="space-y-4 mb-6">
                         {error && (
                             <div className="p-3 bg-red-500/10 border border-red-500/50 rounded-lg text-red-500 text-sm font-medium text-center">
@@ -203,6 +204,7 @@ export default function AuthPage() {
                                 <label className="block text-xs font-bold text-text-secondary uppercase">Password</label>
                                 {mode === 'login' && (
                                     <button
+                                        type="button"
                                         disabled
                                         title="Password reset coming soon"
                                         className="text-xs text-text-secondary font-bold cursor-not-allowed"
@@ -223,7 +225,7 @@ export default function AuthPage() {
 
                     {/* Primary Action */}
                     <button
-                        onClick={handleEmailAuth}
+                        type="submit"
                         disabled={loading}
                         className="w-full bg-primary hover:bg-primary-hover text-white font-bold py-4 px-4 rounded-xl flex items-center justify-center gap-2 transition-all shadow-lg shadow-primary/25 mb-8 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
@@ -233,6 +235,7 @@ export default function AuthPage() {
                             mode === 'login' ? 'Log In' : 'Create Account'
                         )}
                     </button>
+                    </form>
 
                     {/* Footer Security Badge */}
                     <div className="flex items-center justify-center gap-2 text-text-secondary opacity-60">

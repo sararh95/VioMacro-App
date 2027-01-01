@@ -109,6 +109,11 @@ const NavLink = ({ item, onClick }: { item: ShellItem; onClick?: () => void }) =
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
     const { user, logout, initError, retryInitialize } = useAuth();
+    const signOutSafely = () => {
+        if (getPendingSaveCount() > 0
+            && !window.confirm('Some changes are not saved yet. If you sign out now, they are lost. Sign out anyway?')) return;
+        void logout();
+    };
     const { userSettings } = useAppStore();
     // The saved settings come first: the copy in the sign-in service can be older.
     const profileName = userSettings?.profileName || user?.displayName;
@@ -233,7 +238,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                         <button
                             onClick={(event) => {
                                 event.stopPropagation();
-                                logout();
+                                signOutSafely();
                             }}
                             aria-label="Sign out"
                             title="Sign out"
@@ -370,7 +375,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 <div className="p-4 pb-16 border-t border-white/5">
                     {profileLink}
                     <button
-                        onClick={() => logout()}
+                        onClick={signOutSafely}
                         aria-label="Sign out"
                         className="mt-3 flex items-center gap-3 px-3 py-2.5 w-full text-gray-400 hover:text-white transition-colors"
                     >

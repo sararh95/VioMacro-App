@@ -51,8 +51,11 @@ State of 2026-12-31, code `7305dfc`.
 | PLAN-L2 | Dashboard and Grocery can show last week's plan on Monday until a reload | P3 | Read, not run |
 | PLAN-L3 | Old plans with incomplete day targets can stop the Dashboard or show NaN | P3 | Read, not run. No such plan is known |
 | PLAN-L4 | A day holds one breakfast, one lunch and one dinner, so a main dish and a side dish cannot be planned together | P3 | Seen by hand. A choice for later |
+| PLAN-L5 | A planned meal can be swapped but not removed from the day | P2 | Seen by hand. Swap is the way around |
+| PLAN-L6 | A recipe that is changed after planning keeps its old name and calories in the plan | P3 | Seen by hand. Known limit. Swap the meal to refresh it |
 | GOAL-L2 | Plan Settings loses typed numbers when a waiting goal save arrives, and it cannot give the whole week the goal that it already shows | P3 | Second part seen by hand. Type another number first |
 | SETTINGS-L1 | An empty number field stops the whole Settings save and the message does not name the field. Leaving Settings drops edits without a question | P3 | Seen by hand |
+| SETTINGS-L2 | Allergies are saved, but nothing in the app uses them: no filter and no warning | P2 | Read in the code |
 | G34, rest | A saved empty value for the macro grams stops every Settings save | P3 | Read, not run. No such account is known |
 | VM-064 | Tablet: the action row of the Planner can cover the date and cut off Confirm | P3 | To check again: the row was changed in PR 15 |
 
@@ -63,7 +66,10 @@ State of 2026-12-31, code `7305dfc`.
 | UI-HEART | The heart on the recipe page is red for every recipe and does not work. The heart in the library works | P3 | Seen by hand |
 | RECIPE-L1 | Enter in an ingredient box saves and closes the recipe form | P3 | Seen by hand |
 | RECIPE-L2 | A tap on a planned snack opens Swap instead of the recipe | P3 | Seen by hand |
+| RECIPE-L3 | A deleted recipe also deletes its photo, and a week that holds this meal then shows a letter and no photo | P3 | Read, not run |
+| RECIPE-L4 | Recipe form: a photo that is still uploading replaces a later choice (Remove, or a typed link). When the form is closed first, the uploaded file stays without a recipe | P3 | Read, not run |
 | IMPORT-L1 | A second import of the same cards with photos stores the photo files again. There are no double recipes | P3 | Seen in a test |
+| IMPORT-L2 | Check only does not check that the photo opens | P3 | Read, not run |
 | VM-057 | The preview in the recipe form keeps the old color group while macros are edited. The saved recipe is right | P3 | Still in the code |
 | VM-051 | The text of the button Full Recipe is hard to read on a computer | P3 | Still in the code |
 | GUIDED-GREEN | Guided Cooking still has some old green colors | P3 | Seen by hand |
@@ -89,6 +95,7 @@ State of 2026-12-31, code `7305dfc`.
 | ID | What happens | Severity | State |
 |---|---|---|---|
 | SLOW-NET | Very slow internet: the first load waits at "Checking your sign-in", or shows Retry. Retry works | P3 | Seen by hand |
+| AUTH-L1 | A forgotten password cannot be reset. The button says "Coming Soon" | P2 | Seen by hand. Sign-in with Google is not affected |
 | PHOTO-LOAD | The first open loads many recipe photos at full size | P3 | Part fixed in PR 43. Smaller photo files are planned |
 | VM-061 | Labels in sign-in, profile, check-in and sleep log do not belong to their fields for screen readers | P3 | Still in the code |
 | VM-062 | Phone: "Calculate Needs" is cut off in the welcome setup | P3 | Seen by hand at 375 px |
