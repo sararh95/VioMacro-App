@@ -48,6 +48,7 @@ viomacro/
     design/moodboard/, design/prototype/
     qa/, templates/
     bug-ledger.md
+    bug-history.md
 ```
 
 ## Source ownership
