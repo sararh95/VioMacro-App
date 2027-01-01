@@ -29,7 +29,7 @@ export async function shrinkDisplayPhoto(file: File): Promise<File> {
         canvas.height = Math.round(image.naturalHeight * scale);
         context.imageSmoothingQuality = 'high';
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        if (file.type !== 'image/jpeg' && isSeeThrough(context, canvas.width, canvas.height)) return file;
+        if (isSeeThrough(context, canvas.width, canvas.height)) return file;
         const copy = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
         if (!copy || copy.type !== 'image/jpeg' || copy.size >= file.size) return file;
         return new File([copy], `${file.name.replace(/\.[^.]*$/, '')}.jpg`, { type: 'image/jpeg' });

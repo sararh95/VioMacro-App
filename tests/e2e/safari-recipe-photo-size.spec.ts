@@ -155,4 +155,8 @@ test('a photo from the recipe form is stored at 1200 pixels at most, and a see-t
   const kept = await upload('logo.png', 'image/png', seeThrough);
   expect(kept.type).toBe('image/png');
   expect(kept.bytes.equals(seeThrough)).toBe(true);
+
+  // The name says JPG, but the picture is a see-through PNG.
+  const misnamed = await upload('logo.jpg', 'image/jpeg', seeThrough);
+  expect(misnamed.bytes.equals(seeThrough)).toBe(true);
 });
