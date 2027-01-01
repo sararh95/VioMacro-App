@@ -2,7 +2,7 @@
 
 Only open bugs. The closed ones and all old details are in [bug-history.md](bug-history.md).
 
-State of 2026-12-31, code `7305dfc`.
+State of 2026-12-31, code of PR 53.
 
 ## How to use it
 
@@ -36,6 +36,7 @@ State of 2026-12-31, code `7305dfc`.
 | DAILY-24 | The quick weight box can hold an older weight | P3 | Read, not run |
 | DAILY-25 | Confirm can save the week when a tick was refused and the check after it timed out | P3 | Read, not run |
 | DAILY-26 | A damaged saved week that holds ticks can stop the Progress page | P3 | Read, not run |
+| WEIGHT-L1 | The weight chart gives every weigh-in the same distance, also when weeks lie between them. It says "Last 90 Days" but can show more | P3 | Read, not run |
 | PLANNER-TICK | Two quick ticks, the first one refused: the refused meal can still show as eaten | P3 | Seen in a test with a forced refusal |
 | VM-054 | A tick can be lost when the page is closed although it warns that the tick is not saved yet | P2 | Part fixed. See the history |
 | G35-L1 | Clone pressed right after a tick can say "Clone cancelled". The second press works | P3 | Read, not run |
@@ -53,6 +54,7 @@ State of 2026-12-31, code `7305dfc`.
 | PLAN-L4 | A day holds one breakfast, one lunch and one dinner, so a main dish and a side dish cannot be planned together | P3 | Seen by hand. A choice for later |
 | PLAN-L5 | A planned meal can be swapped but not removed from the day | P2 | Seen by hand. Swap is the way around |
 | PLAN-L6 | A recipe that is changed after planning keeps its old name and calories in the plan | P3 | Seen by hand. Known limit. Swap the meal to refresh it |
+| PLAN-L7 | When the browser cannot keep a local copy of the week, sign-out loses the unconfirmed week without a question | P2 | Read, not run. Only with a full or blocked browser store |
 | GOAL-L2 | Plan Settings loses typed numbers when a waiting goal save arrives, and it cannot give the whole week the goal that it already shows | P3 | Second part seen by hand. Type another number first |
 | SETTINGS-L1 | An empty number field stops the whole Settings save and the message does not name the field. Leaving Settings drops edits without a question | P3 | Seen by hand |
 | SETTINGS-L2 | Allergies are saved, but nothing in the app uses them: no filter and no warning | P2 | Read in the code |
@@ -96,11 +98,17 @@ State of 2026-12-31, code `7305dfc`.
 | ID | What happens | Severity | State |
 |---|---|---|---|
 | SLOW-NET | Very slow internet: the first load waits at "Checking your sign-in", or shows Retry. Retry works | P3 | Seen by hand |
+<<<<<<< HEAD
 | AUTH-L1 | A forgotten password cannot be reset. The button says "Coming Soon" | P2 | Seen by hand. Sign-in with Google is not affected |
+| AUTH-L2 | The question before sign-out counts only this tab, and not a running Confirm Plan, Add to List or recipe delete | P3 | Read, not run |
 | PHOTO-LOAD | The first open loads many recipe photos at full size | P3 | Part fixed in PR 43. Smaller photo files are planned |
+=======
+| PHOTO-LOAD | The first open loads many recipe photos at full size | P3 | Part fixed: photos load when they come into view (PR 43), new photos are stored smaller (PR 52). Photos from before are still large |
+>>>>>>> origin/main
 | VM-061 | Labels in sign-in, profile, check-in and sleep log do not belong to their fields for screen readers | P3 | Still in the code |
 | VM-062 | Phone: "Calculate Needs" is cut off in the welcome setup | P3 | Seen by hand at 375 px |
 | SLEEP-L1 | Log Sleep keeps yesterday's date on a page that stays open past midnight | P3 | Seen by hand |
+| SLEEP-L2 | The sleep bars of the week show only when today has a sleep value | P3 | Seen in a test |
 | BUG-024 | Some messages are plain browser boxes (20 places) | P3 | Works. A choice for later |
 
 ## Server
