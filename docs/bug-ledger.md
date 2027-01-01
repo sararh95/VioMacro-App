@@ -69,7 +69,7 @@ State of 2026-12-31, code `7305dfc`.
 | RECIPE-L3 | A deleted recipe also deletes its photo, and a week that holds this meal then shows a letter and no photo | P3 | Read, not run |
 | RECIPE-L4 | Recipe form: a photo that is still uploading replaces a later choice (Remove, or a typed link). When the form is closed first, the uploaded file stays without a recipe | P3 | Read, not run |
 | IMPORT-L1 | A second import of the same cards with photos stores the photo files again. There are no double recipes | P3 | Seen in a test |
-| IMPORT-L2 | Check only does not check that the photo opens | P3 | Read, not run |
+| IMPORT-L3 | Check only does not check that the photo opens | P3 | Read, not run |
 | VM-057 | The preview in the recipe form keeps the old color group while macros are edited. The saved recipe is right | P3 | Still in the code |
 | VM-051 | The text of the button Full Recipe is hard to read on a computer | P3 | Still in the code |
 | GUIDED-GREEN | Guided Cooking still has some old green colors | P3 | Seen by hand |
@@ -89,6 +89,7 @@ State of 2026-12-31, code `7305dfc`.
 | BUG-004 | Most Pantry controls are not built yet and say "Coming Soon" | P2 | Waits for a decision |
 | VM-034 | Pantry puts eggplant in Proteins and spice in Freezer | P3 | Still in the code. Belongs to BUG-004 |
 | VM-045 | Pantry: when a part of more than 400 items is saved, the message says that nothing was saved | P3 | Still in the code. Belongs to BUG-004 |
+| PANTRY-L1 | A refused pantry save or delete shows no message: the reload right after it clears the text. In a paste, one wrong line stops all lines and nothing says so. The typed text stays in the box | P2 | Save seen by hand, delete read in the code |
 
 ## Start, sign-in and other pages
 
