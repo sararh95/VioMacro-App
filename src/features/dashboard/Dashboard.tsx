@@ -669,7 +669,7 @@ export default function Dashboard() {
                 const isToday = daysAgo === 0;
 
                 return (
-                  <div key={daysAgo} className="flex flex-col items-center gap-1 w-full group/bar relative">
+                  <div key={daysAgo} className="flex flex-col items-center gap-1 w-full h-full group/bar relative">
                     <div className="w-full bg-surface-border/30 rounded-full h-full relative overflow-hidden">
                       <div
                         className={`absolute bottom-0 w-full rounded-full transition-all ${isToday ? 'bg-blue-400 shadow-[0_0_5px_rgba(96,165,250,0.5)]' : 'bg-blue-500/40'}`}
@@ -794,7 +794,7 @@ export default function Dashboard() {
                     const isToday = daysAgo === 0;
 
                     return (
-                      <div key={daysAgo} className="flex flex-col items-center gap-1 w-full group/bar relative">
+                      <div key={daysAgo} className="flex flex-col items-center gap-1 w-full h-full group/bar relative">
                         <div className="w-full bg-surface-border/30 rounded-full h-full relative overflow-hidden">
                           <div
                             className={`absolute bottom-0 w-full rounded-full transition-all 

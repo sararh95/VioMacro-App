@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../../../app/providers/auth-context'; // Fixed import path
 import { getWeightHistory, type WeightLog } from '../../../services/userService';
 import { useAppStore } from '../../../app/providers/store';
@@ -120,7 +120,11 @@ export default function WeightHistoryWidget({ onLogWeight, refreshTrigger = 0, d
     const chartContainerRef = useRef<HTMLDivElement | null>(null);
     const [chartWidth, setChartWidth] = useState(0);
 
-    const history = data || internalHistory;
+    // A day can hold only water or sleep. Such a day breaks the line and the trend.
+    const history = useMemo(
+        () => (data || internalHistory).filter(log => typeof log.weight === 'number'),
+        [data, internalHistory],
+    );
     const loading = data ? false : user ? internalLoading : false;
 
     useEffect(() => {

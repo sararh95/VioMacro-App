@@ -12,6 +12,15 @@ Checked against the code of `7305dfc` on 2026-12-31:
 - BUG-031: closed. A release now makes a copy of the live version as a channel, and the way back uses that channel.
 - All other rows that are not closed have a line in the new list.
 
+## Closed after 2026-12-31
+
+| ID | What happened | Severity | Closed by |
+|---|---|---|---|
+| DASH-WEIGHT | The weight line was not drawn when a day between two weigh-ins held only water or sleep. The change since the last weigh-in was missing too | P2 | PR 53, `daily-small-fixes.spec.ts` |
+| DASH-BARS | The small day bars for water and sleep had no height and were not visible | P3 | PR 53, same test |
+| AUTH-ENTER | Enter in the password field did not sign in | P3 | PR 53, same test |
+| AUTH-UNSAVED | Sign out while a change waited for the internet lost the change without a question | P2 | PR 53, same test. The app now asks first when a save waits in this tab. The rest is AUTH-L2 |
+
 ## Folder migration note (2026-10-22)
 
 Dated entries, exact allowlists, quoted excerpts, commit IDs, and path spellings below are historical evidence. Their source paths and line numbers may refer to the earlier Web App/ layout. Local clickable links now target retained files; this does not recertify old line numbers. Current locations are indexed in [docs/README.md](README.md).
