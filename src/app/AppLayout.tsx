@@ -111,7 +111,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     const { user, logout, initError, retryInitialize } = useAuth();
     const signOutSafely = () => {
         if (getPendingSaveCount() > 0
-            && !window.confirm('Some changes are not saved yet. If you sign out now, they are lost. Sign out anyway?')) return;
+            && !window.confirm('Some changes are not saved yet. If you sign out now, they can be lost. Sign out anyway?')) return;
         void logout();
     };
     const { userSettings } = useAppStore();

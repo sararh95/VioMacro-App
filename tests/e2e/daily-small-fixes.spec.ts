@@ -75,12 +75,9 @@ test('the Dashboard draws the weight line and the day bars when some days have n
   const heights = (heading: string) => page.getByRole('heading', { name: heading, exact: true })
     .locator('xpath=ancestor::div[contains(@class,"rounded-xl")][1]').locator('.group\\/bar > div:first-child > div')
     .evaluateAll(bars => bars.map(bar => Math.round(bar.getBoundingClientRect().height)));
-  const water = await heights('Hydration');
-  expect(water).toHaveLength(7);
-  expect(water[2]).toBeGreaterThan(20);
-  expect(water[5]).toBeGreaterThan(10);
-  expect(water[5]).toBeLessThan(water[2]);
-  expect((await heights('Sleep'))[2]).toBeGreaterThan(20);
+  // A bar is 32 px high. It grows to its height, so wait for the end. 2,500 ml and 9 hours are full bars.
+  await expect.poll(() => heights('Hydration')).toEqual([0, 0, 32, 0, 0, 16, 0]);
+  await expect.poll(() => heights('Sleep')).toEqual([0, 0, 32, 0, 0, 0, 16]);
 });
 
 test('signing out asks first while a change is not saved yet', async ({ page, context, account }) => {
@@ -92,7 +89,7 @@ test('signing out asks first while a change is not saved yet', async ({ page, co
   const questions: string[] = [];
   page.once('dialog', dialog => { questions.push(dialog.message()); void dialog.dismiss(); });
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect.poll(() => questions).toEqual(['Some changes are not saved yet. If you sign out now, they are lost. Sign out anyway?']);
+  await expect.poll(() => questions).toEqual(['Some changes are not saved yet. If you sign out now, they can be lost. Sign out anyway?']);
   await expect(page.getByRole('heading', { name: 'Hydration', exact: true })).toBeVisible();
 
   await context.setOffline(false);
