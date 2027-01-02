@@ -8,6 +8,12 @@ interface WeightChartProps {
 }
 
 export default function WeightChart({ data, width }: WeightChartProps) {
+    const weights = data.flatMap(log => log.weight ?? []);
+    const low = Math.min(...weights);
+    const high = Math.max(...weights);
+    // The scale has five numbers with one decimal. A change below 0.4 needs at least one whole unit of room to keep them different.
+    const isSmallChange = high > low && high - low < 0.4;
+
     return (
         <AreaChart data={data} width={width} height={192}>
             <defs>
@@ -26,13 +32,13 @@ export default function WeightChart({ data, width }: WeightChartProps) {
                 axisLine={false}
             />
             <YAxis
-                domain={['auto', 'auto']}
+                domain={isSmallChange ? [Math.floor(low), Math.ceil(high)] : ['auto', 'auto']}
                 stroke="#666"
                 fontSize={10}
                 tickLine={false}
                 axisLine={false}
-                tickFormatter={(val) => Math.round(val).toString()}
-                width={30}
+                tickFormatter={(val) => String(Math.round(val * 10) / 10)}
+                width={40}
             />
             <Tooltip
                 contentStyle={{ backgroundColor: '#1F1F1F', borderColor: '#333', borderRadius: '8px', color: '#FFF' }}

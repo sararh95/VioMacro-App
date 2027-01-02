@@ -21,6 +21,17 @@ export function getGoalTargets(settings: UserSettings | null, calories: number):
     };
 }
 
+/** The name of the goal of a new week: the phase chosen in Settings. Without a known phase: from the two weights. */
+export function getGoalName(settings: UserSettings | null): string {
+    switch (settings?.phase) {
+        case 'fat-loss': return 'Fat Loss';
+        case 'maintenance': return 'Maintenance';
+        case 'muscle-gain': return 'Muscle Gain';
+    }
+    if (!settings?.goalWeight || !settings.currentWeight) return 'Maintenance';
+    return settings.goalWeight < settings.currentWeight ? 'Fat Loss' : 'Muscle Gain';
+}
+
 /** A goal that belongs to one day: set for its week in the planner, or kept when a past day got new meals. */
 export function ownGoal(goal: DailyTargets, at: number): TimedGoal {
     return { calories: goal.calories || 0, protein: goal.protein || 0, carbs: goal.carbs || 0, fat: goal.fat || 0, at };

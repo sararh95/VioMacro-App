@@ -6,7 +6,7 @@ import { findMissingRecipeIds } from '../recipes/lib/recipe-cache';
 import { batchBehavior } from '../recipes/card-view/portions';
 import { cookDateFor, freezeNote, plannedMealCount, shiftCookDate } from './lib/cook-day';
 import { createEmptyPlan } from './lib/plan-generator';
-import { getGoalTargets, goalOn, keepPastGoals, ownGoal, weekGoal } from './lib/plan-goal';
+import { getGoalName, getGoalTargets, goalOn, keepPastGoals, ownGoal, weekGoal } from './lib/plan-goal';
 import {
     MEAL_PLANNER_VIEW_DATE_KEY, encodePlannerWeekChoice, isPlannerWeekOutdated, renewPlannerWeekChoice,
     resolvePlannerWeek, stepPlannerWeek, wakingGestureClicks,
@@ -363,6 +363,7 @@ function MealPlannerScreen() {
                 ...previousPlan,
                 // A new week starts with today's goal, not with the goal of the week it came from.
                 ...(userSettings?.dailyCalorieTarget && { dailyTargets: getGoalTargets(userSettings, userSettings.dailyCalorieTarget) }),
+                ...(userSettings && { goal: getGoalName(userSettings) }),
                 id: undefined, // New ID will be generated on save
                 weekStart: toLocalDateKey(targetStartDate),
                 weekEnd: clonedDays[6].date,
@@ -756,6 +757,7 @@ function MealPlannerScreen() {
             const startDate = getStartOfWeek(viewDate);
             const hydratedPlan: MealPlan = {
                 ...aiPlan,
+                goal: getGoalName(userSettings),
                 dailyTargets: aiSettings, // STRICT ENFORCEMENT: Use user settings, not AI suggestions
                 id: undefined, // New plan
                 weekStart: getWeekStartKey(startDate),

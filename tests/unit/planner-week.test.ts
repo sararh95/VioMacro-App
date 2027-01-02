@@ -342,3 +342,23 @@ for (const { name, settings, expected } of legacyMacroSettingsCases) {
         }, { empty: expected, generated: expected });
     });
 }
+
+for (const [phase, goal] of [['maintenance', 'Maintenance'], ['fat-loss', 'Fat Loss'], ['muscle-gain', 'Muscle Gain']] as const) {
+    test(`PLAN-L8 a new week is named after the phase ${phase}, not after the two weights`, () => {
+        // By the weights alone the first and the third would be Fat Loss, the second Muscle Gain.
+        const weights = phase === 'fat-loss' ? { currentWeight: 70, goalWeight: 75 } : { currentWeight: 75, goalWeight: 70 };
+        const stored = { ...weights, phase, dailyCalorieTarget: 2000 } as NonNullable<Parameters<typeof createEmptyPlan>[1]>;
+        const given = new Date(2026, 10, 16);
+        assert.deepEqual([createEmptyPlan(given, stored).goal, generateWeekPlan([], stored, given).goal], [goal, goal]);
+    });
+}
+
+test('PLAN-L8 without a known phase a new week is named after the two weights, as before', () => {
+    const stored = { currentWeight: 75, goalWeight: 70, dailyCalorieTarget: 2000 } as NonNullable<Parameters<typeof createEmptyPlan>[1]>;
+    assert.equal(createEmptyPlan(new Date(2026, 10, 16), stored).goal, 'Fat Loss');
+    assert.equal(createEmptyPlan(new Date(2026, 10, 16), null).goal, 'Maintenance');
+    // Saved settings are not checked when they are read. A week without a real name could not be saved.
+    for (const phase of ['cut', 'constructor', '__proto__']) {
+        assert.equal(createEmptyPlan(new Date(2026, 10, 16), { ...stored, phase: phase as 'maintenance' }).goal, 'Fat Loss');
+    }
+});

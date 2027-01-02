@@ -16,6 +16,8 @@ Checked against the code of `7305dfc` on 2026-12-31:
 
 | ID | What happened | Severity | Closed by |
 |---|---|---|---|
+| PLAN-L8 | A new week was named "Fat Loss" or "Muscle Gain" from the two weights, also when the phase in Settings was Maintenance. Now the phase gives the name, also for a cloned week and an AI week. Weeks and drafts that are already saved keep their old name | P3 | PR 55, `planner-week.test.ts` |
+| WEIGHT-L2 | The weight chart rounded its scale to whole numbers, so a small change showed the same number twice (81, 81, 82, 82, 82). Now one decimal, with more room for a change below 0.4 | P3 | PR 55, `daily-small-fixes.spec.ts` |
 | PLAN-PICKER | The list for choosing a meal in the Planner squeezed its rows. With 13 recipes of one meal type the photos were gone on a phone; with 51 only empty lines were left, also on a wide screen. Typing in Search was the way around. There since the first public version, seen live on 2027-01-01 | P2 | PR 54, `safari-meal-picker-long-list.spec.ts`, 60 dinners at 390, 768 and 1440 px, Chrome and the Safari engine |
 | DASH-WEIGHT | The weight line was not drawn when a day between two weigh-ins held only water or sleep. The change since the last weigh-in was missing too | P2 | PR 53, `daily-small-fixes.spec.ts` |
 | DASH-BARS | The small day bars for water and sleep had no height and were not visible | P3 | PR 53, same test |
