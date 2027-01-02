@@ -353,8 +353,12 @@ for (const [phase, goal] of [['maintenance', 'Maintenance'], ['fat-loss', 'Fat L
     });
 }
 
-test('PLAN-L8 without a phase a new week is named after the two weights, as before', () => {
+test('PLAN-L8 without a known phase a new week is named after the two weights, as before', () => {
     const stored = { currentWeight: 75, goalWeight: 70, dailyCalorieTarget: 2000 } as NonNullable<Parameters<typeof createEmptyPlan>[1]>;
     assert.equal(createEmptyPlan(new Date(2026, 10, 16), stored).goal, 'Fat Loss');
     assert.equal(createEmptyPlan(new Date(2026, 10, 16), null).goal, 'Maintenance');
+    // Saved settings are not checked when they are read. A week without a real name could not be saved.
+    for (const phase of ['cut', 'constructor', '__proto__']) {
+        assert.equal(createEmptyPlan(new Date(2026, 10, 16), { ...stored, phase: phase as 'maintenance' }).goal, 'Fat Loss');
+    }
 });

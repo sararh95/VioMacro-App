@@ -757,6 +757,7 @@ function MealPlannerScreen() {
             const startDate = getStartOfWeek(viewDate);
             const hydratedPlan: MealPlan = {
                 ...aiPlan,
+                goal: getGoalName(userSettings),
                 dailyTargets: aiSettings, // STRICT ENFORCEMENT: Use user settings, not AI suggestions
                 id: undefined, // New plan
                 weekStart: getWeekStartKey(startDate),

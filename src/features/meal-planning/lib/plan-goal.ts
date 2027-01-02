@@ -21,11 +21,13 @@ export function getGoalTargets(settings: UserSettings | null, calories: number):
     };
 }
 
-const PHASE_NAMES = { 'fat-loss': 'Fat Loss', maintenance: 'Maintenance', 'muscle-gain': 'Muscle Gain' };
-
-/** The name of the goal of a new week: the phase chosen in Settings. Old accounts without a phase: from the two weights. */
+/** The name of the goal of a new week: the phase chosen in Settings. Without a known phase: from the two weights. */
 export function getGoalName(settings: UserSettings | null): string {
-    if (settings?.phase) return PHASE_NAMES[settings.phase];
+    switch (settings?.phase) {
+        case 'fat-loss': return 'Fat Loss';
+        case 'maintenance': return 'Maintenance';
+        case 'muscle-gain': return 'Muscle Gain';
+    }
     if (!settings?.goalWeight || !settings.currentWeight) return 'Maintenance';
     return settings.goalWeight < settings.currentWeight ? 'Fat Loss' : 'Muscle Gain';
 }

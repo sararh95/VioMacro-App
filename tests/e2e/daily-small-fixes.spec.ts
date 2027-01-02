@@ -71,11 +71,6 @@ test('the Dashboard draws the weight line and the day bars when some days have n
   await expect(card.locator('path.recharts-area-curve')).toHaveAttribute('d', /[LC]/);
   await expect(card).toContainText('81 kg');
   await expect(card).toContainText('-1.0 kg');
-  // WEIGHT-L2: a scale of whole numbers showed 81 twice for a change of 1 kg.
-  const scaleTexts = card.locator('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value');
-  await expect.poll(() => scaleTexts.count()).toBeGreaterThan(2);
-  const scale = await scaleTexts.allTextContents();
-  expect(new Set(scale).size, 'scale ' + scale.join(' ')).toBe(scale.length);
 
   const heights = (heading: string) => page.getByRole('heading', { name: heading, exact: true })
     .locator('xpath=ancestor::div[contains(@class,"rounded-xl")][1]').locator('.group\\/bar > div:first-child > div')
@@ -84,6 +79,24 @@ test('the Dashboard draws the weight line and the day bars when some days have n
   await expect.poll(() => heights('Hydration')).toEqual([0, 0, 32, 0, 0, 16, 0]);
   await expect.poll(() => heights('Sleep')).toEqual([0, 0, 32, 0, 0, 0, 16]);
 });
+
+for (const [from, to] of [[81, 81.1], [81, 82], [444, 444.4]]) {
+  test('the weight scale shows each number once and whole, from ' + from + ' to ' + to, async ({ page, account }) => {
+    for (const [daysAgo, weight] of [[4, from], [1, to]]) {
+      await setDoc(doc(account.db, 'users', account.uid, 'weightHistory', dayKey(daysAgo)), { date: dayKey(daysAgo), timestamp: Timestamp.now(), weight });
+    }
+    await signIn(page, account.email);
+    const chart = page.locator('.recharts-wrapper').filter({ has: page.locator('path.recharts-area-curve') });
+    await chart.scrollIntoViewIfNeeded();
+    const numbers = chart.locator('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value');
+    await expect.poll(() => numbers.count()).toBeGreaterThan(2);
+    const scale = await numbers.allTextContents();
+    expect(new Set(scale).size, 'scale ' + scale.join(' ')).toBe(scale.length);
+    const edge = (await chart.boundingBox())!.x;
+    const starts = await numbers.evaluateAll(all => all.map(one => one.getBoundingClientRect().x));
+    expect(Math.min(...starts), 'the numbers start inside the chart').toBeGreaterThanOrEqual(edge);
+  });
+}
 
 test('signing out asks first while a change is not saved yet', async ({ page, context, account }) => {
   await signIn(page, account.email);

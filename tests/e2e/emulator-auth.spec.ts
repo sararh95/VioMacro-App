@@ -2000,6 +2000,8 @@ test.describe('emulator authenticated smoke', () => {
     await page.getByRole('button', { name: 'Open Plan Wizard' }).click();
     await page.getByRole('button', { name: 'Auto-Generate Week' }).click();
     await expect(page.getByRole('button', { name: 'Confirm Plan' })).toBeVisible();
+    // PLAN-L8: the phase names the week, not the AI.
+    await expect(page.getByText(/^Goal: (Fat Loss|Maintenance|Muscle Gain)$/)).toBeVisible();
 
     await page.goto('/recipes/import');
     await page.locator('input[type="file"]').setInputFiles({
