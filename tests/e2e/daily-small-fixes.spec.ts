@@ -71,6 +71,11 @@ test('the Dashboard draws the weight line and the day bars when some days have n
   await expect(card.locator('path.recharts-area-curve')).toHaveAttribute('d', /[LC]/);
   await expect(card).toContainText('81 kg');
   await expect(card).toContainText('-1.0 kg');
+  // WEIGHT-L2: a scale of whole numbers showed 81 twice for a change of 1 kg.
+  const scaleTexts = card.locator('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value');
+  await expect.poll(() => scaleTexts.count()).toBeGreaterThan(2);
+  const scale = await scaleTexts.allTextContents();
+  expect(new Set(scale).size, 'scale ' + scale.join(' ')).toBe(scale.length);
 
   const heights = (heading: string) => page.getByRole('heading', { name: heading, exact: true })
     .locator('xpath=ancestor::div[contains(@class,"rounded-xl")][1]').locator('.group\\/bar > div:first-child > div')

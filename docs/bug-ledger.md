@@ -37,7 +37,6 @@ State of 2026-12-31, code of PR 53.
 | DAILY-25 | Confirm can save the week when a tick was refused and the check after it timed out | P3 | Read, not run |
 | DAILY-26 | A damaged saved week that holds ticks can stop the Progress page | P3 | Read, not run |
 | WEIGHT-L1 | The weight chart gives every weigh-in the same distance, also when weeks lie between them. It says "Last 90 Days" but can show more | P3 | Read, not run |
-| WEIGHT-L2 | The weight chart rounds its scale to whole numbers, so a small change shows the same number twice (180, 180, 181, 181, 182) | P3 | Seen live |
 | PLANNER-TICK | Two quick ticks, the first one refused: the refused meal can still show as eaten | P3 | Seen in a test with a forced refusal |
 | VM-054 | A tick can be lost when the page is closed although it warns that the tick is not saved yet | P2 | Part fixed. See the history |
 | G35-L1 | Clone pressed right after a tick can say "Clone cancelled". The second press works | P3 | Read, not run |
@@ -56,7 +55,6 @@ State of 2026-12-31, code of PR 53.
 | PLAN-L5 | A planned meal can be swapped but not removed from the day | P2 | Seen by hand. Swap is the way around |
 | PLAN-L6 | A recipe that is changed after planning keeps its old name and calories in the plan | P3 | Seen by hand. Known limit. Swap the meal to refresh it |
 | PLAN-L7 | When the browser cannot keep a local copy of the week, sign-out loses the unconfirmed week without a question | P2 | Read, not run. Only with a full or blocked browser store, or a damaged local copy |
-| PLAN-L8 | The Planner and the Grocery list show "Fat Loss" or "Muscle Gain" from the two weights, also when the phase in Settings is Maintenance | P3 | Seen live. Only the label; the calories are right |
 | GOAL-L2 | Plan Settings loses typed numbers when a waiting goal save arrives, and it cannot give the whole week the goal that it already shows | P3 | Second part seen by hand. Type another number first |
 | SETTINGS-L1 | An empty number field stops the whole Settings save and the message does not name the field. Leaving Settings drops edits without a question | P3 | Seen by hand |
 | SETTINGS-L2 | Allergies are saved, but nothing in the app uses them: no filter and no warning | P2 | Read in the code |

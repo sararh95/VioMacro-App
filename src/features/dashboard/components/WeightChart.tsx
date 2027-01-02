@@ -31,7 +31,7 @@ export default function WeightChart({ data, width }: WeightChartProps) {
                 fontSize={10}
                 tickLine={false}
                 axisLine={false}
-                tickFormatter={(val) => Math.round(val).toString()}
+                tickFormatter={(val) => String(Math.round(val * 10) / 10)}
                 width={30}
             />
             <Tooltip
