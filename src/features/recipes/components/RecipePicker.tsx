@@ -190,8 +190,8 @@ export default function RecipePicker({ isOpen, onClose, onSelect, title, filterM
                     </label>
                 </div>
 
-                {/* Grid */}
-                <div className="overflow-y-auto p-4 md:p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {/* Grid. auto-rows-max: without it a long list squeezes every row down to its border, because the rows hide overflow. */}
+                <div className="overflow-y-auto p-4 md:p-6 grid auto-rows-max grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {loading ? (
                         <div className="col-span-full flex justify-center py-10">
                             <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
