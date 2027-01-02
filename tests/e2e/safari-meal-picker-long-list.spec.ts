@@ -51,22 +51,31 @@ test('the meal list stays readable with many recipes, on a phone and on a wide s
   await page.getByRole('button', { name: /Start from Scratch/ }).click();
   await page.getByText('Add Dinner', { exact: true }).first().click();
 
-  const row = (n: number) => page.getByRole('heading', { name: title(n), exact: true }).locator('xpath=ancestor::div[contains(@class,"cursor-pointer")][1]');
-  await expect(page.getByRole('heading', { name: 'Select Dinner', exact: true })).toBeVisible();
+  const dialogTitle = page.getByRole('heading', { name: 'Select Dinner', exact: true });
+  await expect(dialogTitle).toBeVisible();
+  const list = page.locator('.overflow-y-auto.grid');
+  const rows = list.locator('> div');
+  await expect(rows).toHaveCount(DINNERS);
   for (const size of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(size);
     // A row holds a 16:9 picture with the title and the macros below it. Nothing of it may be cut off.
-    await expect.poll(() => row(1).evaluate(element => ({
+    await expect.poll(() => rows.first().evaluate(element => ({
       cutOff: element.scrollHeight - element.clientHeight,
       picture: Math.round(element.firstElementChild!.clientWidth / element.firstElementChild!.clientHeight * 10) / 10,
       textBelowPicture: element.lastElementChild!.clientHeight > 40,
     })), { message: 'row at ' + size.width + ' px' }).toEqual({ cutOff: 0, picture: 1.8, textBelowPicture: true });
+    // The test can scroll a box that a person cannot, so the scroll setting is checked too.
+    expect(await list.evaluate(element => ({
+      scrolls: getComputedStyle(element).overflowY, longer: element.scrollHeight > element.clientHeight,
+    }))).toEqual({ scrolls: 'auto', longer: true });
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await row(DINNERS).scrollIntoViewIfNeeded();
-  await expect(row(DINNERS).getByText('40g C', { exact: true })).toBeInViewport();
-  await row(DINNERS).click();
-  await expect(page.getByRole('heading', { name: 'Select Dinner', exact: true })).toBeHidden();
-  await expect(page.getByRole('heading', { name: title(DINNERS), exact: true })).toBeVisible();
+  const last = rows.last();
+  const lastTitle = await last.getByRole('heading').innerText();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last.getByText('40g C', { exact: true })).toBeInViewport();
+  await last.click();
+  await expect(dialogTitle).toBeHidden();
+  await expect(page.getByRole('heading', { name: lastTitle, exact: true })).toBeVisible();
 });

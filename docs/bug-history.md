@@ -16,7 +16,7 @@ Checked against the code of `7305dfc` on 2026-12-31:
 
 | ID | What happened | Severity | Closed by |
 |---|---|---|---|
-| PLAN-PICKER | The list for choosing a meal in the Planner squeezed its rows. With about 6 recipes of one meal type the photos were gone on a phone; with 50 only empty lines were left, also on a wide screen. Search was the way around. There since the first public version, seen after the release of 2027-01-01 because the test account has only 12 recipes | P1 | `safari-meal-picker-long-list.spec.ts`, 60 dinners at 390, 768 and 1440 px, Chrome and the Safari engine |
+| PLAN-PICKER | The list for choosing a meal in the Planner squeezed its rows. With 13 recipes of one meal type the photos were gone on a phone; with 51 only empty lines were left, also on a wide screen. Typing in Search was the way around. There since the first public version, seen live on 2027-01-01 | P2 | PR 54, `safari-meal-picker-long-list.spec.ts`, 60 dinners at 390, 768 and 1440 px, Chrome and the Safari engine |
 | DASH-WEIGHT | The weight line was not drawn when a day between two weigh-ins held only water or sleep. The change since the last weigh-in was missing too | P2 | PR 53, `daily-small-fixes.spec.ts` |
 | DASH-BARS | The small day bars for water and sleep had no height and were not visible | P3 | PR 53, same test |
 | AUTH-ENTER | Enter in the password field did not sign in | P3 | PR 53, same test |
